@@ -259,10 +259,10 @@ const ABILITIES := {
 		"limit": "Fire hits enemies AND you.",
 	},
 	"illusion": {
-		"name": "Illusion", "sequence": 7, "cost_sp": 3, "range": 1,
+		"name": "Illusion", "sequence": 7, "cost_sp": 3, "range": 3,
 		"cooldown": 0, "damage": 0, "passive": false,
-		"effect": "Create an illusion of yourself on 1 tile. Enemies attack the illusion; it vanishes after 1 attack.",
-		"limit": "Lasts 2 turns.",
+		"effect": "Create an illusion of yourself on a tile within 3 tiles. Enemies mistake it for you — they walk toward it and attack it instead of you; it vanishes after 1 attack.",
+		"limit": "Lasts 2 turns. Only 1 illusion at a time.",
 	},
 	"water_breath_soft_bones": {
 		"name": "Water Breath + Soft Bones", "sequence": 7, "cost_sp": 0, "range": 0,
@@ -318,7 +318,7 @@ const ENEMY_TYPES := {
 		"desc": "Human. Weak, fast — moves every turn. Falls → 5–10 gold.",
 	},
 	"wraith": {
-		"name": "Wraith", "hp": 14, "dmg": 3, "slow": true,
+		"name": "Wraith", "hp": 18, "dmg": 3, "slow": true,
 		"drops": {"star_crystal": 1},
 		"desc": "A spirit. Strong, slow — moves every other enemy turn. Seeing it: +5 Madness. Falls → 10–15 gold + 50% Star Crystal.",
 	},
@@ -336,7 +336,7 @@ const ENEMY_TYPES := {
 		"desc": "A wild Sequence 8 (Clown) Beyonder. Stronger than the S9 wild Beyonder — moves every turn. Falls → drops 1 Clown Beyonder Characteristic.",
 	},
 	"beyonder_magician": {
-		"name": "Wild Beyonder S7", "hp": 20, "dmg": 5, "slow": false,
+		"name": "Wild Beyonder S7", "hp": 24, "dmg": 6, "slow": false,
 		"drops": {"characteristic_magician": 1},
 		"desc": "A wild Sequence 7 (Magician) Beyonder. The toughest foe in Phase 1 — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
 	},
@@ -352,7 +352,7 @@ const ENEMY_TYPES := {
 		"desc": "A sewer rat. Weak and quick — moves every turn. Falls → 2–4 gold.",
 	},
 	"stone_guardian": {
-		"name": "Stone Guardian", "hp": 24, "dmg": 4, "slow": true,
+		"name": "Stone Guardian", "hp": 30, "dmg": 4, "slow": true,
 		"drops": {},
 		"desc": "An ancient stone guardian. Slow but hits hard — moves every other enemy turn. Falls → 15–20 gold.",
 	},

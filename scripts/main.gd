@@ -80,6 +80,10 @@
 #   godot --headless --path . -- --autotest-move-preview -> movement preview:
 #     S9 1-step ring, Body Control 2-step moves + exact move accounting,
 #     close on outside tap / tapping the player again
+#   godot --headless --path . -- --autotest-illusion     -> Illusion as a
+#     lure: placement range 3 (reachable floor only, walls block it),
+#     enemies walk toward + attack the illusion when it is closer than
+#     the player, illusion shatters after 1 hit, lasts 2 turns
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
 #   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
 #   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
@@ -94,6 +98,10 @@
 #     WARNING — DRINK POTION popup (digestion 50%, ritual incomplete)
 #   (under Xvfb) -- --screenshot-move               -> S9 dungeon with the
 #     movement preview open (green tiles + step numbers)
+#   (under Xvfb) -- --screenshot-illusion           -> S7 dungeon, illusion
+#     placed as a lure + a Brigand stepped up beside it
+#   (under Xvfb) -- --screenshot-late-game          -> S7 dungeon with the
+#     buffed late-game foes (Magician 24 HP, Guardian 30 HP, Wraith 18 HP)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -281,7 +289,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -312,10 +320,12 @@ func _parse_args() -> void:
 				"autotest-progression", "autotest-progression-fail",
 				"autotest-inheritance", "autotest-balance",
 				"autotest-manual-leave", "autotest-move-preview",
+				"autotest-illusion",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
-				"screenshot-popup", "screenshot-move"]:
+				"screenshot-popup", "screenshot-move", "screenshot-illusion",
+				"screenshot-late-game"]:
 			autotest_mode = clean
 
 
@@ -1014,7 +1024,7 @@ func _targeting_hint(ability_id: String) -> String:
 		"flame_controlling":
 			return "Flame Controlling: tap a tile within 3 tiles to set it ablaze."
 		"illusion":
-			return "Illusion: tap an empty tile beside you."
+			return "Illusion: tap an empty tile within 3 tiles to place a lure."
 	return ""
 
 
@@ -1054,7 +1064,7 @@ func _handle_targeting_click(t: Vector2i) -> void:
 			if _illusion_targets().has(t):
 				_execute_illusion(t)
 			else:
-				_log("Illusion: choose an empty tile beside you.")
+				_log("Illusion: choose an empty tile within 3 tiles (walls block the placement).")
 
 
 # Enemies within range `r` of the player (to disable buttons).
@@ -1098,9 +1108,22 @@ func _flame_tiles_in_range() -> Array[Vector2i]:
 	return out
 
 
-# Valid Illusion destination tiles: an empty tile beside the player.
+# Valid Illusion destination tiles: free floor within range 3 of the player.
+# Reachability is BFS from the player, so a tile behind a wall (no path
+# around it) can never be chosen — the illusion cannot be placed through
+# a wall. Range comes from GameData.ABILITIES["illusion"]["range"].
 func _illusion_targets() -> Array[Vector2i]:
-	return _free_adjacent_tiles(player["pos"])
+	var out: Array[Vector2i] = []
+	var r := int(GameData.ABILITIES["illusion"]["range"])
+	for t in _reachable_floor_tiles(player["pos"]):
+		if t == player["pos"]:
+			continue
+		if chebyshev(player["pos"], t) > r:
+			continue
+		if is_occupied(t):
+			continue
+		out.append(t)
+	return out
 
 
 # Whether enemy `e` is a valid target for the active targeting ability (board.gd).
@@ -1276,8 +1299,10 @@ func _execute_flame_controlling(t: Vector2i) -> void:
 	_end_player_turn()
 
 
-# Illusion (Magician S7): 3 SP, 2-turn duration. Create an illusion on 1 tile —
-# enemies attack the illusion first; the illusion vanishes after 1 attack.
+# Illusion (Magician S7): 3 SP, 2-turn duration. Create an illusion on 1 tile
+# within range 3 — enemies mistake it for the player: they walk toward it and
+# attack it instead (see _enemy_target / _enemy_act); the illusion vanishes
+# after 1 attack.
 func _execute_illusion(t: Vector2i) -> void:
 	if phase != "player":
 		return
@@ -1295,7 +1320,7 @@ func _execute_illusion(t: Vector2i) -> void:
 	illusion_tile = t
 	illusion_turns = ILLUSION_TURNS
 	prep_done = true  # Stage 3: illusion created = Magician preparation
-	_log("An illusion of you appears in the fog — enemies will attack it first.")
+	_log("An illusion of you appears in the fog — enemies will walk toward it and attack it.")
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
@@ -1426,15 +1451,30 @@ func _enemy_phase() -> void:
 	_start_player_turn()
 
 
+# Which tile enemy `e` is hunting this turn. Illusion as a lure: the enemy
+# mistakes the illusion for the player when the illusion is closer to it
+# than the player is (Chebyshev distance). A tie goes to the illusion when
+# the enemy is already standing beside it — the old "attack the illusion
+# first" rule. Otherwise the enemy hunts the player as before.
+func _enemy_target(e: Dictionary) -> Vector2i:
+	if illusion_tile.x >= 0:
+		var d_ill := chebyshev(e["pos"], illusion_tile)
+		var d_pl := chebyshev(e["pos"], player["pos"])
+		if d_ill < d_pl or (d_ill == d_pl and adjacent(e["pos"], illusion_tile)):
+			return illusion_tile
+	return player["pos"]
+
+
 func _enemy_act(e: Dictionary) -> void:
 	var p: Vector2i = player["pos"]
-	# Illusion: enemies attack the illusion first if adjacent to it.
-	if illusion_tile.x >= 0 and adjacent(e["pos"], illusion_tile):
+	var target := _enemy_target(e)
+	# Lured: the enemy reached the illusion — 1 attack shatters it.
+	if target == illusion_tile and chebyshev(e["pos"], illusion_tile) <= 1:
 		illusion_tile = Vector2i(-1, -1)
 		illusion_turns = 0
 		_log("%s attacks your illusion — the illusion shatters!" % e["name"])
 		return
-	if adjacent(e["pos"], p):
+	if target == p and adjacent(e["pos"], p):
 		# Body Control (Clown S8): +25% chance an enemy misses.
 		if _has_body_control() and randf() < BODY_CONTROL_DODGE:
 			_log("%s attacks, but you dodge (Body Control)!" % e["name"])
@@ -1471,7 +1511,8 @@ func _enemy_act(e: Dictionary) -> void:
 		if e["skip"]:
 			_log("%s moves slowly..." % e["name"])
 			return
-	var step := _step_toward(e["pos"], p)
+	# Lured enemies step toward the illusion; the rest step toward the player.
+	var step := _step_toward(e["pos"], target)
 	if step != Vector2i.ZERO:
 		e["pos"] = e["pos"] + step
 
@@ -1515,9 +1556,10 @@ func _start_player_turn() -> void:
 	_log("— Turn %d —" % turn)
 	# Danger Intuition (Seer passive): adjacent enemies will attack
 	# in the enemy phase — marked with a red ring (board.gd) + one log line.
+	# A lured enemy hunts the illusion instead, so it is not a danger.
 	var dangers: Array = []
 	for e in enemies:
-		if adjacent(player["pos"], e["pos"]):
+		if adjacent(player["pos"], e["pos"]) and _enemy_target(e) == player["pos"]:
 			dangers.append(e)
 	if not dangers.is_empty():
 		var names: Array[String] = []
@@ -2134,12 +2176,20 @@ func _update_hud() -> void:
 		else:
 			var parts: Array[String] = []
 			for e in enemies:
-				parts.append("%s HP %d/%d" % [e["name"], maxi(int(e["hp"]), 0), int(e["max_hp"])])
+				parts.append("%s HP %d/%d" % [_short_enemy_name(str(e["name"])), maxi(int(e["hp"]), 0), int(e["max_hp"])])
 			enemy_status.text = "Enemies: " + "  ·  ".join(parts)
+		# One line tall: shrink the font (down to 12) if the line would
+		# wrap — a wrapped second line would paint over the footer below.
+		var es_font := enemy_status.get_theme_font("font")
+		var es_size := 15
+		while es_size > 12 and es_font.get_string_size(enemy_status.text, HORIZONTAL_ALIGNMENT_LEFT, -1, es_size).x > 500.0:
+			es_size -= 1
+		enemy_status.add_theme_font_size_override("font_size", es_size)
 	# Danger Intuition: positions of adjacent enemies (red ring in board.gd).
+	# A lured enemy hunts the illusion, not the player — it gets no ring.
 	danger_tiles.clear()
 	for e in enemies:
-		if adjacent(player["pos"], e["pos"]):
+		if adjacent(player["pos"], e["pos"]) and _enemy_target(e) == player["pos"]:
 			danger_tiles.append(e["pos"])
 	_update_ability_buttons()
 	_update_passive_labels()
@@ -2196,6 +2246,15 @@ func _update_ability_buttons() -> void:
 			b.text = base
 
 
+# Short enemy name for one-line HUD labels (enemy status + intent): the
+# full names ("Wild Beyonder S7", "Stone Guardian") are too long — with
+# 3 enemies the status line wrapped onto the footer label below it, and a
+# long intent line was clipped by the viewport bottom. Log lines and the
+# board keep the full names.
+func _short_enemy_name(full: String) -> String:
+	return full.replace("Wild Beyonder", "Beyonder").replace("Stone Guardian", "Guardian")
+
+
 func _ability_short_name(ability_id: String) -> String:
 	match ability_id:
 		"paper_dagger":
@@ -2241,11 +2300,13 @@ func _update_passive_labels() -> void:
 				near = e
 		if near != null:
 			var intent := "will move closer"
-			if adjacent(player["pos"], near["pos"]):
+			if illusion_tile.x >= 0 and _enemy_target(near) == illusion_tile:
+				intent = "will chase your illusion"
+			elif adjacent(player["pos"], near["pos"]):
 				intent = "will attack"
 			elif bool(near.get("slow", false)) and not bool(near.get("skip", false)):
 				intent = "will drift slowly"
-			intent_label.text = "Danger Intuition+: %s %s." % [str(near["name"]), intent]
+			intent_label.text = "Danger Intuition+: %s %s." % [_short_enemy_name(str(near["name"])), intent]
 		else:
 			intent_label.text = ""
 	else:
@@ -2543,6 +2604,9 @@ func _build_dungeon_hud() -> void:
 	enemy_status = _make_label("Enemies: —", 15, Color(0.82, 0.82, 0.88))
 	enemy_status.position = Vector2(752, 502)
 	enemy_status.size = Vector2(512, 24)
+	# Safety net: a wrapped second line must clip inside this box, never
+	# paint over the footer label below (see _short_enemy_name).
+	enemy_status.clip_text = true
 	dungeon_hud.add_child(enemy_status)
 
 	var foot := _make_label("Spirit Vision: 3 Spirituality, +10 Madness, next attack +3 damage.",
@@ -3424,6 +3488,70 @@ func _take_screenshot() -> void:
 		_open_move_preview()
 		_update_hud()
 		board.queue_redraw()
+	elif autotest_mode == "screenshot-illusion":
+		# S7 dungeon, illusion placed as a lure through the real UI path:
+		# a Brigand 4-6 tiles from the player, the illusion 2-3 from the
+		# player and 2 from the Brigand — after the enemy phase the
+		# Brigand has stepped up beside the illusion (about to shatter it).
+		save_state.data["sequence"] = 7
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var p: Vector2i = player["pos"]
+		var foe = null
+		for e in enemies:
+			if not bool(e.get("slow", false)):
+				foe = e
+				break
+		if foe != null:
+			var reach := _reachable_floor_tiles(p)
+			var foe_tile := Vector2i(-1, -1)
+			var ill_tile := Vector2i(-1, -1)
+			for ft in reach:
+				if chebyshev(p, ft) < 4 or chebyshev(p, ft) > 6 or is_occupied(ft) or torches.has(ft):
+					continue
+				for it in reach:
+					if chebyshev(p, it) < 2 or chebyshev(p, it) > 3 or is_occupied(it):
+						continue
+					if chebyshev(ft, it) != 2:
+						continue
+					foe_tile = ft
+					ill_tile = it
+					break
+				if foe_tile.x >= 0:
+					break
+			if foe_tile.x >= 0:
+				foe["pos"] = foe_tile
+				_on_ability_button("illusion")
+				_handle_board_tap(ill_tile)
+				await get_tree().process_frame
+				await get_tree().process_frame
+				_update_hud()
+				board.queue_redraw()
+	elif autotest_mode == "screenshot-late-game":
+		# S7 dungeon with the three buffed late-game foes placed near the
+		# player, so the HUD enemy line shows the new HP (Magician 24,
+		# Stone Guardian 30, Wraith 18).
+		save_state.data["sequence"] = 7
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		var late_types := ["beyonder_magician", "stone_guardian", "wraith"]
+		var late_dists := [2, 3, 4]
+		enemies = []
+		for i in range(late_types.size()):
+			var lt: Dictionary = GameData.ENEMY_TYPES[late_types[i]]
+			var spot := _find_free_tile_near(late_dists[i])
+			if spot.x < 0:
+				spot = _find_free_tile_near(5)
+			if spot.x >= 0:
+				enemies.append({"type": late_types[i], "name": lt["name"], "pos": spot,
+					"hp": int(lt["hp"]), "max_hp": int(lt["hp"]),
+					"dmg": int(lt["dmg"]), "slow": bool(lt["slow"]), "skip": false})
+		_update_hud()
+		board.queue_redraw()
 	else:
 		if autotest_mode == "screenshot-abilities":
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
@@ -3467,6 +3595,10 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-popup.png"
 	elif autotest_mode == "screenshot-move":
 		path = "/tmp/lotm-shot-move.png"
+	elif autotest_mode == "screenshot-illusion":
+		path = "/tmp/lotm-shot-illusion.png"
+	elif autotest_mode == "screenshot-late-game":
+		path = "/tmp/lotm-shot-late-game.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -3495,6 +3627,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-move-preview":
 		await _autotest_move_preview()
+		return
+
+	if autotest_mode == "autotest-illusion":
+		await _autotest_illusion()
 		return
 
 	if autotest_mode == "autotest-shop":
@@ -4543,4 +4679,284 @@ func _autotest_move_preview() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-move-preview: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+# --- Illusion-as-lure autotest ------------------------------------------------
+# (a) Placement: _illusion_targets() is exactly the free, reachable floor
+#     within range 3 of the player (no wall tile, no occupied tile, nothing
+#     at distance 4+); a tile at distance 3 exists; a wall placed on a
+#     valid target removes it from the set (and removing the wall restores
+#     it); tapping a tile at distance 4 through the real UI path places
+#     nothing, costs no SP, and leaves targeting active.
+# (b) Lure, far enemy: with the illusion closer to a Brigand than the
+#     player is, the Brigand steps toward the illusion (not the player)
+#     during the real enemy phase, the player takes no damage, and on the
+#     next act — now adjacent — the Brigand shatters the illusion with 1
+#     hit while the player still takes no damage.
+# (c) No lure when the player is closer: the enemy steps toward the
+#     player instead and the illusion stays on the board.
+# (d) Duration + cost + one-at-a-time: placing costs 3 SP, a second
+#     placement while one is active changes nothing and costs no SP, and
+#     the illusion is gone after 2 turns (still there at the start of
+#     turn 2, faded at the start of turn 3).
+# Every placement goes through _on_ability_button + _handle_board_tap —
+# the same functions real clicks use. Enemies are parked far except the
+# one under test, so no stray attack can touch the player.
+func _autotest_illusion() -> void:
+	var fails: Array[String] = []
+
+	# --- (a) placement set ------------------------------------------------
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0  # Calm tier: no whisper hijack, no hallucination
+	_update_hud()
+	_autotest_move_enemies_far()
+	var p: Vector2i = player["pos"]
+	var reach := _reachable_floor_tiles(p)
+	var targets := _illusion_targets()
+	if targets.is_empty():
+		fails.append("(a) no illusion targets at all")
+	var has_d3 := false
+	for t in targets:
+		if chebyshev(p, t) == 3:
+			has_d3 = true
+		if chebyshev(p, t) > 3:
+			fails.append("(a) target %s is beyond range 3" % str(t))
+		if is_wall(t):
+			fails.append("(a) target %s is a wall" % str(t))
+		if is_occupied(t):
+			fails.append("(a) target %s is occupied" % str(t))
+		if not reach.has(t):
+			fails.append("(a) target %s is not reachable from the player (through a wall?)" % str(t))
+	if not has_d3:
+		fails.append("(a) no target at exactly distance 3 (range is 3)")
+	# Every free, reachable floor tile within range 3 must be a target.
+	for t in reach:
+		if t == p or chebyshev(p, t) > 3 or is_occupied(t):
+			continue
+		if not targets.has(t):
+			fails.append("(a) free reachable tile %s within range 3 is not a target" % str(t))
+	# A wall on a valid target removes it (and removing the wall restores it).
+	if not targets.is_empty():
+		var wt: Vector2i = targets[0]
+		walls[wt] = true
+		if _illusion_targets().has(wt):
+			fails.append("(a) walled tile %s is still an illusion target" % str(wt))
+		walls.erase(wt)
+		if not _illusion_targets().has(wt):
+			fails.append("(a) tile %s did not come back as a target after the wall was removed" % str(wt))
+	# Out-of-range tap through the real UI path: nothing placed, no SP spent.
+	var far4 := Vector2i(-1, -1)
+	for t in reach:
+		if chebyshev(p, t) == 4 and not is_occupied(t) and not is_wall(t):
+			far4 = t
+			break
+	if far4.x < 0:
+		fails.append("(a) no free reachable tile at distance 4 to tap")
+	else:
+		var sp_a: int = int(player["sp"])
+		_on_ability_button("illusion")
+		_handle_board_tap(far4)
+		if illusion_tile.x >= 0:
+			fails.append("(a) out-of-range tap at %s placed an illusion" % str(far4))
+		if int(player["sp"]) != sp_a:
+			fails.append("(a) out-of-range tap cost SP (%d -> %d)" % [sp_a, int(player["sp"])])
+		if targeting != "illusion":
+			fails.append("(a) targeting cleared after an invalid tap (expected to stay on illusion)")
+		targeting = ""
+		_update_hud()
+
+	# --- (b) lure: far Brigand walks to the illusion, then shatters it ---
+	save_state.data["sequence"] = 7
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	p = player["pos"]
+	var foe = null
+	for e in enemies:
+		if not bool(e.get("slow", false)):
+			foe = e
+			break
+	if foe == null:
+		fails.append("(b) no non-slow enemy to test the lure with")
+	else:
+		reach = _reachable_floor_tiles(p)
+		var foe_tile := Vector2i(-1, -1)
+		var ill_tile := Vector2i(-1, -1)
+		for ft in reach:
+			if chebyshev(p, ft) < 4 or chebyshev(p, ft) > 6 or is_occupied(ft) or torches.has(ft):
+				continue
+			for it in reach:
+				if chebyshev(p, it) < 2 or chebyshev(p, it) > 3 or is_occupied(it):
+					continue
+				if chebyshev(ft, it) != 2:
+					continue
+				# The foe must have a free step tile beside the illusion,
+				# or its step could be a wall sidestep instead of closing in.
+				var step_ok := false
+				for dx in [-1, 0, 1]:
+					for dy in [-1, 0, 1]:
+						var nt := ft + Vector2i(dx, dy)
+						if chebyshev(nt, it) == 1 and in_bounds(nt) and not is_wall(nt) and not is_occupied(nt):
+							step_ok = true
+				if not step_ok:
+					continue
+				foe_tile = ft
+				ill_tile = it
+				break
+			if foe_tile.x >= 0:
+				break
+		if foe_tile.x < 0:
+			fails.append("(b) no foe/illusion pair found (foe 4-6 from player, illusion 2-3 from player, 2 from foe)")
+		else:
+			foe["pos"] = foe_tile
+			var hp_b: int = int(player["hp"])
+			var sp_b: int = int(player["sp"])
+			_on_ability_button("illusion")
+			_handle_board_tap(ill_tile)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			if illusion_tile != ill_tile:
+				fails.append("(b) illusion not placed at %s (at %s)" % [str(ill_tile), str(illusion_tile)])
+			# Placement cost 3 SP, then the new turn regenerates +2 SP.
+			var exp_sp_b := mini(sp_b - 3 + SP_REGEN, int(player.get("max_sp", PLAYER_MAX_SP)))
+			if int(player["sp"]) != exp_sp_b:
+				fails.append("(b) SP %d -> %d (expected %d = -3 cost + %d regen)" % [sp_b, int(player["sp"]), exp_sp_b, SP_REGEN])
+			if phase != "player":
+				fails.append("(b) phase=%s after placement + enemy phase (expected player)" % phase)
+			# The enemy phase already ran: the Brigand stepped toward the illusion.
+			if chebyshev(foe["pos"], ill_tile) != 1:
+				fails.append("(b) Brigand did not step toward the illusion (foe at %s, illusion at %s, player at %s)" % [str(foe["pos"]), str(ill_tile), str(player["pos"])])
+			if int(player["hp"]) != hp_b:
+				fails.append("(b) player took damage while the Brigand was lured (hp %d -> %d)" % [hp_b, int(player["hp"])])
+			if illusion_tile.x < 0:
+				fails.append("(b) illusion gone after 1 enemy step (expected to survive until attacked)")
+			else:
+				# Now adjacent: the next act shatters the illusion with 1 hit.
+				_enemy_act(foe)
+				if illusion_tile.x >= 0:
+					fails.append("(b) illusion survived an adjacent attack (expected to shatter after 1 hit)")
+				if int(player["hp"]) != hp_b:
+					fails.append("(b) player took damage from the illusion attack (hp %d -> %d)" % [hp_b, int(player["hp"])])
+				# With the illusion gone, the Brigand hunts the player again.
+				var pos_before: Vector2i = foe["pos"]
+				var d_before := chebyshev(foe["pos"], player["pos"])
+				_enemy_act(foe)
+				if foe["pos"] == pos_before:
+					fails.append("(b) Brigand did not move after the illusion shattered")
+				elif chebyshev(foe["pos"], player["pos"]) > d_before:
+					fails.append("(b) Brigand stepped away from the player after the illusion shattered")
+
+	# --- (c) no lure when the player is closer ------------------------------
+	save_state.data["sequence"] = 7
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	p = player["pos"]
+	var foe_c = null
+	for e in enemies:
+		if not bool(e.get("slow", false)):
+			foe_c = e
+			break
+	if foe_c == null:
+		fails.append("(c) no non-slow enemy to test with")
+	else:
+		reach = _reachable_floor_tiles(p)
+		var foe_c_tile := Vector2i(-1, -1)
+		var ill_c_tile := Vector2i(-1, -1)
+		for ft in reach:
+			if chebyshev(p, ft) != 2 or is_occupied(ft) or torches.has(ft):
+				continue
+			# The foe must have a free step tile beside the player, or its
+			# step could be a wall sidestep instead of closing in.
+			var step_ok_c := false
+			for dx in [-1, 0, 1]:
+				for dy in [-1, 0, 1]:
+					var nt := ft + Vector2i(dx, dy)
+					if chebyshev(p, nt) == 1 and in_bounds(nt) and not is_wall(nt) and not is_occupied(nt):
+						step_ok_c = true
+			if not step_ok_c:
+				continue
+			for it in reach:
+				if chebyshev(p, it) != 3 or is_occupied(it):
+					continue
+				if chebyshev(ft, it) <= chebyshev(ft, p):
+					continue
+				foe_c_tile = ft
+				ill_c_tile = it
+				break
+			if foe_c_tile.x >= 0:
+				break
+		if foe_c_tile.x < 0:
+			fails.append("(c) no foe/illusion pair found (foe 2 from player, illusion 3 from player and farther from the foe)")
+		else:
+			foe_c["pos"] = foe_c_tile
+			var hp_c: int = int(player["hp"])
+			_on_ability_button("illusion")
+			_handle_board_tap(ill_c_tile)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			if illusion_tile != ill_c_tile:
+				fails.append("(c) illusion not placed at %s (at %s)" % [str(ill_c_tile), str(illusion_tile)])
+			# The enemy phase already ran: the foe stepped toward the player.
+			if chebyshev(foe_c["pos"], p) != 1:
+				fails.append("(c) foe did not step toward the player (foe at %s, player at %s, illusion at %s)" % [str(foe_c["pos"]), str(p), str(ill_c_tile)])
+			if illusion_tile.x < 0:
+				fails.append("(c) illusion vanished even though the foe was not lured")
+			if int(player["hp"]) != hp_c:
+				fails.append("(c) player took damage while the foe was only stepping closer (hp %d -> %d)" % [hp_c, int(player["hp"])])
+
+	# --- (d) duration (2 turns) + one-at-a-time ------------------------------
+	save_state.data["sequence"] = 7
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	p = player["pos"]
+	var targets_d := _illusion_targets()
+	if targets_d.is_empty():
+		fails.append("(d) no illusion targets on a fresh battle")
+	else:
+		var sp_d: int = int(player["sp"])
+		_on_ability_button("illusion")
+		_handle_board_tap(targets_d[0])
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if illusion_tile != targets_d[0]:
+			fails.append("(d) illusion not placed at %s (at %s)" % [str(targets_d[0]), str(illusion_tile)])
+		# Placement cost 3 SP, then the new turn regenerates +2 SP.
+		var exp_sp_d := mini(sp_d - 3 + SP_REGEN, int(player.get("max_sp", PLAYER_MAX_SP)))
+		if int(player["sp"]) != exp_sp_d:
+			fails.append("(d) SP %d -> %d (expected %d = -3 cost + %d regen)" % [sp_d, int(player["sp"]), exp_sp_d, SP_REGEN])
+		# Placement already ended turn 1, so one turn has ticked: 2 -> 1.
+		if illusion_turns != 1:
+			fails.append("(d) illusion_turns=%d after placement + turn 1 (expected 1)" % illusion_turns)
+		if illusion_tile.x < 0:
+			fails.append("(d) illusion gone before turn 2 (expected to last 2 turns)")
+		# A second placement while one is active: nothing changes, no SP spent.
+		var sp_d2: int = int(player["sp"])
+		var ill_d: Vector2i = illusion_tile
+		_execute_illusion(targets_d[0] if targets_d.size() > 1 else targets_d[0])
+		if illusion_tile != ill_d:
+			fails.append("(d) second placement moved the illusion")
+		if int(player["sp"]) != sp_d2:
+			fails.append("(d) second placement cost SP (%d -> %d)" % [sp_d2, int(player["sp"])])
+		# Wait out turn 2: the illusion fades at the start of turn 3.
+		_player_wait()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if illusion_tile.x >= 0:
+			fails.append("(d) illusion still on the board after 2 turns (turns left=%d)" % illusion_turns)
+		if phase != "player":
+			fails.append("(d) phase=%s after waiting out turn 2 (expected player)" % phase)
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-illusion: PASS - placement range 3, reachable floor only, walls block it, out-of-range tap rejected; lured Brigand walks to the illusion and shatters it in 1 hit without touching the player; no lure when the player is closer; costs 3 SP, one at a time, lasts 2 turns.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-illusion: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)

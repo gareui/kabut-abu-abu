@@ -109,22 +109,27 @@ average HP remaining, and average Madness gained; economy logging is
 also collected from the progression path.
 
 Results (`--autotest-balance`, run 3×; combat numbers identical across
-runs — the arena is deterministic; gold varies slightly by loot rolls):
+runs — the arena is deterministic; gold varies slightly by loot rolls).
+The "before" column below is re-measured on this commit (the Phase 2
+table's turn counts — 2/3/4 — no longer match current runs, which
+measure 3/4/5; HP/Madness match).
 
-| Enemy | Win rate (20 runs) | Avg turns | Avg HP left | Avg Madness gained |
+| Enemy | Win rate before → after (20 runs) | Avg turns before → after | Avg HP left before → after | Avg Madness before → after |
 |---|---|---|---|---|
-| Brigand | 20/20 (100%) | 2.0 | 18.0 | +13.0 |
-| Wraith | 20/20 (100%) | 3.0 | 14.0 | +26.0 |
-| Wild Beyonder S9 | 20/20 (100%) | 3.0 | 14.0 | +26.0 |
-| Wild Beyonder S8 (Clown) | 20/20 (100%) | 3.0 | 12.0 | +26.0 |
-| Wild Beyonder S7 (Magician) | 20/20 (100%) | 4.0 | 5.0 | +39.0 |
-| Lavos Squid | 20/20 (100%) | 3.0 | 16.0 | +26.0 |
-| Sewer Rat | 20/20 (100%) | 2.0 | 19.0 | +13.0 |
-| Stone Guardian | 20/20 (100%) | 4.0 | 8.0 | +39.0 |
+| Brigand | 20/20 → 20/20 | 3.0 → 3.0 | 18.0 → 18.0 | +13.0 → +13.0 |
+| Wraith | 20/20 → 20/20 | 4.0 → 5.0 | 14.0 → 11.0 | +26.0 → +39.0 |
+| Wild Beyonder S9 | 20/20 → 20/20 | 4.0 → 4.0 | 14.0 → 14.0 | +26.0 → +26.0 |
+| Wild Beyonder S8 (Clown) | 20/20 → 20/20 | 4.0 → 4.0 | 12.0 → 12.0 | +26.0 → +26.0 |
+| Wild Beyonder S7 (Magician) | 20/20 → 20/20 | 5.0 → 5.0 | 5.0 → **2.0** | +39.0 → +39.0 |
+| Lavos Squid | 20/20 → 20/20 | 4.0 → 4.0 | 16.0 → 16.0 | +26.0 → +26.0 |
+| Sewer Rat | 20/20 → 20/20 | 3.0 → 3.0 | 19.0 → 19.0 | +13.0 → +13.0 |
+| Stone Guardian | 20/20 → 20/20 | 5.0 → 6.0 | 8.0 → **4.0** | +39.0 → +52.0 |
 
 Economy (real path, 3 runs): start 50 gold → after Clear the Ruins
-116–120 → after buying S9 supplements (49 gold) 67–71 → after Deliver
-Goods 111–115 → after Rat Infestation 166–175.
+117–122 → after buying S9 supplements (49 gold) 68–73 → after Deliver
+Goods 112–121 → after Rat Infestation 172–180. (Before: 115–117 →
+66–68 → 109–116 → 167–176 — practically unchanged; the buffs touch
+no loot or prices.)
 
 **No balance numbers were changed in Phase 2.** The arena is 1v1 with
 adjacent spawn — deliberately favorable to the player — so a 100% win
@@ -133,6 +138,67 @@ distant spawns, Madness accumulating across the run). Even in the
 favorable arena the toughest foes are close fights: the Magician leaves
 the player at 5 HP, the Stone Guardian at 8 HP. Human playtesting is
 still needed before any tuning.
+
+## Late-game enemy buffs (skill round: stronger late-game enemies)
+
+Playtest feedback (Klein, reached Magician S7): Air Bullet felt
+overpowered *because the enemies were weak* — so no skill was nerfed
+(Air Bullet stays 8 damage, 3 SP, range 4, cooldown 2); the late-game
+enemies were buffed instead. All changes are in `scripts/data.gd`
+(`ENEMY_TYPES`) only; no mechanics changed.
+
+| Enemy | Change | Reason (Air Bullet math: 8 dmg per shot, S7 player 30 HP) |
+|---|---|---|
+| Wild Beyonder S7 (Magician) | HP 20 → 24, dmg 5 → 6 | Was killed by Air Bullet + Paper Dagger + Air Bullet on turn 3 while landing only ~2–3 × 5 dmg. Now the same rotation (8+6+8 = 22 < 24) needs a 4th-turn finisher, and 3 hits × 6 = 18 of the player's 30 HP. HP 24 (not 25) is deliberate: at 25 the S9 arena win rate would be 0/20 and the intended S8 matchup (Hunt the Magician, the S8→S7 progression fight) would end at ~1 HP; at 24 the S9 arena still wins at 2 HP and the S8 fight at ~7 HP. |
+| Stone Guardian | HP 24 → 30, dmg 4 (unchanged) | Was killed by exactly 3 Air Bullets (24). Now survives 3 Air Bullets (24 < 30); even Air Bullet + Paper Dagger + Air Bullet + Paper Dagger (28) falls short, so a 5th turn is needed. Damage was tried at 5 first: the S9 arena went 0/20 — the player needs 4 attacks (8×4 = 32) but takes 4 × 5 = 20 damage, exactly its full HP, and dies on turn 4. At dmg 4 the arena still wins, at 4 HP. |
+| Wraith | HP 14 → 18, dmg 3 (unchanged) | The Magician's guard in Hunt the Magician died to 2 Air Bullets (16). Now survives 2 and needs a 3rd shot or a melee finisher. Damage stays 3: at dmg 4 the S9 ritual fight in `autotest-progression` (melee only, 2 Brigands also hitting) could kill the player exactly on turn 3 (4×3 + 2×4 = 20); at dmg 3 the worst case leaves 3 HP. |
+
+Unchanged on purpose: Wild Beyonder S8 (Clown, HP 16) is the S8
+progression target, not a late-game foe — buffing it would shift S8
+progression for no late-game gain. Brigand, Wild Beyonder S9, Lavos
+Squid and Sewer Rat are early-game enemies and untouched.
+
+Note: the balance autotest still prints "win rate very high — easy for
+a tough foe" for the Magician and the Guardian, because that NOTE is
+triggered by the 100% win rate alone. The HP-left column tells the
+real story: both fights are now decided by 2–4 HP in the player's
+favor, in an arena deliberately stacked for the player. The S7
+Air Bullet numbers above are calculated from the data (8 damage per
+shot), not simulated — the autotest arena uses a scripted S9 player
+(melee + Spirit Vision), so the table measures the buffs' cost to a
+lower-Sequence player, not the S7 experience itself. Human playtesting
+at S7 is still needed to confirm the feel.
+
+## Illusion as a lure (skill round: Illusion rework)
+
+Playtest feedback (Klein, Magician S7): Illusion should be placeable
+*around* an enemy so the enemy walks up to it — a lure, not just a
+decoy that waits beside the player. Changes, all in
+`scripts/data.gd` (`ABILITIES["illusion"]`) and `scripts/main.gd`:
+
+- **Placement range 1 → 3.** Valid targets are the free, reachable
+  floor tiles within 3 tiles of the player (BFS from the player, so a
+  tile behind a wall with no path around it can never be chosen — the
+  illusion cannot be placed through a wall). The targeting highlight
+  in `board.gd` follows automatically (it already reads
+  `_illusion_targets()`).
+- **Lure behaviour.** Each enemy now hunts a target picked by
+  `_enemy_target()`: the illusion, when it is closer to that enemy
+  than the player is (Chebyshev distance); a tie goes to the illusion
+  when the enemy is already standing beside it (the old "attack the
+  illusion first" rule). A lured enemy steps toward the illusion with
+  the same BFS pathfinding it uses for the player, and attacks it on
+  arrival. When the player is closer, the enemy hunts the player
+  exactly as before.
+- **Unchanged:** 3 SP, lasts 2 turns, vanishes after 1 attack, only 1
+  illusion at a time. Slow enemies still only move every other enemy
+  turn — including toward a lure. Danger Intuition (red ring, "will
+  attack" warning, Danger Intuition+ intent) now ignores lured
+  enemies, since they hunt the illusion, not the player.
+- **Verified by `--autotest-illusion`** (placement set exact, walls
+  block placement, out-of-range tap rejected; lured Brigand walks to
+  the illusion and shatters it in 1 hit without touching the player;
+  no lure when the player is closer; 3 SP, one at a time, 2 turns).
 
 ## Systems in the game (Stage 1 + Stage 2 + Stage 3, plus Phase 2)
 
@@ -170,7 +236,7 @@ still needed before any tuning.
   dmg 3, greedy like a Brigand) and Lavos Squid ("Q", blue-teal, HP 10,
   dmg 2, slow like a Wraith).
 - **New enemies (Stage 3)** — Wild Beyonder S8 ("C", orange, HP 16,
-  dmg 4) and Wild Beyonder S7 ("M", blue, HP 20, dmg 5); both drop the
+  dmg 4) and Wild Beyonder S7 ("M", blue, HP 24, dmg 6); both drop the
   Clown/Magician Beyonder Characteristic (the main ingredient of the
   S8/S7 potions).
 - **New enemies (Phase 2)** — Sewer Rat and Stone Guardian.
@@ -381,7 +447,7 @@ kabut-abu-abu/
   the shop, not dropped by enemies) — S9→S8→S7 progression was
   impossible without test setup. Fixed in Stage 3: 2 new enemies
   **Wild Beyonder S8 (Clown, HP 16, dmg 4)** and **Wild Beyonder S7
-  (Magician, HP 20, dmg 5)** that drop the Clown/Magician Beyonder
+  (Magician, HP 24, dmg 6)** that drop the Clown/Magician Beyonder
   Characteristic, plus 2 new contracts **Hunt a Wild Clown** (reward
   80 gold + S8 supplements) and **Hunt a Wild Magician** (reward
   100 gold + S7 supplements). Both enemies behave like Wild Beyonder S9
@@ -428,6 +494,8 @@ $GODOT --headless --path . -- --autotest-progression
 $GODOT --headless --path . -- --autotest-progression-fail
 $GODOT --headless --path . -- --autotest-inheritance
 $GODOT --headless --path . -- --autotest-manual-leave
+$GODOT --headless --path . -- --autotest-move-preview
+$GODOT --headless --path . -- --autotest-illusion
 $GODOT --headless --path . -- --autotest-balance
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village

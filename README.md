@@ -47,6 +47,7 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
 | Ability (per Sequence) | Ability panel below the board — tap a button, then tap a target |
 | Wait one turn | "Tunggu" button (or Space) |
 | Flee the dungeon | "Kabur" button (no reward, contract stays active; loot stays yours) |
+| Leave the dungeon (after clearing it) | "Leave Dungeon" button — replaces "Flee" once all enemies have fallen. The dungeon does NOT end by itself, so you can keep moving around first (e.g. to check a "?" figure — at Madness 30–59 that "?" is a hallucination, not loot). Tapping it shows VICTORY and pays the contract reward + collected loot. Dying after clearing is still a DEFEAT. |
 | Restart dungeon | "Restart" button (or R) |
 | Divination (before departing) | "Divinasi" button in the village (1x per expedition) — also +20% Seer digestion |
 | Drink potion / advance Sequence | Brew Workshop → "MINUM POTION ..." button (requirements shown in the panel) |
@@ -422,6 +423,8 @@ $GODOT --headless --path . -- --autotest-madness-tier
 $GODOT --headless --path . -- --autotest-loot
 $GODOT --headless --path . -- --autotest-progression
 $GODOT --headless --path . -- --autotest-progression-fail
+$GODOT --headless --path . -- --autotest-inheritance
+$GODOT --headless --path . -- --autotest-manual-leave
 $GODOT --headless --path . -- --autotest-balance
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
@@ -429,6 +432,9 @@ $GODOT --headless --path . -- --autotest-balance
 #                             xvfb-run $GODOT --path . -- --screenshot-brew
 #                             xvfb-run $GODOT --path . -- --screenshot-shop
 #                             xvfb-run $GODOT --path . -- --screenshot-title
+#                             xvfb-run $GODOT --path . -- --screenshot-clear
+#                             xvfb-run $GODOT --path . -- --screenshot-victory
+#                             xvfb-run $GODOT --path . -- --screenshot-popup
 ```
 
 `ERROR: Condition "status < 0" ... ERR_CANT_OPEN` warnings when running

@@ -72,12 +72,21 @@
 #   godot --headless --path . -- --autotest-balance   -> scripted fights vs
 #     every enemy type (20 runs each: win rate, avg turns/HP/Madness)
 #     + economy trace (gold over time on the real gameplay path)
+#   godot --headless --path . -- --autotest-manual-leave -> clear a dungeon,
+#     verify no auto-win (Leave Dungeon shown, player still moves), leave
+#     wins with exact reward + loot, second leave is a no-op
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
 #   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
 #   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
 #   (under Xvfb) -- --screenshot-abilities          -> S7 dungeon + Ability panel
 #   (under Xvfb) -- --screenshot-brew               -> brew screen at S9 (digestion 100%,
 #     ritual complete, S8 potion ready to drink)
+#   (under Xvfb) -- --screenshot-clear              -> cleared dungeon at
+#     Madness 35 (Uneasy "?" hallucination) + Leave Dungeon button
+#   (under Xvfb) -- --screenshot-victory            -> same, then Leave
+#     Dungeon: the VICTORY panel, centered in the 720 px viewport
+#   (under Xvfb) -- --screenshot-popup              -> brew screen with the
+#     WARNING — DRINK POTION popup (digestion 50%, ritual incomplete)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -136,6 +145,7 @@ var log_lines: Array[String] = []
 var fast := false  # true during autotest: no pause for enemy-turn animation
 var autotest_mode := ""
 var end_reason := ""  # "win" | "hp" | "madness"
+var dungeon_cleared := false  # all enemies fallen; dungeon not yet left (manual Leave Dungeon)
 
 # --- Dungeon state, Stage 2 -------------------------------------------------
 var torches: Array[Vector2i] = []  # 2 torch tiles (Flaming Jump)
@@ -190,6 +200,8 @@ var log_label: Label
 var buff_label: Label
 var spirit_button: Button
 var wait_button: Button
+var flee_button: Button
+var leave_button: Button
 var dungeon_info: Label
 var enemy_status: Label
 var mad_tier_label: Label
@@ -256,7 +268,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -286,9 +298,11 @@ func _parse_args() -> void:
 				"autotest-abilities", "autotest-madness-tier", "autotest-loot",
 				"autotest-progression", "autotest-progression-fail",
 				"autotest-inheritance", "autotest-balance",
+				"autotest-manual-leave",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
-				"screenshot-title"]:
+				"screenshot-title", "screenshot-clear", "screenshot-victory",
+				"screenshot-popup"]:
 			autotest_mode = clean
 
 
@@ -479,6 +493,9 @@ func start_game() -> void:
 	phase = "player"
 	spirit_buff = false
 	end_reason = ""
+	dungeon_cleared = false
+	leave_button.visible = false
+	flee_button.visible = true
 	# Reset Stage 2 combat state.
 	targeting = ""
 	cooldowns = {}
@@ -1406,9 +1423,8 @@ func _start_player_turn() -> void:
 
 
 func _check_end() -> bool:
-	if enemies.is_empty():
-		_win()
-		return true
+	if enemies.is_empty() and not dungeon_cleared:
+		_mark_dungeon_cleared()
 	if player["hp"] <= 0:
 		_lose("hp")
 		return true
@@ -1418,9 +1434,33 @@ func _check_end() -> bool:
 	return false
 
 
+# All enemies have fallen, but the dungeon does NOT end by itself: the
+# player keeps exploring (e.g. to check a "?" hallucination) and leaves
+# manually with Leave Dungeon. Death after clearing is still a DEFEAT
+# (checked in _check_end above).
+func _mark_dungeon_cleared() -> void:
+	dungeon_cleared = true
+	_log("All enemies have fallen. The dungeon is clear — leave when you are ready.")
+	dungeon_info.text = "Dungeon clear — press Leave Dungeon when ready."
+	flee_button.visible = false
+	leave_button.visible = true
+	_update_hud()
+	board.queue_redraw()
+
+
+# Leave a cleared dungeon: the only path to VICTORY (and the only place
+# the contract reward is given — _win stays the single reward site).
+func _leave_dungeon() -> void:
+	if not dungeon_cleared or phase != "player":
+		return
+	_sfx("click")
+	_win()
+
+
 func _win() -> void:
 	phase = "over"
 	end_reason = "win"
+	leave_button.visible = false
 	_sfx("sequence_up")
 	# Reward from the active contract (GameData.CONTRACTS).
 	var cid: String = str(save_state.data.get("active_contract", ""))
@@ -1448,7 +1488,9 @@ func _win() -> void:
 		+ "Contract complete." + reward_text
 		+ ("\n" + loot_text if loot_text != "" else ""))
 	end_button.text = "Back to Village"
-	_log("VICTORY! All enemies have fallen." + reward_text)
+	# One log line: the reward used to start with "\n\n", which pushed the
+	# log to 7 visual lines in a 5-line box and drew over the action row.
+	_log(("VICTORY! All enemies have fallen." + reward_text).replace("\n", " "))
 	end_panel.visible = true
 	_update_hud()
 	board.queue_redraw()
@@ -1457,6 +1499,7 @@ func _win() -> void:
 func _lose(kind: String) -> void:
 	phase = "over"
 	end_reason = kind
+	leave_button.visible = false
 	_sfx("game_over")
 	# Lose: HP restores 50% on returning to the village, Madness stays.
 	_sync_combat_to_state()
@@ -2290,6 +2333,7 @@ func _build_dungeon_hud() -> void:
 	log_label = _make_label("", 14, Color(0.65, 0.65, 0.72))
 	log_label.position = Vector2(16, 672)
 	log_label.size = Vector2(688, 108)
+	log_label.clip_contents = true  # never draw over the action row below
 	dungeon_hud.add_child(log_label)
 
 	# Action buttons (one row, 56 tall — touch-friendly).
@@ -2310,10 +2354,18 @@ func _build_dungeon_hud() -> void:
 	wait_button.pressed.connect(_player_wait)
 	row.add_child(wait_button)
 
-	var flee_button := _make_button("Flee")
+	flee_button = _make_button("Flee")
 	flee_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	flee_button.pressed.connect(_flee_dungeon)
 	row.add_child(flee_button)
+
+	# Shown only once the dungeon is cleared (replaces Flee in the row —
+	# same visible count, so the layout does not shift).
+	leave_button = _make_button("Leave Dungeon")
+	leave_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	leave_button.pressed.connect(_leave_dungeon)
+	leave_button.visible = false
+	row.add_child(leave_button)
 
 	var restart_button := _make_button("Restart")
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2584,8 +2636,15 @@ func _build_sefirah_screen() -> void:
 
 # --- Dungeon end panel (win/lose) ------------------------------------
 func _build_end_panel() -> void:
+	# Centered via a full-rect CenterContainer: PRESET_CENTER on the panel
+	# itself mis-centers once the panel grows (its top-left lands at the
+	# viewport center and the right edge runs past 720 px). The container
+	# ignores mouse input, so taps still reach the board while hidden.
+	var end_center := CenterContainer.new()
+	end_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	end_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(end_center)
 	end_panel = PanelContainer.new()
-	end_panel.set_anchors_preset(Control.PRESET_CENTER)
 	end_panel.custom_minimum_size = Vector2(560, 0)
 	end_panel.add_theme_stylebox_override("panel", _popup_style())
 	var vbox := VBoxContainer.new()
@@ -2601,13 +2660,17 @@ func _build_end_panel() -> void:
 	vbox.add_child(end_button)
 
 	end_panel.visible = false
-	hud.add_child(end_panel)
+	end_center.add_child(end_panel)
 
 
 # --- Generic popup panel (Stage 3: drink confirmation / result / losing control) ---
 func _build_popup_panel() -> void:
+	# Same CenterContainer centering as the end panel (see above).
+	var popup_center := CenterContainer.new()
+	popup_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	popup_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(popup_center)
 	popup_panel = PanelContainer.new()
-	popup_panel.set_anchors_preset(Control.PRESET_CENTER)
 	popup_panel.custom_minimum_size = Vector2(560, 0)
 	popup_panel.add_theme_stylebox_override("panel", _popup_style())
 	var vbox := VBoxContainer.new()
@@ -2626,7 +2689,7 @@ func _build_popup_panel() -> void:
 	vbox.add_child(popup_secondary)
 
 	popup_panel.visible = false
-	hud.add_child(popup_panel)
+	popup_center.add_child(popup_panel)
 
 # --- Screen engine ----------------------------------------------------------
 func show_screen(sname: String) -> void:
@@ -3095,6 +3158,58 @@ func _take_screenshot() -> void:
 				save_state.add_item(iid, int(ings[iid]))
 		_brew_recipe("potion_s8")
 		show_screen("brew")
+	elif autotest_mode == "screenshot-clear" or autotest_mode == "screenshot-victory":
+		# Cleared dungeon at Madness 35 (Uneasy tier -> "?" hallucination,
+		# like the playtest screenshot): scripted clear, then capture.
+		# screenshot-victory leaves via _leave_dungeon() before the shot.
+		save_state.data["active_contract"] = "clear_ruins"
+		save_state.data["madness"] = 35
+		var cleared := false
+		for attempt in range(5):
+			if cleared:
+				break
+			if attempt > 0:
+				_on_return_to_village()
+				popup_panel.visible = false
+				save_state.data["madness"] = 0
+				_on_sleep_inn()
+				save_state.data["madness"] = 35
+			start_game()
+			player["madness"] = 35
+			_update_hud()
+			var guard := 0
+			while not dungeon_cleared and phase != "over" and guard < 400:
+				guard += 1
+				if phase == "player":
+					_autotest_act()
+				await get_tree().process_frame
+				await get_tree().process_frame
+			cleared = dungeon_cleared
+		if not cleared and phase == "over":
+			print("SCREENSHOT %s: dungeon ended (%s) before clearing." % [autotest_mode, end_reason])
+		# Keep the Uneasy tier (and its "?" hallucination) for the shot.
+		if cleared:
+			player["madness"] = 35
+			_update_hud()
+			board.queue_redraw()
+		if autotest_mode == "screenshot-victory" and cleared:
+			_leave_dungeon()
+	elif autotest_mode == "screenshot-popup":
+		# Brew screen with a potion ready but NOT ready to drink
+		# (digestion 50%, ritual incomplete) — the DRINK button shows the
+		# real warning popup via the real call site.
+		save_state.data["digestion"] = 50
+		var ings2: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
+		for iid in ings2.keys():
+			if str(iid).begins_with("characteristic_"):
+				var ch2: Dictionary = save_state.data.get("characteristics", {})
+				ch2[iid] = int(ch2.get(iid, 0)) + int(ings2[iid])
+				save_state.data["characteristics"] = ch2
+			else:
+				save_state.add_item(iid, int(ings2[iid]))
+		_brew_recipe("potion_s8")
+		show_screen("brew")
+		_on_drink_button_pressed()
 	else:
 		if autotest_mode == "screenshot-abilities":
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
@@ -3130,6 +3245,12 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-shop.png"
 	elif autotest_mode == "screenshot-contracts":
 		path = "/tmp/lotm-shot-contracts.png"
+	elif autotest_mode == "screenshot-clear":
+		path = "/tmp/lotm-shot-clear.png"
+	elif autotest_mode == "screenshot-victory":
+		path = "/tmp/lotm-shot-victory.png"
+	elif autotest_mode == "screenshot-popup":
+		path = "/tmp/lotm-shot-popup.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -3150,6 +3271,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-balance":
 		await _autotest_balance()
+		return
+
+	if autotest_mode == "autotest-manual-leave":
+		await _autotest_manual_leave()
 		return
 
 	if autotest_mode == "autotest-shop":
@@ -3332,11 +3457,14 @@ func _run_autotest() -> void:
 		return
 
 	var guard := 0
-	while phase != "over" and guard < 400:
+	while phase != "over" and not dungeon_cleared and guard < 400:
 		guard += 1
 		if phase == "player":
 			_autotest_act()
 		await get_tree().process_frame
+
+	if dungeon_cleared:
+		_leave_dungeon()
 
 	if phase == "over":
 		if autotest_mode == "autotest":
@@ -3841,14 +3969,14 @@ func _balance_fight(etype: String) -> Dictionary:
 	_update_hud()
 	board.queue_redraw()
 	var guard := 0
-	while phase != "over" and guard < 200:
+	while phase != "over" and not dungeon_cleared and guard < 200:
 		guard += 1
 		if phase == "player":
 			_autotest_act()
 		await get_tree().process_frame
 		await get_tree().process_frame
-	var stuck := phase != "over"
-	return {"win": end_reason == "win", "turns": turn,
+	var stuck := phase != "over" and not dungeon_cleared
+	return {"win": dungeon_cleared or end_reason == "win", "turns": turn,
 		"hp": maxi(int(player.get("hp", 0)), 0),
 		"madness": int(player.get("madness", 0)) - mad_start,
 		"stuck": stuck}
@@ -3862,12 +3990,14 @@ func _balance_win_dungeon() -> bool:
 		_on_sleep_inn()
 		start_game()
 		var guard := 0
-		while phase != "over" and guard < 400:
+		while phase != "over" and not dungeon_cleared and guard < 400:
 			guard += 1
 			if phase == "player":
 				_autotest_act()
 			await get_tree().process_frame
 			await get_tree().process_frame
+		if dungeon_cleared:
+			_leave_dungeon()
 		if end_reason == "win":
 			return true
 		if phase != "over":
@@ -3917,3 +4047,90 @@ func _autotest_act() -> void:
 		_player_move(player["pos"] + step)
 	else:
 		_player_wait()
+
+
+# --- Manual-leave autotest ----------------------------------------------------
+# Clear a dungeon, verify the game does NOT end by itself (phase stays
+# "player", end panel hidden, Leave Dungeon shown, Flee hidden), the
+# player can still move, then Leave Dungeon wins with exactly the
+# contract reward + collected loot — and a second leave changes nothing.
+func _autotest_manual_leave() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	# Scripted clear (up to 3 attempts; rest + clear Madness between them).
+	var cleared := false
+	for attempt in range(3):
+		if cleared:
+			break
+		if attempt > 0:
+			_on_return_to_village()
+			popup_panel.visible = false
+			save_state.data["madness"] = 0
+			_on_sleep_inn()
+		start_game()
+		var guard := 0
+		while not dungeon_cleared and phase != "over" and guard < 400:
+			guard += 1
+			if phase == "player":
+				_autotest_act()
+			await get_tree().process_frame
+			await get_tree().process_frame
+		cleared = dungeon_cleared
+	if not cleared:
+		fails.append("dungeon did not clear in 3 attempts (phase=%s, enemies=%d)" % [phase, enemies.size()])
+	else:
+		if phase != "player":
+			fails.append("phase=%s after clear (expected player)" % phase)
+		if end_panel.visible:
+			fails.append("end panel shown before leaving (must stay hidden until Leave Dungeon)")
+		if not leave_button.visible:
+			fails.append("Leave Dungeon button not visible after clear")
+		if flee_button.visible:
+			fails.append("Flee button still visible after clear")
+		if end_reason != "":
+			fails.append("end_reason='%s' after clear (expected empty)" % end_reason)
+		# The player can still move while the dungeon is cleared.
+		player["madness"] = 0  # Calm tier: no whisper hijack can eat the move
+		_update_hud()
+		var pos_before: Vector2i = player["pos"]
+		var dests := _free_adjacent_tiles(pos_before)
+		if dests.is_empty():
+			fails.append("no free adjacent tile to move to after clear")
+		else:
+			_player_move(dests[0])
+			await get_tree().process_frame
+			await get_tree().process_frame
+			if player["pos"] == pos_before:
+				fails.append("player could not move after clear")
+			if phase != "player":
+				fails.append("phase=%s after moving post-clear (expected player)" % phase)
+		# Leave once: win + exactly contract reward + collected loot.
+		var gold_before := int(save_state.data["gold"])
+		var loot_g := loot_gold
+		var cid: String = str(save_state.data.get("active_contract", ""))
+		var reward := 0
+		if cid != "" and GameData.CONTRACTS.has(cid):
+			reward = int(GameData.CONTRACTS[cid]["reward_gold"])
+		_leave_dungeon()
+		if end_reason != "win":
+			fails.append("end_reason='%s' after Leave Dungeon (expected win)" % end_reason)
+		if not end_panel.visible:
+			fails.append("end panel not visible after Leave Dungeon")
+		if end_title.text != "VICTORY":
+			fails.append("end title='%s' (expected VICTORY)" % end_title.text)
+		if str(save_state.data.get("active_contract", "")) != "":
+			fails.append("active_contract not cleared after win")
+		var gold_after := int(save_state.data["gold"])
+		if gold_after != gold_before + reward + loot_g:
+			fails.append("gold=%d after leave (expected %d = %d + reward %d + loot %d)" % [gold_after, gold_before + reward + loot_g, gold_before, reward, loot_g])
+		# A second leave is a no-op: no double reward.
+		_leave_dungeon()
+		if int(save_state.data["gold"]) != gold_after:
+			fails.append("gold changed on second Leave Dungeon (%d -> %d)" % [gold_after, int(save_state.data["gold"])])
+	if fails.is_empty():
+		print("AUTOTEST autotest-manual-leave: PASS - dungeon cleared without auto-win (Leave Dungeon shown, Flee hidden, player still moves), leave wins with exact reward + loot, second leave is a no-op.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-manual-leave: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)

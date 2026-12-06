@@ -10,8 +10,8 @@ config_version=5
 
 [application]
 
-config/name="Kabut Abu-Abu"
-config/description="Game turn-based grid ala Stoneshard, versi Lord of the Mysteries. Fase 1: Seer Sequence 9 di desa Tingen — kontrak, toko, brew potion, dungeon, Madness, save di Sefirah Castle."
+config/name="Gray Fog"
+config/description="A Stoneshard-like turn-based grid game, Lord of the Mysteries-inspired. Phase 2: Seer Sequence 9 in Tingen village — contracts, shop, brew potions, dungeons, Madness, save at Sefirah Castle."
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 

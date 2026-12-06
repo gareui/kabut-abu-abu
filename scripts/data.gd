@@ -1,4 +1,4 @@
-# GameData — data STATIS Kabut Abu-Abu (Fase 1).
+# GameData — data STATIS Gray Fog (Fase 1).
 # ---------------------------------------------------------------------------
 # Hanya const — TIDAK ada state pemain di sini. Semua angka diambil dari
 # RENCANA-PROGRESI-LOTM.md (§2, §4, §6, §7). Angka game (damage, biaya,
@@ -25,56 +25,56 @@ class_name GameData
 # buy = 0 -> tidak dijual di toko.
 const ITEMS := {
 	# --- Konsumsi (toko) ---
-	"food": {"name": "Roti & Daging Kering", "desc": "Makanan untuk perjalanan. Bekal wajib sebelum dungeon.",
+	"food": {"name": "Bread & Dried Meat", "desc": "Travel rations. Essential supplies before a dungeon.",
 		"buy": 5, "sell": 2},
-	"sedative": {"name": "Obat Penenang", "desc": "Menurunkan Madness 10 saat dipakai. (Pakai: Tahap 3)",
+	"sedative": {"name": "Sedative", "desc": "Lowers Madness by 10 when used. (Use: Phase 3)",
 		"buy": 15, "sell": 7},
-	"bandage": {"name": "Perban", "desc": "Membalut luka. (Sistem luka: Fase 3)",
+	"bandage": {"name": "Bandage", "desc": "Dresses wounds. (Wound system: Phase 3)",
 		"buy": 8, "sell": 4},
 	# --- Alat (toko) ---
-	"paper": {"name": "Kertas", "desc": "Dibutuhkan Paper Dagger (Clown S8): 1 kertas per lemparan.",
+	"paper": {"name": "Paper", "desc": "Needed for Paper Dagger (Clown S8): 1 paper per throw.",
 		"buy": 3, "sell": 1},
-	"paper_figurine": {"name": "Boneka Kertas", "desc": "Dibutuhkan Paper Figurine Substitute (Magician S7).",
+	"paper_figurine": {"name": "Paper Doll", "desc": "Needed for Paper Figurine Substitute (Magician S7).",
 		"buy": 12, "sell": 6},
-	"torch": {"name": "Obor", "desc": "Sumber api — dibutuhkan Flaming Jump (Magician S7) di tile tujuan.",
+	"torch": {"name": "Torch", "desc": "A source of flame — needed for Flaming Jump (Magician S7) on the destination tile.",
 		"buy": 6, "sell": 3},
 	# --- Bahan potion Seer S9 (kanon, §2 dokumen) ---
-	"lavos_blood": {"name": "Darah Lavos Squid", "desc": "Bahan utama potion Seer S9 (kanon: 10 ml).",
+	"lavos_blood": {"name": "Lavos Squid Blood", "desc": "Main ingredient of the Seer S9 potion (canon: 10 ml).",
 		"buy": 40, "sell": 20},
-	"star_crystal": {"name": "Kristal Bintang", "desc": "Bahan utama potion Seer S9 (kanon: 50 g).",
+	"star_crystal": {"name": "Star Crystal", "desc": "Main ingredient of the Seer S9 potion (canon: 50 g).",
 		"buy": 35, "sell": 17},
-	"purified_water": {"name": "Air Murni", "desc": "Suplemen potion (kanon Seer S9: 100 ml).",
+	"purified_water": {"name": "Purified Water", "desc": "Potion supplement (canon Seer S9: 100 ml).",
 		"buy": 4, "sell": 2},
-	"night_vanilla": {"name": "Vanila Malam", "desc": "Suplemen potion Seer S9 (kanon: 13 tetes).",
+	"night_vanilla": {"name": "Night Vanilla", "desc": "Seer S9 potion supplement (canon: 13 drops).",
 		"buy": 10, "sell": 5},
-	"gold_mint": {"name": "Daun Gold Mint", "desc": "Suplemen potion Seer S9 (kanon: 7 daun).",
+	"gold_mint": {"name": "Gold Mint Leaf", "desc": "Seer S9 potion supplement (canon: 7 leaves).",
 		"buy": 8, "sell": 4},
-	"poison_hemlock": {"name": "Hemlock Beracun", "desc": "Suplemen potion Seer S9 (kanon: 3 tetes).",
+	"poison_hemlock": {"name": "Poison Hemlock", "desc": "Seer S9 potion supplement (canon: 3 drops).",
 		"buy": 12, "sell": 6},
-	"dragon_blood_grass": {"name": "Serbuk Dragon Blood Grass", "desc": "Suplemen potion (kanon Seer S9: 9 g).",
+	"dragon_blood_grass": {"name": "Dragon Blood Grass Powder", "desc": "Potion supplement (canon Seer S9: 9 g).",
 		"buy": 15, "sell": 7},
 	# --- Bahan potion S8/S7 (TODO verifikasi kanon — lihat RECIPES) ---
-	"moon_powder": {"name": "Serbuk Bulan", "desc": "Suplemen potion (resep S8 — TODO verifikasi kanon).",
+	"moon_powder": {"name": "Moon Powder", "desc": "Potion supplement (S8 recipe — canon TBD).",
 		"buy": 14, "sell": 7},
-	"silver_ink": {"name": "Tinta Perak", "desc": "Suplemen potion (resep S8 — TODO verifikasi kanon).",
+	"silver_ink": {"name": "Silver Ink", "desc": "Potion supplement (S8 recipe — canon TBD).",
 		"buy": 10, "sell": 5},
-	"phoenix_ash": {"name": "Abu Phoenix", "desc": "Suplemen potion (resep S7 — TODO verifikasi kanon).",
+	"phoenix_ash": {"name": "Phoenix Ash", "desc": "Potion supplement (S7 recipe — canon TBD).",
 		"buy": 20, "sell": 10},
 	# --- Karakteristik Beyonder (loot, §2 dokumen) ---
 	# Satu karakteristik Sequence yang sama bisa menggantikan SEMUA bahan
 	# utama potion — jalan pintas berburu Beyonder. (Pakai: Tahap 3.)
-	"characteristic_seer": {"name": "Karakteristik Beyonder Seer", "desc": "Mengendap dari Beyonder Seer yang gugur. Pengganti bahan utama potion S9.",
+	"characteristic_seer": {"name": "Seer Beyonder Characteristic", "desc": "Condensed from a fallen Seer Beyonder. Replaces the S9 potion's main ingredients.",
 		"buy": 0, "sell": 50},
-	"characteristic_clown": {"name": "Karakteristik Beyonder Clown", "desc": "Mengendap dari Beyonder Clown yang gugur. Bahan utama potion S8.",
+	"characteristic_clown": {"name": "Clown Beyonder Characteristic", "desc": "Condensed from a fallen Clown Beyonder. Main ingredient of the S8 potion.",
 		"buy": 0, "sell": 80},
-	"characteristic_magician": {"name": "Karakteristik Beyonder Magician", "desc": "Mengendap dari Beyonder Magician yang gugur. Bahan utama potion S7.",
+	"characteristic_magician": {"name": "Magician Beyonder Characteristic", "desc": "Condensed from a fallen Magician Beyonder. Main ingredient of the S7 potion.",
 		"buy": 0, "sell": 120},
 	# --- Hasil brew (tidak dijual di toko) ---
-	"potion_s9": {"name": "Potion Seer (S9)", "desc": "Potion Sequence 9 Jalur Seer. Minum untuk menjadi Seer.",
+	"potion_s9": {"name": "Seer Potion (S9)", "desc": "Sequence 9 Seer Pathway potion. Drink to become a Seer.",
 		"buy": 0, "sell": 0},
-	"potion_s8": {"name": "Potion Clown (S8)", "desc": "Potion Sequence 8 Jalur Clown. Minum di Bengkel Brew untuk naik ke Clown (butuh pencernaan 100% + ritual selesai).",
+	"potion_s8": {"name": "Clown Potion (S8)", "desc": "Sequence 8 Clown Pathway potion. Drink at the Brew Workshop to advance to Clown (requires 100% digestion + completed ritual).",
 		"buy": 0, "sell": 0},
-	"potion_s7": {"name": "Potion Magician (S7)", "desc": "Potion Sequence 7 Jalur Magician. Minum di Bengkel Brew untuk naik ke Magician (butuh pencernaan 100% + ritual selesai).",
+	"potion_s7": {"name": "Magician Potion (S7)", "desc": "Sequence 7 Magician Potion. Drink at the Brew Workshop to advance to Magician (requires 100% digestion + completed ritual).",
 		"buy": 0, "sell": 0},
 }
 
@@ -84,10 +84,10 @@ const ITEMS := {
 # (jumlah kanon sebenarnya ditulis di deskripsi tiap bahan / di bawah).
 const RECIPES := {
 	"potion_s9": {
-		"name": "Potion Seer — Sequence 9",
+		"name": "Seer Potion — Sequence 9",
 		"sequence": 9,
 		"result": "potion_s9",
-		"desc": "Resep KANON (§2 dokumen): utama 10 ml darah Lavos Squid + 50 g Star Crystal; suplemen 100 ml Purified Water, 13 tetes Night Vanilla, 7 daun Gold Mint, 3 tetes Poison Hemlock, 9 g Dragon Blood Grass Powder.",
+		"desc": "CANON recipe (§2 of the design doc): main 10 ml Lavos Squid blood + 50 g Star Crystal; supplements 100 ml Purified Water, 13 drops Night Vanilla, 7 Gold Mint leaves, 3 drops Poison Hemlock, 9 g Dragon Blood Grass Powder.",
 		"ingredients": {
 			"lavos_blood": 1, "star_crystal": 1, "purified_water": 1,
 			"night_vanilla": 1, "gold_mint": 1, "poison_hemlock": 1,
@@ -95,28 +95,28 @@ const RECIPES := {
 		},
 	},
 	"potion_s8": {
-		"name": "Potion Clown — Sequence 8",
+		"name": "Clown Potion — Sequence 8",
 		"sequence": 8,
 		"result": "potion_s8",
 		# TODO verifikasi kanon: dokumen §2/§4 TIDAK memberi resep Clown S8.
 		# Bahan di bawah ini masuk akal untuk game (karakteristik Clown sebagai
 		# bahan utama + suplemen penstabil), tapi WAJIB dicek ke wiki LOTM
 		# (Fool Pathway/Advancement) sebelum dipakai sebagai kanon.
-		"desc": "Resep SEMENTARA — TODO verifikasi kanon (dokumen tidak memberi resep S8). Bahan utama: 1 Karakteristik Beyonder Clown; suplemen: Air Murni, Serbuk Bulan, Tinta Perak.",
+		"desc": "PROVISIONAL recipe — canon TBD (the design doc gives no S8 recipe). Main ingredient: 1 Clown Beyonder Characteristic; supplements: Purified Water, Moon Powder, Silver Ink.",
 		"ingredients": {
 			"characteristic_clown": 1, "purified_water": 1,
 			"moon_powder": 1, "silver_ink": 1,
 		},
 	},
 	"potion_s7": {
-		"name": "Potion Magician — Sequence 7",
+		"name": "Magician Potion — Sequence 7",
 		"sequence": 7,
 		"result": "potion_s7",
 		# TODO verifikasi kanon: dokumen §2/§4 TIDAK memberi resep Magician S7.
 		# Bahan di bawah ini masuk akal untuk game (karakteristik Magician
 		# sebagai bahan utama + suplemen penstabil), tapi WAJIB dicek ke wiki
 		# LOTM (Fool Pathway/Advancement) sebelum dipakai sebagai kanon.
-		"desc": "Resep SEMENTARA — TODO verifikasi kanon (dokumen tidak memberi resep S7). Bahan utama: 1 Karakteristik Beyonder Magician; suplemen: Air Murni, Serbuk Dragon Blood Grass, Abu Phoenix.",
+		"desc": "PROVISIONAL recipe — canon TBD (the design doc gives no S7 recipe). Main ingredient: 1 Magician Beyonder Characteristic; supplements: Purified Water, Dragon Blood Grass, Phoenix Ash.",
 		"ingredients": {
 			"characteristic_magician": 1, "purified_water": 1,
 			"dragon_blood_grass": 1, "phoenix_ash": 1,
@@ -125,7 +125,7 @@ const RECIPES := {
 }
 
 
-# --- Kontrak (5 tipe, §5 dokumen + 2 kontrak buru Tahap 3) ----------------
+# --- Kontrak (6 tipe, §5 dokumen + 2 kontrak buru Tahap 3 + 1 kontrak infestasi Fase 2) ---
 # dungeon: tipe dungeon yang dibuka kontrak ini (generator: Tahap 2).
 # enemies: komposisi musuh dungeon (tipe dari ENEMY_TYPES; spawn: Tahap 2).
 # Kontrak buru Tahap 3 (hunt_clown / hunt_magician) memberi hadiah suplemen
@@ -133,44 +133,53 @@ const RECIPES := {
 # Beyonder liar itu sendiri — inilah jalur progresi S9->S8->S7.
 const CONTRACTS := {
 	"clear_ruins": {
-		"name": "Bersihkan Reruntuhan",
-		"desc": "Nighthawks: reruntuhan di bawah Backlund dipenuhi Brigand dan sesosok Wraith. Bersihkan semuanya.",
+		"name": "Clear the Ruins",
+		"desc": "Nighthawks: the ruins beneath Backlund are full of Brigands and a Wraith. Clear them all.",
 		"reward_gold": 40,
 		"reward_items": {"lavos_blood": 1, "star_crystal": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["brigand", "brigand", "wraith"],
 	},
 	"hunt_wraith": {
-		"name": "Buru Wraith",
-		"desc": "Nighthawks: satu Wraith menghantui terowongan tua, dan seorang Beyonder liar S9 terlihat di sana. Segel Wraith itu — dan bawa pulang apa pun yang mengendap dari Beyonder liar itu.",
+		"name": "Hunt the Wraith",
+		"desc": "Nighthawks: a Wraith haunts the old tunnels, and a wild Sequence 9 Beyonder was seen there. Seal the Wraith — and bring back whatever condenses from the wild Beyonder.",
 		"reward_gold": 60,
 		"reward_items": {"characteristic_seer": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["wraith", "beyonder_liar"],
 	},
 	"deliver_goods": {
-		"name": "Antar Barang ke Desa Sebelah",
-		"desc": "Machinery Hivemind: antar paket peralatan ke desa sebelah. Jalanannya tidak aman — Brigand mengintai, dan seekor Lavos Squid menjaga jalur pulang.",
+		"name": "Deliver Goods to the Next Village",
+		"desc": "Machinery Hivemind: deliver a crate of equipment to the next village. The road is unsafe — Brigands lurk, and a Lavos Squid guards the way home.",
 		"reward_gold": 30,
 		"reward_items": {"paper": 2, "torch": 1},
 		"dungeon": "jalan_desa",
 		"enemies": ["brigand", "brigand", "lavos_squid"],
 	},
 	"hunt_clown": {
-		"name": "Buru Beyonder Clown",
-		"desc": "Nighthawks: seorang Beyonder liar Sequence 8 (Clown) bersembunyi di reruntuhan, dijaga sesosok Wraith. Buru dia — karakteristiknya bahan utama potion Clown S8.",
+		"name": "Hunt the Clown Beyonder",
+		"desc": "Nighthawks: a wild Sequence 8 Beyonder (Clown) hides in the ruins, guarded by a Wraith. Hunt him — his characteristic is the main ingredient of the Clown S8 potion.",
 		"reward_gold": 80,
 		"reward_items": {"moon_powder": 1, "silver_ink": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["beyonder_clown", "wraith"],
 	},
 	"hunt_magician": {
-		"name": "Buru Beyonder Magician",
-		"desc": "Nighthawks: seorang Beyonder liar Sequence 7 (Magician) menguasai reruntuhan bawah, dijaga sesosok Wraith. Buru dia — karakteristiknya bahan utama potion Magician S7. Hanya untuk yang sudah Clown.",
+		"name": "Hunt the Magician Beyonder",
+		"desc": "Nighthawks: a wild Sequence 7 Beyonder (Magician) rules the lower ruins, guarded by a Wraith. Hunt him — his characteristic is the main ingredient of the Magician S7 potion. For Clowns only.",
 		"reward_gold": 100,
 		"reward_items": {"dragon_blood_grass": 1, "phoenix_ash": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["beyonder_magician", "wraith"],
+	},
+	# Fase 2: kontrak infestasi — musuh baru rat + stone_guardian.
+	"rat_infestation": {
+		"name": "Rat Infestation",
+		"desc": "Nighthawks: rats have infested the ruins, and a Stone Guardian stirs among them. Clear them out.",
+		"reward_gold": 35,
+		"reward_items": {"food": 2},
+		"dungeon": "reruntuhan",
+		"enemies": ["rat", "rat", "stone_guardian"],
 	},
 }
 
@@ -184,88 +193,88 @@ const ABILITIES := {
 	"spirit_vision": {
 		"name": "Spirit Vision", "sequence": 9, "cost_sp": 3, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": false,
-		"effect": "Tandai semua musuh + lihat HP mereka. Serangan berikutnya +3 damage.",
-		"limit": "+10 Madness; aksi bebas (tidak menghabiskan giliran).",
+		"effect": "Mark all enemies and see their HP. Your next attack deals +3 damage.",
+		"limit": "+10 Madness; free action (does not end your turn).",
 	},
 	"divination": {
-		"name": "Divinasi", "sequence": 9, "cost_sp": 2, "range": 0,
+		"name": "Divination", "sequence": 9, "cost_sp": 2, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": false,
-		"effect": "Ramal sebelum ekspedisi: reveal isi 1 ruangan / hasil kontrak.",
-		"limit": "1x per ekspedisi; di luar combat; bisa salah kalau Madness >= 60.",
+		"effect": "Divine before an expedition: reveal the contents of 1 room / the contract outcome.",
+		"limit": "1x per expedition; outside combat; can be wrong when Madness ≥ 60.",
 	},
 	"danger_intuition": {
-		"name": "Intuisi Bahaya", "sequence": 9, "cost_sp": 0, "range": 0,
+		"name": "Danger Intuition", "sequence": 9, "cost_sp": 0, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": true,
-		"effect": "Musuh yang akan menyerang ditandai merah 1 giliran sebelumnya.",
-		"limit": "Tidak bekerja pada musuh tersembunyi / anti-divinasi.",
+		"effect": "Enemies about to attack are marked red 1 turn in advance.",
+		"limit": "Does not work on hidden / anti-divination enemies.",
 	},
 	# --- Sequence 8 — Clown ---
 	"paper_dagger": {
 		"name": "Paper Dagger", "sequence": 8, "cost_sp": 2, "range": 3,
 		"cooldown": 0, "damage": 6, "passive": false,
-		"effect": "Lempar belati kertas (kertas mengeras seperti baja).",
-		"limit": "Butuh 1 kertas per lemparan (item).",
+		"effect": "Throw a paper dagger (paper hardens like steel).",
+		"limit": "Needs 1 paper per throw (item).",
 	},
 	"danger_intuition_plus": {
-		"name": "Intuisi Bahaya+", "sequence": 8, "cost_sp": 0, "range": 0,
+		"name": "Danger Intuition+", "sequence": 8, "cost_sp": 0, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": true,
-		"effect": "Lihat 1 aksi musuh berikutnya.",
-		"limit": "Hanya 1 musuh terdekat.",
+		"effect": "See 1 enemy's next action.",
+		"limit": "Nearest enemy only.",
 	},
 	"body_control": {
-		"name": "Kontrol Tubuh", "sequence": 8, "cost_sp": 0, "range": 0,
+		"name": "Body Control", "sequence": 8, "cost_sp": 0, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": true,
-		"effect": "+1 tile gerakan/giliran, +25% hindaran.",
-		"limit": "Tidak menambah HP/damage.",
+		"effect": "+1 tile of movement per turn, +25% dodge.",
+		"limit": "Does not add HP/damage.",
 	},
 	# --- Sequence 7 — Magician (9 mantra kanon; 6 aktif, 2 pasif) ---
 	"air_bullet": {
 		"name": "Air Bullet", "sequence": 7, "cost_sp": 3, "range": 4,
 		"cooldown": 2, "damage": 8, "passive": false,
-		"effect": "Tembakan udara sekuat peluru revolver.",
-		"limit": "Bunyi letusan menarik musuh dekat.",
+		"effect": "A shot of air as strong as a revolver bullet.",
+		"limit": "The gunshot sound draws nearby enemies.",
 	},
 	"damage_transfer": {
 		"name": "Damage Transfer", "sequence": 7, "cost_sp": 5, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": false,
-		"effect": "Pindahkan luka fatal ke bagian tubuh lain — batalkan 1 serangan fatal (HP sisa 1).",
-		"limit": "1x per pertarungan; aksi bebas.",
+		"effect": "Shift a fatal wound to another body part — cancel 1 fatal attack (1 HP remains).",
+		"limit": "1x per battle; free action.",
 	},
 	"flaming_jump": {
 		"name": "Flaming Jump", "sequence": 7, "cost_sp": 4, "range": 5,
 		"cooldown": 3, "damage": 0, "passive": false,
-		"effect": "Teleport lewat api ke sumber api lain.",
-		"limit": "Butuh api/obor di tile tujuan.",
+		"effect": "Teleport through fire to another fire source.",
+		"limit": "Needs fire/a torch on the destination tile.",
 	},
 	"paper_figurine_substitute": {
 		"name": "Paper Figurine Substitute", "sequence": 7, "cost_sp": 4, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": false,
-		"effect": "Boneka kertas menggantikanmu saat diserang — boneka hancur setelah 1 serangan.",
-		"limit": "1x per pertarungan; butuh 1 boneka kertas (item).",
+		"effect": "A paper doll takes your place when attacked — the doll breaks after 1 attack.",
+		"limit": "1x per battle; needs 1 paper doll (item).",
 	},
 	"flame_controlling": {
 		"name": "Flame Controlling", "sequence": 7, "cost_sp": 2, "range": 3,
 		"cooldown": 0, "damage": 3, "passive": false,
-		"effect": "Nyalakan/padamkan api di 1 tile. Api 3 damage/giliran x 2 giliran.",
-		"limit": "Api kena musuh DAN kamu.",
+		"effect": "Light/extinguish fire on 1 tile. Fire deals 3 damage per turn for 2 turns.",
+		"limit": "Fire hits enemies AND you.",
 	},
 	"illusion": {
-		"name": "Ilusi", "sequence": 7, "cost_sp": 3, "range": 1,
+		"name": "Illusion", "sequence": 7, "cost_sp": 3, "range": 1,
 		"cooldown": 0, "damage": 0, "passive": false,
-		"effect": "Buat ilusi dirimu di 1 tile. Musuh menyerang ilusi; hilang setelah 1 serangan.",
-		"limit": "Durasi 2 giliran.",
+		"effect": "Create an illusion of yourself on 1 tile. Enemies attack the illusion; it vanishes after 1 attack.",
+		"limit": "Lasts 2 turns.",
 	},
 	"water_breath_soft_bones": {
-		"name": "Napas Air + Tulang Lunak", "sequence": 7, "cost_sp": 0, "range": 0,
+		"name": "Water Breath + Soft Bones", "sequence": 7, "cost_sp": 0, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": true,
-		"effect": "Bernapas di air; lewati celah sempit.",
-		"limit": "Situasional.",
+		"effect": "Breathe underwater; slip through narrow gaps.",
+		"limit": "Situational.",
 	},
 	"paper_as_weapons": {
-		"name": "Kertas Jadi Senjata", "sequence": 7, "cost_sp": 0, "range": 0,
+		"name": "Paper as Weapons", "sequence": 7, "cost_sp": 0, "range": 0,
 		"cooldown": 0, "damage": 0, "passive": true,
-		"effect": "Evolusi Paper Dagger — ubah kertas jadi berbagai senjata (tongkat, batu bata, dll.).",
-		"limit": "Butuh kertas (item).",
+		"effect": "Paper Dagger evolved — turn paper into many weapons (staff, brick, and more).",
+		"limit": "Needs paper (item).",
 	},
 }
 
@@ -274,20 +283,20 @@ const ABILITIES := {
 # Anchor = jangkar kemanusiaan, penurun Madness. Kalau satu anchor hilang,
 # batas aman Madness turun permanen -10. (Kehilangan anchor: Tahap 3+.)
 const ANCHORS := [
-	{"id": "adik", "name": "Adik", "desc": "Adikmu di Tingen — alasan kau bertahan dan pulang."},
-	{"id": "sahabat", "name": "Sahabat", "desc": "Sahabat masa kecil — satu-satunya yang tahu rahasiamu."},
-	{"id": "rumah", "name": "Rumah Masa Kecil", "desc": "Rumah masa kecil di Tingen — tempat kau masih menjadi dirimu sendiri."},
+	{"id": "adik", "name": "Younger Sibling", "desc": "Your younger sibling in Tingen — the reason you endure and come home."},
+	{"id": "sahabat", "name": "Childhood Friend", "desc": "A childhood friend — the only one who knows your secret."},
+	{"id": "rumah", "name": "Childhood Home", "desc": "Your childhood home in Tingen — the place where you are still yourself."},
 ]
 
 
 # --- Tingkat Madness (5 tingkat, §6 dokumen) --------------------------------
 # Efek di kolom "effect" adalah DESAIN — implementasi efeknya tugas Tahap 2.
 const MADNESS_TIERS := [
-	{"min": 0, "max": 29, "name": "Tenang", "effect": "Tanpa efek."},
-	{"min": 30, "max": 59, "name": "Gelisah", "effect": "Halusinasi ringan: 1 musuh palsu muncul, hilang saat diserang."},
-	{"min": 60, "max": 89, "name": "Gangguan", "effect": "Bisikan: Divinasi bisa salah, 10% aksi acak."},
-	{"min": 90, "max": 99, "name": "Ambang", "effect": "Layar berkabut, semua ability +5 Madness."},
-	{"min": 100, "max": 100, "name": "Kehilangan Kendali", "effect": "Kalah — karakter jadi monster, run berakhir."},
+	{"min": 0, "max": 29, "name": "Calm", "effect": "No effect."},
+	{"min": 30, "max": 59, "name": "Uneasy", "effect": "Mild hallucination: 1 false enemy appears, vanishes when attacked."},
+	{"min": 60, "max": 89, "name": "Disturbed", "effect": "Whispers: Divination can be wrong, 10% random actions."},
+	{"min": 90, "max": 99, "name": "Threshold", "effect": "Foggy screen, all abilities +5 Madness."},
+	{"min": 100, "max": 100, "name": "Losing Control", "effect": "Defeat — the character becomes a monster, the run ends."},
 ]
 
 
@@ -296,40 +305,55 @@ const MADNESS_TIERS := [
 # beyonder_liar & lavos_squid: diimplementasi Tahap 2 (main.gd / board.gd).
 # beyonder_clown & beyonder_magician: diimplementasi Tahap 3 (sumber
 # karakteristik potion S8/S7 — perilaku sama seperti beyonder_liar).
+# rat & stone_guardian: musuh baru Fase 2 (kontrak rat_infestation).
 # drops: item yang dijatuhkan (lihat _grant_loot di main.gd — emas loot +
 # peluang 50% Kristal Bintang Wraith ditangani di sana, bukan dari dict ini).
+# CATATAN: huruf peta + warna musuh TIDAK ada di dict ini — ditangani di
+# main.gd / board.gd (huruf/warna rat "R" cokelat dan stone_guardian "G"
+# abu-abu harus ditambahkan di sana oleh agen yang mengerjakan file itu).
 const ENEMY_TYPES := {
 	"brigand": {
 		"name": "Brigand", "hp": 8, "dmg": 2, "slow": false,
 		"drops": {},
-		"desc": "Manusia. Lemah, cepat — bergerak tiap giliran. Gugur -> emas 5-10.",
+		"desc": "Human. Weak, fast — moves every turn. Falls → 5–10 gold.",
 	},
 	"wraith": {
 		"name": "Wraith", "hp": 14, "dmg": 3, "slow": true,
 		"drops": {"star_crystal": 1},
-		"desc": "Roh. Kuat, lambat — bergerak tiap giliran musuh ke-2. Melihatnya +5 Madness. Gugur -> emas 10-15 + 50% Kristal Bintang.",
+		"desc": "A spirit. Strong, slow — moves every other enemy turn. Seeing it: +5 Madness. Falls → 10–15 gold + 50% Star Crystal.",
 	},
 	"beyonder_liar": {
-		"name": "Beyonder Liar S9", "hp": 12, "dmg": 3, "slow": false,
+		"name": "Wild Beyonder S9", "hp": 12, "dmg": 3, "slow": false,
 		"drops": {"characteristic_seer": 1},
-		"desc": "Beyonder liar Sequence 9. Serakah seperti Brigand — bergerak tiap giliran. Gugur -> jatuhkan 1 Karakteristik Beyonder Seer.",
+		"desc": "A wild Sequence 9 Beyonder. Greedy like a Brigand — moves every turn. Falls → drops 1 Seer Beyonder Characteristic.",
 	},
 	# Tahap 3: Beyonder liar Sequence 8/7 — SUMBER Karakteristik Beyonder
 	# Clown/Magician (bahan utama potion S8/S7). Tanpa mereka, potion S8/S7
 	# tidak bisa di-brew di permainan nyata (bahan tidak dijual di toko).
 	"beyonder_clown": {
-		"name": "Beyonder Liar S8", "hp": 16, "dmg": 4, "slow": false,
+		"name": "Wild Beyonder S8", "hp": 16, "dmg": 4, "slow": false,
 		"drops": {"characteristic_clown": 1},
-		"desc": "Beyonder liar Sequence 8 (Clown). Lebih kuat dari Beyonder S9 — bergerak tiap giliran. Gugur -> jatuhkan 1 Karakteristik Beyonder Clown.",
+		"desc": "A wild Sequence 8 (Clown) Beyonder. Stronger than the S9 wild Beyonder — moves every turn. Falls → drops 1 Clown Beyonder Characteristic.",
 	},
 	"beyonder_magician": {
-		"name": "Beyonder Liar S7", "hp": 20, "dmg": 5, "slow": false,
+		"name": "Wild Beyonder S7", "hp": 20, "dmg": 5, "slow": false,
 		"drops": {"characteristic_magician": 1},
-		"desc": "Beyonder liar Sequence 7 (Magician). Lawan terberat Fase 1 — bergerak tiap giliran. Gugur -> jatuhkan 1 Karakteristik Beyonder Magician.",
+		"desc": "A wild Sequence 7 (Magician) Beyonder. The toughest foe in Phase 1 — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
 	},
 	"lavos_squid": {
 		"name": "Lavos Squid", "hp": 10, "dmg": 2, "slow": true,
 		"drops": {"lavos_blood": 1},
-		"desc": "Monster dungeon — sumber darah Lavos Squid (bahan utama potion Seer S9). Lambat seperti Wraith. Gugur -> 1 Darah Lavos Squid.",
+		"desc": "A dungeon monster — the source of Lavos Squid blood (main ingredient of the Seer S9 potion). Slow like a Wraith. Falls → 1 Lavos Squid Blood.",
+	},
+	# Fase 2: musuh baru untuk kontrak rat_infestation.
+	"rat": {
+		"name": "Sewer Rat", "hp": 4, "dmg": 1, "slow": false,
+		"drops": {},
+		"desc": "A sewer rat. Weak and quick — moves every turn. Falls → 2–4 gold.",
+	},
+	"stone_guardian": {
+		"name": "Stone Guardian", "hp": 24, "dmg": 4, "slow": true,
+		"drops": {},
+		"desc": "An ancient stone guardian. Slow but hits hard — moves every other enemy turn. Falls → 15–20 gold.",
 	},
 }

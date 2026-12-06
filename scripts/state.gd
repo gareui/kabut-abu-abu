@@ -72,6 +72,11 @@ func new_game() -> Dictionary:
 		"sefirah_anchors_used": [],
 		"contracts_done": [],
 		"ritual_done": {},
+		# Fase 2: preferensi mute, karakteristik warisan run sebelumnya,
+		# dan jumlah run yang hilang karena losing control.
+		"muted": false,
+		"inherited_characteristic": "",
+		"runs_lost": 0,
 	}
 	return data
 
@@ -100,7 +105,11 @@ func load() -> bool:
 		return false
 	data = parsed
 	# Lengkapi field yang mungkin belum ada di save lama (kompatibilitas).
-	var defaults := new_game()
+	# PENTING: default diambil dari instance SEMENTARA — memanggil
+	# new_game() di instance ini akan menimpa `data` dengan state baru
+	# dan membuang isi save yang baru dibaca.
+	var tmp := GameState.new()
+	var defaults: Dictionary = tmp.new_game()
 	for k in defaults.keys():
 		if not data.has(k):
 			data[k] = defaults[k]

@@ -1,120 +1,128 @@
-# Kabut Abu-Abu — Fase 1, Tahap 3 (progresi: acting + ritual + minum potion) — Godot 4.7, GDScript
+# Gray Fog — Phase 1, Stage 3 (progression: acting + ritual + drinking potions) — Godot 4.7, GDScript
 # ---------------------------------------------------------------------------
-# Game turn-based grid ala Stoneshard, tema Lord of the Mysteries.
-# Mobile-first: portrait 720x1280, SEMUA aksi lewat tombol / tap.
-# Keyboard (V / Spasi / R) hanya bonus di layar dungeon.
+# Turn-based grid game in the style of Stoneshard, Lord of the Mysteries theme.
+# Mobile-first: portrait 720x1280, ALL actions via buttons / taps.
+# Keyboard (V / Space / R) is only a bonus on the dungeon screen.
 #
-# Arsitektur (Tahap 1):
-#   scripts/data.gd  — GameData: semua data statis (item, resep, kontrak,
-#                      ability, anchor, tier Madness, tipe musuh).
-#   scripts/state.gd — GameState: state pemain + save/load JSON.
-#   scripts/main.gd  — Main: mesin screen + combat dungeon (file ini).
-#   scripts/board.gd — BoardView: gambar papan (grid, unit, kabut).
+# Architecture (Phase 1):
+#   scripts/data.gd  — GameData: all static data (items, recipes, contracts,
+#                      abilities, anchors, Madness tiers, enemy types).
+#   scripts/state.gd — GameState: player state + JSON save/load.
+#   scripts/main.gd  — Main: screen engine + dungeon combat (this file).
+#   scripts/board.gd — BoardView: draws the board (grid, units, fog).
 #
-# Tahap 2 menambah (di file ini): generator dungeon (3 template reruntuhan
-# + 1 template jalan desa, spawn musuh acak di tile terjangkau, 2 obor),
-# semua ability S9–S7 dari GameData.ABILITIES (panel Ability di HUD dungeon),
-# musuh baru Beyonder Liar + Lavos Squid, efek tier Madness (§6 dokumen),
-# loot musuh (emas / bahan / karakteristik), dan Divinasi di desa.
-# Penyederhanaan vs RENCANA-PROGRESI-LOTM.md §4/§6 — lihat README.
+# Stage 2 adds (in this file): dungeon generator (3 hand-made ruin layouts
+# + 1 village road template, random enemy spawns on reachable tiles, 2 torches),
+# all S9–S7 abilities from GameData.ABILITIES (Ability panel in the dungeon HUD),
+# new enemies Beyonder Liar + Lavos Squid, Madness tier effects (§6 of the doc),
+# enemy loot (gold / materials / characteristics), and Divination in the village.
+# Simplifications vs RENCANA-PROGRESI-LOTM.md §4/§6 — see README.
 #
-# Tahap 3 menambah (di file ini): acting + pencernaan 0–100% per Sequence
-# (Seer: Divinasi +20% maks 5x & dungeon selesai +10%; Clown: akhiri giliran
-# dengan HP <25% tanpa kabur +34%; Magician: pertarungan dimulai dengan
-# persiapan sebelum serangan pertama +34%), ritual sederhana (S9→S8: bunuh
-# 1 Wraith; S8→S7: bunuh 1 Beyonder Liar), minum potion → naik Sequence
-# (syarat: punya potion, pencernaan 100%, ritual selesai; gagal = potion
-# hangus + Madness +30; Madness 100 saat minum = kehilangan kendali, run
-# berakhir), kehilangan Anchor saat kalah HP 0 (25%: 1 anchor hilang,
-# Madness +10 langsung, batas aman −10/anchor), panel popup generik
-# (konfirmasi minum / hasil / kehilangan kendali), dan autotest progresi.
-# Tahap 3 juga memperbaiki 2 blocker progresi: (a) musuh baru Beyonder
-# Liar S8/S7 + kontrak Buru Beyonder Clown/Magician sebagai sumber
-# Karakteristik Beyonder Clown/Magician; (b) brew kini bisa memakai
-# karakteristik dari data["characteristics"] (via _ingredient_count),
-# bukan hanya inventory. Daftar resep di layar brew kini di dalam
-# ScrollContainer supaya tombol MINUM + "Kembali ke Desa" tetap terlihat
-# (+ perbaikan yang sama di toko: shop_rows EXPAND_FILL).
-# Penyederhanaan vs RENCANA-PROGRESI-LOTM.md §2/§5/§6 — lihat README.
+# Stage 3 adds (in this file): acting + 0–100% digestion per Sequence
+# (Seer: Divination +20% max 5x & completed dungeon +10%; Clown: end a turn
+# with HP <25% without fleeing +34%; Magician: start a battle prepared
+# before the first attack +34%), a simple ritual (S9→S8: kill
+# 1 Wraith; S8→S7: kill 1 Beyonder Liar), drinking a potion → Sequence up
+# (requires: own the potion, digestion 100%, ritual complete; failure = potion
+# lost + Madness +30; Madness 100 while drinking = losing control, run
+# over), losing an Anchor when defeated at HP 0 (25%: 1 anchor lost,
+# Madness +10 immediately, safe limit −10/anchor), a generic popup panel
+# (drink confirmation / result / losing control), and a progression autotest.
+# Stage 3 also fixes 2 progression blockers: (a) new enemies Beyonder
+# Liar S8/S7 + Hunt Beyonder Clown/Magician contracts as sources of
+# Clown/Magician Beyonder Characteristics; (b) brewing can now use
+# characteristics from data["characteristics"] (via _ingredient_count),
+# not just inventory. The recipe list on the brew screen now sits inside
+# a ScrollContainer so the DRINK + "Back to Village" buttons stay visible
+# (+ the same fix in the shop: shop_rows EXPAND_FILL).
+# Simplifications vs RENCANA-PROGRESI-LOTM.md §2/§5/§6 — see README.
 #
-# Screen (var `screen`): "title" | "village" | "dungeon" | "shop" |
-# "brew" | "contracts" | "sefirah". Hanya SATU screen aktif; tiap screen
-# adalah PanelContainer di CanvasLayer HUD; show_screen(name) mengatur
-# visibilitas. Layar dungeon memakai dungeon_hud + Board (Node2D).
+# Screens (var `screen`): "title" | "village" | "dungeon" | "shop" |
+# "brew" | "contracts" | "sefirah". Only ONE screen is active; each screen
+# is a PanelContainer in the HUD CanvasLayer; show_screen(name) controls
+# visibility. The dungeon screen uses dungeon_hud + Board (Node2D).
 #
-# Interface publik untuk board.gd (JANGAN ubah nama):
+# Public interface for board.gd (DO NOT rename):
 #   const GRID_W / GRID_H / TILE / BOARD_ORIGIN
 #   var walls / player / enemies / phase / hover_tile / spirit_buff
 #   func is_wall(t) / enemy_at(t) / adjacent(a, b) / chebyshev(a, b)
 #
-# Alur state <-> combat: di luar dungeon, sumber kebenaran adalah
-# save_state.data (GameState). Saat masuk dungeon, start_game() menyalin
-# hp/sp/madness ke dict `player` (combat). Saat dungeon selesai
-# (_win / _lose / _flee_dungeon), _sync_combat_to_state() menulis balik
-# ke save_state.data lalu save().
+# State <-> combat flow: outside the dungeon, the source of truth is
+# save_state.data (GameState). On entering a dungeon, start_game() copies
+# hp/sp/madness into the `player` dict (combat). When the dungeon ends
+# (_win / _lose / _flee_dungeon), _sync_combat_to_state() writes back
+# to save_state.data and then saves.
 #
-# Mode tes otomatis (headless):
-#   godot --headless --path . -- --autotest            -> AI main sampai menang
-#   godot --headless --path . -- --autotest-madness    -> uji kalah (Madness)
-#   godot --headless --path . -- --autotest-lose       -> uji kalah (HP 0)
-#   godot --headless --path . -- --autotest-shop       -> beli item, cek emas+inventory
-#   godot --headless --path . -- --autotest-brew       -> brew potion S9, cek inventory
+# Automatic test mode (headless):
+#   godot --headless --path . -- --autotest            -> AI plays until it wins
+#   godot --headless --path . -- --autotest-madness    -> test losing (Madness)
+#   godot --headless --path . -- --autotest-lose       -> test losing (HP 0)
+#   godot --headless --path . -- --autotest-shop       -> buy an item, check gold+inventory
+#   godot --headless --path . -- --autotest-brew       -> brew an S9 potion, check inventory
 #   godot --headless --path . -- --autotest-abilities  -> Paper Dagger (S8) + Air Bullet (S7)
-#   godot --headless --path . -- --autotest-madness-tier -> tier Gelisah/Gangguan + bisikan
-#   godot --headless --path . -- --autotest-loot       -> bunuh Beyonder Liar, cek karakteristik
-#   godot --headless --path . -- --autotest-progression -> alur lengkap S9->S8->S7 (brew, acting,
-#     ritual, minum potion) + acting Magician; PASS hanya jika semua langkah terverifikasi
-#   godot --headless --path . -- --autotest-progression-fail -> minum gagal (force fail):
-#     potion hangus, Madness +30, Sequence tetap
-#   (di bawah Xvfb) -- --screenshot                    -> 1 frame dungeon
-#   (di bawah Xvfb) -- --screenshot-village            -> 1 frame desa Tingen
-#   (di bawah Xvfb) -- --screenshot-abilities          -> dungeon S7 + panel Ability
-#   (di bawah Xvfb) -- --screenshot-brew               -> layar brew S9 (pencernaan 100%,
-#     ritual selesai, potion S8 siap diminum)
+#   godot --headless --path . -- --autotest-madness-tier -> Uneasy/Disturbed tiers + whispers
+#   godot --headless --path . -- --autotest-loot       -> kill a Beyonder Liar, check characteristics
+#   godot --headless --path . -- --autotest-progression -> full S9->S8->S7 flow (brew, acting,
+#     ritual, drinking potions) + Magician acting; PASS only if every step verifies
+#   godot --headless --path . -- --autotest-progression-fail -> failed drink (force fail):
+#     potion lost, Madness +30, Sequence unchanged
+#   godot --headless --path . -- --autotest-inheritance -> lose control
+#     (Madness 100 while drinking) -> new run inherits 1 characteristic
+#     matching the lost Sequence; HP loss gives no inheritance
+#   godot --headless --path . -- --autotest-balance   -> scripted fights vs
+#     every enemy type (20 runs each: win rate, avg turns/HP/Madness)
+#     + economy trace (gold over time on the real gameplay path)
+#   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
+#   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
+#   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
+#   (under Xvfb) -- --screenshot-abilities          -> S7 dungeon + Ability panel
+#   (under Xvfb) -- --screenshot-brew               -> brew screen at S9 (digestion 100%,
+#     ritual complete, S8 potion ready to drink)
 # ---------------------------------------------------------------------------
+
 extends Node2D
 
-# --- Konstanta papan (portrait) --------------------------------------------
+# --- Board constants (portrait) --------------------------------------------
 const TILE := 56
 const GRID_W := 12
 const GRID_H := 8
 const BOARD_ORIGIN := Vector2(24.0, 210.0)
 
-# --- Konstanta pemain ------------------------------------------------------
+# --- Player constants ------------------------------------------------------
 const PLAYER_MAX_HP := 20
 const PLAYER_MAX_SP := 10
 const PLAYER_MAX_MADNESS := 100
 const MELEE_DMG := 5
-const SPIRIT_COST := 3          # Spirituality untuk Spirit Vision
-const SPIRIT_MADNESS := 10      # Madness naik tiap Spirit Vision
-const SPIRIT_BONUS := 3         # Bonus damage serangan berikutnya
-const SP_REGEN := 2             # Spirituality pulih tiap giliran
-const HIT_MADNESS := 3          # Madness naik tiap kali terkena serangan
-const WHISPER_CHANCE := 0.10   # Tier Gangguan: peluang aksi diganti aksi acak
-const AMBANG_MADNESS_EXTRA := 5 # Tier Ambang: semua ability +5 Madness
-const BODY_CONTROL_DODGE := 0.25 # Kontrol Tubuh (Clown S8): peluang musuh meleset
-const FLAME_DMG := 3           # Flame Controlling: damage per giliran
-const FLAME_TURNS := 2         # Flame Controlling: durasi api (giliran)
-const ILLUSION_TURNS := 2      # Ilusi: durasi (giliran)
+const SPIRIT_COST := 3          # Spirituality for Spirit Vision
+const SPIRIT_MADNESS := 10      # Madness rises per Spirit Vision
+const SPIRIT_BONUS := 3         # Bonus damage on the next attack
+const SP_REGEN := 2             # Spirituality restored each turn
+const HIT_MADNESS := 3          # Madness rises each time you are hit
+const WHISPER_CHANCE := 0.10   # Disturbed tier: chance an action is replaced by a random one
+const AMBANG_MADNESS_EXTRA := 5 # Threshold tier: all abilities +5 Madness
+const BODY_CONTROL_DODGE := 0.25 # Body Control (Clown S8): chance an enemy misses
+const FLAME_DMG := 3           # Flame Controlling: damage per turn
+const FLAME_TURNS := 2         # Flame Controlling: fire duration (turns)
+const ILLUSION_TURNS := 2      # Illusion: duration (turns)
 
-const SEFIRAH_REST_MADNESS := 30   # Istirahat Sefirah: Madness -30
-const SEFIRAH_ANCHOR_MADNESS := 15 # Kunjungi Anchor: Madness -15
-const LOSE_HP_RESTORE_FRAC := 0.5  # Kalah: HP pulih 50% saat kembali ke desa
+const SEFIRAH_REST_MADNESS := 30   # Sefirah rest: Madness -30
+const SEFIRAH_ANCHOR_MADNESS := 15 # Visit Anchor: Madness -15
+const LOSE_HP_RESTORE_FRAC := 0.5  # Lose: HP restores 50% on returning to the village
 
-# --- Konstanta progresi (Tahap 3, §2/§4/§5/§6 dokumen) ----------------------
-const DIGEST_SEER_DIVINATION := 20  # Seer: +20% tiap Divinasi (maks 5x)
+# --- Progression constants (Stage 3, §2/§4/§5/§6 of the doc) ----------------------
+const DIGEST_SEER_DIVINATION := 20  # Seer: +20% per Divination (max 5x)
 const DIGEST_SEER_DIVINATION_MAX := 5
-const DIGEST_SEER_DUNGEON := 10     # Seer: +10% tiap dungeon selesai
-const DIGEST_CLOWN_TURN := 34       # Clown: +34% tiap giliran berakhir HP <25%
-const DIGEST_MAGICIAN_PREP := 34    # Magician: +34% tiap pertarungan diawali persiapan
-const DRINK_MADNESS := 20           # Minum potion berhasil: Madness +20
-const DRINK_FAIL_MADNESS := 30      # Minum potion gagal: Madness +30
-const DRINK_FAIL_CHANCE := 0.5      # Minum sebelum pencernaan 100%: 50% gagal
-const SEQ_UP_HP := 5                # Naik Sequence: max HP +5, HP penuh
-const SEQ_UP_SP := 2                # Naik Sequence: max SP +2, SP penuh
-const ANCHOR_LOSS_CHANCE := 0.25    # Kalah HP 0: 25% satu anchor hilang
-const ANCHOR_LOSS_MADNESS := 10     # Anchor hilang: Madness +10 langsung
-const ANCHOR_SAFE_MADNESS := 10     # Tiap anchor hilang: batas aman Madness -10
+const DIGEST_SEER_DUNGEON := 10     # Seer: +10% per completed dungeon
+const DIGEST_CLOWN_TURN := 34       # Clown: +34% per turn ended with HP <25%
+const DIGEST_MAGICIAN_PREP := 34    # Magician: +34% per battle started prepared
+const DRINK_MADNESS := 20           # Successful potion drink: Madness +20
+const DRINK_FAIL_MADNESS := 30      # Failed potion drink: Madness +30
+const DRINK_FAIL_CHANCE := 0.5      # Drink before digestion 100%: 50% fail
+const SEQ_UP_HP := 5                # Sequence up: max HP +5, HP full
+const SEQ_UP_SP := 2                # Sequence up: max SP +2, SP full
+const ANCHOR_LOSS_CHANCE := 0.25    # Lose at HP 0: 25% one anchor lost
+const ANCHOR_LOSS_MADNESS := 10     # Anchor lost: Madness +10 immediately
+const ANCHOR_SAFE_MADNESS := 10     # Each anchor lost: Madness safe limit -10
 
 # --- State -----------------------------------------------------------------
 var walls: Dictionary = {}
@@ -125,35 +133,43 @@ var phase := "start"  # start | player | enemy | over
 var spirit_buff := false
 var hover_tile := Vector2i(-1, -1)
 var log_lines: Array[String] = []
-var fast := false  # true saat autotest: tanpa jeda animasi giliran musuh
+var fast := false  # true during autotest: no pause for enemy-turn animation
 var autotest_mode := ""
 var end_reason := ""  # "win" | "hp" | "madness"
 
-# --- State dungeon Tahap 2 -------------------------------------------------
-var torches: Array[Vector2i] = []  # 2 tile obor (Flaming Jump)
-var targeting := ""  # ability id yang menunggu tap target ("" = tidak ada)
-var cooldowns: Dictionary = {}  # ability_id -> sisa giliran cooldown
+# --- Dungeon state, Stage 2 -------------------------------------------------
+var torches: Array[Vector2i] = []  # 2 torch tiles (Flaming Jump)
+var targeting := ""  # ability id waiting for a tap target ("" = none)
+var cooldowns: Dictionary = {}  # ability_id -> remaining cooldown turns
 var once_used: Dictionary = {}  # ability_id -> true (1x per pertarungan)
-var damage_transfer_active := false  # perisai Damage Transfer
-var figurine_active := false  # perisai Paper Figurine Substitute
-var flames: Dictionary = {}  # tile (Vector2i) -> sisa giliran api
-var illusion_tile := Vector2i(-1, -1)  # tile ilusi (x < 0 = tidak ada)
-var illusion_turns := 0  # sisa durasi ilusi (giliran)
-var moves_left := 1  # gerakan tersisa giliran ini (2 dengan Kontrol Tubuh)
-var hallucination: Dictionary = {}  # {"pos": Vector2i} musuh palsu (tier Gelisah)
-var danger_tiles: Array[Vector2i] = []  # posisi musuh yang akan menyerang (Intuisi Bahaya)
-var loot_gold := 0  # emas loot dungeon ini (belum disinkronkan)
-var loot_items: Dictionary = {}  # item loot dungeon ini
-var loot_characteristics: Array = []  # karakteristik loot dungeon ini
-var loot_applied := false  # loot sudah ditulis ke save_state (sekali saja)
-var tier_effects_seen: Array[String] = []  # efek tier Madness yang tercatat (autotest)
+var damage_transfer_active := false  # Damage Transfer shield
+var figurine_active := false  # Paper Figurine Substitute shield
+var flames: Dictionary = {}  # tile (Vector2i) -> remaining fire turns
+var illusion_tile := Vector2i(-1, -1)  # illusion tile (x < 0 = none)
+var illusion_turns := 0  # remaining illusion duration (turns)
+var moves_left := 1  # moves left this turn (2 with Body Control)
+var hallucination: Dictionary = {}  # {"pos": Vector2i} fake enemy (Uneasy tier)
+var danger_tiles: Array[Vector2i] = []  # positions of enemies about to attack (Danger Intuition)
+var loot_gold := 0  # gold looted in this dungeon (not yet synced)
+var loot_items: Dictionary = {}  # items looted in this dungeon
+var loot_characteristics: Array = []  # characteristics looted in this dungeon
+var loot_applied := false  # loot already written to save_state (once only)
+var tier_effects_seen: Array[String] = []  # recorded Madness tier effects (autotest)
 
-# --- State progresi Tahap 3 (per pertarungan) ------------------------------
-var prep_done := false  # Magician: persiapan (api/ilusi/boneka) sudah dipasang
-var attacked_this_combat := false  # serangan pertama sudah dilakukan di pertarungan ini
+# --- Progression state, Stage 3 (per battle) ------------------------------
+var prep_done := false  # Magician: preparation (fire/illusion/figurine) already placed
+var attacked_this_combat := false  # first attack already made in this battle
 
 var board: Node2D
 var save_state: GameState
+
+# --- Phase 2: audio, title art, mute, screen shake -------------------------
+var audio: AudioManager
+var title_art: TitleArt
+var mute_button_title: Button
+var mute_button_dungeon: Button
+var shake_time := 0.0
+var shake_strength := 0.0
 
 # --- Screen ----------------------------------------------------------------
 var screen := "title"  # title | village | dungeon | shop | brew | contracts | sefirah
@@ -161,7 +177,7 @@ var hud: CanvasLayer
 var screens: Dictionary = {}  # nama screen -> PanelContainer
 var dungeon_hud: Control
 
-# --- Referensi HUD dungeon -------------------------------------------------
+# --- Dungeon HUD references -------------------------------------------------
 var dungeon_title: Label
 var hp_label: Label
 var sp_label: Label
@@ -188,7 +204,7 @@ var end_title: Label
 var end_text: Label
 var end_button: Button
 
-# --- Referensi screen lain -------------------------------------------------
+# --- Other screen references -------------------------------------------------
 var continue_button: Button
 var title_msg: Label
 var village_stats: Label
@@ -210,7 +226,7 @@ var brew_ritual_label: Label
 var brew_drink_reqs: Label
 var brew_drink_button: Button
 
-# --- Panel popup generik (Tahap 3) ------------------------------------------
+# --- Generic popup panel (Stage 3) ------------------------------------------
 var popup_panel: PanelContainer
 var popup_title: Label
 var popup_text: Label
@@ -222,6 +238,13 @@ var popup_mode := ""  # confirm_drink | drink_success | drink_fail | lose_contro
 func _ready() -> void:
 	randomize()
 	save_state = GameState.new()
+	# Phase 2: audio (AudioManager is headless-safe; music loops from
+	# res://audio/music_loop.ogg). Muted preference from an existing save.
+	audio = AudioManager.new()
+	add_child(audio)
+	var _prev_save := GameState.new()
+	if _prev_save.load():
+		audio.set_muted(bool(_prev_save.data.get("muted", false)))
 	_parse_args()
 	_generate_dungeon("reruntuhan")
 	board = $Board
@@ -229,34 +252,52 @@ func _ready() -> void:
 	_build_hud()
 	_setup_default_board_state()
 	show_screen("title")
+	_update_mute_buttons()
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
 
 
+# Screen shake (Phase 2): decays each frame; the board returns to (0,0).
+func _process(delta: float) -> void:
+	if board == null:
+		return
+	if shake_time > 0.0:
+		shake_time -= delta
+		if shake_time <= 0.0:
+			shake_time = 0.0
+			board.position = Vector2.ZERO
+		else:
+			board.position = Vector2(
+				randf_range(-shake_strength, shake_strength),
+				randf_range(-shake_strength, shake_strength))
+
+
 func _parse_args() -> void:
 	for a in OS.get_cmdline_user_args():
-		# get_cmdline_user_args mengembalikan argumen BESERTA "--" di depan.
+		# get_cmdline_user_args returns the arguments WITH "--" in front.
 		var clean: String = a.trim_prefix("--")
 		if clean in ["autotest", "autotest-madness", "autotest-lose",
 				"autotest-shop", "autotest-brew",
 				"autotest-abilities", "autotest-madness-tier", "autotest-loot",
 				"autotest-progression", "autotest-progression-fail",
+				"autotest-inheritance", "autotest-balance",
 				"screenshot", "screenshot-village", "screenshot-abilities",
-				"screenshot-brew", "screenshot-shop", "screenshot-contracts"]:
+				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
+				"screenshot-title"]:
 			autotest_mode = clean
 
 
-# --- Setup papan: generator dungeon (Tahap 2) -------------------------------
-# Satu tipe "reruntuhan" dengan 3 template layout dinding buatan tangan
-# (dipilih acak per ekspedisi); tipe lain ("jalan_desa") memakai 1 template
-# terbuka. Musuh di-spawn acak hanya di tile lantai yang TERJANGKAU dari
-# tile start pemain (BFS 8 arah), jadi jalur selalu ada. 2 tile obor
-# diletakkan di lantai untuk Flaming Jump (tidak memblokir jalan).
+# --- Board setup: dungeon generator (Stage 2) -------------------------------
+# One "reruntuhan" type with 3 hand-made wall-layout templates
+# (chosen randomly per expedition); other types ("jalan_desa") use 1 template
+# open. Enemies spawn randomly only on floor tiles REACHABLE from
+# the player start tile (8-direction BFS), so a path always exists. 2 torch tiles
+# are placed on the floor for Flaming Jump (they do not block the path).
 func _generate_dungeon(dungeon_type: String) -> void:
 	walls.clear()
 	for x in range(GRID_W):
@@ -268,20 +309,20 @@ func _generate_dungeon(dungeon_type: String) -> void:
 	var templates: Array = []
 	if dungeon_type == "reruntuhan":
 		templates = [
-			# A: bentuk huruf L + dua tiang (peta Tahap 1).
+			# A: L shape + two pillars (Phase 1 map).
 			[Vector2i(5, 2), Vector2i(5, 3), Vector2i(6, 3),
 				Vector2i(3, 5), Vector2i(8, 5)],
-			# B: dinding tegak berlubang di tengah + dua balok.
+			# B: upright wall with a hole in the middle + two blocks.
 			[Vector2i(4, 1), Vector2i(4, 2), Vector2i(4, 3),
 				Vector2i(4, 5), Vector2i(4, 6),
 				Vector2i(8, 5), Vector2i(9, 5)],
-			# C: tiang-tiang tersebar (ruang terbuka).
+			# C: scattered pillars (open space).
 			[Vector2i(2, 2), Vector2i(5, 1), Vector2i(9, 2),
 				Vector2i(3, 4), Vector2i(7, 4),
 				Vector2i(10, 6), Vector2i(5, 6)],
 		]
 	else:
-		# jalan_desa / tipe lain: hampir terbuka, hanya dua batu.
+		# jalan_desa / other types: almost open, only two stones.
 		templates = [[Vector2i(5, 2), Vector2i(8, 5)]]
 	var chosen: Array = templates[randi() % templates.size()]
 	for t in chosen:
@@ -289,7 +330,7 @@ func _generate_dungeon(dungeon_type: String) -> void:
 	torches = _pick_torch_tiles()
 
 
-# Semua tile lantai yang terjangkau dari `from` (BFS 8 arah, lewati dinding).
+# All floor tiles reachable from `from` (8-direction BFS, skip walls).
 func _reachable_floor_tiles(from: Vector2i) -> Array[Vector2i]:
 	var seen := {from: true}
 	var queue: Array[Vector2i] = [from]
@@ -309,7 +350,7 @@ func _reachable_floor_tiles(from: Vector2i) -> Array[Vector2i]:
 	return queue
 
 
-# 2 tile obor acak di lantai yang terjangkau (jarak >= 3 dari tile start).
+# 2 random torch tiles on reachable floor (distance >= 3 from the start tile).
 func _pick_torch_tiles() -> Array[Vector2i]:
 	var start := Vector2i(1, 6)
 	var cands: Array[Vector2i] = []
@@ -324,8 +365,8 @@ func _pick_torch_tiles() -> Array[Vector2i]:
 	return out
 
 
-# `count` tile spawn acak: lantai terjangkau, jarak >= min_dist dari start,
-# bukan tile obor. Dipakai spawn musuh (start_game) & papan default.
+# `count` random spawn tiles: reachable floor, distance >= min_dist from start,
+# not torch tiles. Used for enemy spawns (start_game) & the default board.
 func _pick_spawn_tiles(count: int, min_dist: int) -> Array[Vector2i]:
 	var start := Vector2i(1, 6)
 	var cands: Array[Vector2i] = []
@@ -343,7 +384,7 @@ func _pick_spawn_tiles(count: int, min_dist: int) -> Array[Vector2i]:
 	return out
 
 
-# Tile-tile bebas di sebelah `p` (8 arah): tidak dinding, tidak dihuni.
+# Free tiles beside `p` (8 directions): no wall, unoccupied.
 func _free_adjacent_tiles(p: Vector2i) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	for dx in [-1, 0, 1]:
@@ -357,7 +398,7 @@ func _free_adjacent_tiles(p: Vector2i) -> Array[Vector2i]:
 	return out
 
 
-# 1 tile bebas acak di sebelah `p`; (-1,-1) kalau tidak ada.
+# 1 random free tile beside `p`; (-1,-1) if none.
 func _random_safe_tile_around(p: Vector2i) -> Vector2i:
 	var opts := _free_adjacent_tiles(p)
 	if opts.is_empty():
@@ -365,7 +406,7 @@ func _random_safe_tile_around(p: Vector2i) -> Vector2i:
 	return opts[randi() % opts.size()]
 
 
-# 1 tile lantai bebas dalam jarak `dist` dari pemain (untuk autotest).
+# 1 free floor tile within `dist` of the player (for autotest).
 func _find_free_tile_near(dist: int) -> Vector2i:
 	var p: Vector2i = player["pos"]
 	for dx in range(-dist, dist + 1):
@@ -379,7 +420,7 @@ func _find_free_tile_near(dist: int) -> Vector2i:
 	return Vector2i(-1, -1)
 
 
-# State papan default (untuk gambar awal board sebelum dungeon dimulai).
+# Default board state (for the initial board drawing before the dungeon starts).
 func _setup_default_board_state() -> void:
 	player = {"pos": Vector2i(1, 6), "hp": PLAYER_MAX_HP, "max_hp": PLAYER_MAX_HP,
 		"sp": PLAYER_MAX_SP, "max_sp": PLAYER_MAX_SP, "madness": 0, "sequence": 9, "name": "Seer"}
@@ -401,9 +442,9 @@ func _setup_default_board_state() -> void:
 	board.queue_redraw()
 
 
-# Mulai dungeon dari kontrak aktif. HP/SP/Madness diambil dari save_state.
-# Dungeon di-generate dari CONTRACTS[].dungeon; komposisi musuh dari
-# CONTRACTS[].enemies; spawn acak di tile lantai terjangkau.
+# Start a dungeon from the active contract. HP/SP/Madness come from save_state.
+# The dungeon is generated from CONTRACTS[].dungeon; enemy composition from
+# CONTRACTS[].enemies; random spawns on reachable floor tiles.
 func start_game() -> void:
 	var d: Dictionary = save_state.data
 	player = {"pos": Vector2i(1, 6),
@@ -418,7 +459,7 @@ func start_game() -> void:
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		dtype = str(GameData.CONTRACTS[cid].get("dungeon", "reruntuhan"))
 	_generate_dungeon(dtype)
-	# Komposisi musuh dari kontrak aktif (GameData.CONTRACTS).
+	# Enemy composition from the active contract (GameData.CONTRACTS).
 	var comp: Array = ["brigand", "brigand", "wraith"]
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		comp = GameData.CONTRACTS[cid]["enemies"]
@@ -438,7 +479,7 @@ func start_game() -> void:
 	phase = "player"
 	spirit_buff = false
 	end_reason = ""
-	# Reset state combat Tahap 2.
+	# Reset Stage 2 combat state.
 	targeting = ""
 	cooldowns = {}
 	once_used = {}
@@ -453,27 +494,37 @@ func start_game() -> void:
 	loot_characteristics = []
 	loot_applied = false
 	tier_effects_seen = []
-	prep_done = false  # Tahap 3: persiapan Magician di-reset tiap pertarungan
+	prep_done = false  # Stage 3: Magician preparation resets each battle
 	attacked_this_combat = false
 	moves_left = 2 if int(d.get("sequence", 9)) <= 8 else 1
 	log_lines.clear()
 	end_panel.visible = false
-	var cname := "Reruntuhan"
+	var cname := "Ruins"
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		cname = GameData.CONTRACTS[cid]["name"]
-	dungeon_title.text = "KABUT ABU-ABU  ·  %s" % cname
-	dungeon_info.text = "Kontrak: %s — kalahkan semua musuh." % cname
+	var seq_n := int(d.get("sequence", 9))
+	dungeon_title.text = "GRAY FOG  ·  %s  ·  %s S%d" % [cname, _sequence_name(seq_n), seq_n]
+	dungeon_info.text = "Contract: %s — defeat all enemies." % cname
 	_rebuild_ability_buttons()
 	show_screen("dungeon")
-	_log("Kau memasuki dungeon...")
-	_log("Kalahkan semua musuh untuk menang. Jaga kewarasanmu.")
+	_log("You enter the dungeon...")
+	_log("Defeat all enemies to win. Guard your sanity.")
+	# Phase 2: seeing a Wraith costs +5 Madness, once when the dungeon starts.
+	var _has_wraith := false
+	for _e in enemies:
+		if str(_e.get("type", "")) == "wraith":
+			_has_wraith = true
+			break
+	if _has_wraith:
+		player["madness"] = mini(int(player.get("madness", 0)) + 5, PLAYER_MAX_MADNESS)
+		_log("A Wraith's gaze chills you: +5 Madness. (Seeing it)")
 	_update_hud()
 	board.queue_redraw()
 
 
-# Tulis balik hp/sp/madness combat ke save_state (tanpa save file).
-# Loot yang terkumpul di dungeon ini ikut ditulis — sekali saja
-# (dipanggil juga saat kabur / kalah, jadi loot tetap milikmu).
+# Write combat hp/sp/madness back to save_state (without saving the file).
+# Loot collected in this dungeon is written too — once only
+# (also called when fleeing / losing, so the loot stays yours).
 func _sync_combat_to_state() -> void:
 	save_state.data["hp"] = maxi(int(player.get("hp", 0)), 0)
 	save_state.data["sp"] = int(player.get("sp", 0))
@@ -525,11 +576,11 @@ func _signi(v: int) -> int:
 	return 1 if v > 0 else (-1 if v < 0 else 0)
 
 
-# Satu langkah (8 arah) menuju target — BFS dari target, jadi selalu
-# memutar lewat celah dinding (bukan greedy yang bisa terjebak di balik
-# dinding). Tile yang dihuni unit lain tidak bisa dilewati; tile asal dan
-# tile target sendiri dikecualikan. Mengembalikan Vector2i.ZERO kalau
-# tidak ada langkah yang mendekatkan.
+# One step (8 directions) toward the target — BFS from the target, so it always
+# routes through wall gaps (not greedy, which could get stuck behind
+# walls). Tiles occupied by other units cannot be crossed; the origin tile and
+# the target tile itself are excluded. Returns Vector2i.ZERO when
+# no step gets closer.
 func _step_toward(from: Vector2i, to: Vector2i) -> Vector2i:
 	var dist := {to: 0}
 	var queue: Array[Vector2i] = [to]
@@ -579,7 +630,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_on_board_click()
 		return
 	if event is InputEventKey:
-		# Keyboard hanya bonus — semua aksi ada tombolnya.
+		# Keyboard is only a bonus — every action has a button.
 		if screen != "dungeon":
 			return
 		var k := event as InputEventKey
@@ -607,52 +658,54 @@ func _on_board_click() -> void:
 	var t := _mouse_to_tile()
 	if t.x < 0:
 		return
-	# Ability yang menunggu target: tap diarahkan ke ability itu dulu.
+	# Ability waiting for a target: the tap is routed to that ability first.
 	if targeting != "":
 		_handle_targeting_click(t)
 		return
-	# Halusinasi (Madness 30-59): sosok palsu — hilang saat diserang.
+	# Hallucination (Madness 30-59): a fake figure — vanishes when attacked.
 	if not hallucination.is_empty() and hallucination.get("pos") == t:
 		if adjacent(player["pos"], t):
 			hallucination = {}
-			_log("Halusinasi itu buyar saat kau menyerangnya!")
+			_log("The hallucination shatters as you strike it!")
 			_update_hud()
 			board.queue_redraw()
 			_end_player_turn()
 		else:
-			_log("Sosok itu... terlalu jauh. Apakah itu nyata?")
+			_log("That figure... too far away. Is it real?")
 		return
 	var e = enemy_at(t)
 	if e != null:
 		if adjacent(player["pos"], t):
 			_player_attack(e)
 		else:
-			_log("Terlalu jauh — dekati dulu musuh itu.")
+			_log("Too far — get closer to that enemy first.")
 		return
 	if is_wall(t):
-		_log("Dinding menghalangi jalan.")
+		_log("A wall blocks the way.")
 		return
 	if is_occupied(t):
 		return
 	if adjacent(player["pos"], t):
 		_player_move(t)
 	else:
-		_log("Terlalu jauh — kamu hanya bisa bergerak 1 tile.")
+		_log("Too far — you can only move 1 tile.")
 
 
-# --- Aksi pemain -----------------------------------------------------------
-# Kontrol Tubuh (Clown S8): gerakan pertama tidak mengakhiri giliran —
-# pemain boleh bergerak 2x per giliran.
+# --- Player actions -----------------------------------------------------------
+# Body Control (Clown S8): the first move does not end the turn —
+# the player may move 2x per turn.
 func _player_move(t: Vector2i) -> void:
 	if phase != "player":
 		return
 	if _maybe_whisper_hijack():
 		return
 	player["pos"] = t
-	_log("Kamu bergerak.")
+	_fx_dust(t)
+	_sfx("step")
+	_log("You move.")
 	if _has_body_control() and moves_left > 1:
 		moves_left -= 1
-		_log("Kontrol Tubuh: kau masih bisa bergerak 1 tile lagi.")
+		_log("Body Control: you can still move 1 more tile.")
 		_update_hud()
 		board.queue_redraw()
 		return
@@ -668,9 +721,11 @@ func _player_attack(e: Dictionary) -> void:
 	var dmg := MELEE_DMG + (SPIRIT_BONUS if spirit_buff else 0)
 	if spirit_buff:
 		spirit_buff = false
-		_log("Spirit Vision memperkuat seranganmu! (+%d)" % SPIRIT_BONUS)
+		_log("Spirit Vision empowers your attack! (+%d)" % SPIRIT_BONUS)
 	e["hp"] -= dmg
-	_log("Kamu menyerang %s: -%d HP." % [e["name"], dmg])
+	_log("You attack %s: -%d HP." % [e["name"], dmg])
+	_fx_hit(e["pos"], dmg)
+	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
 	_update_hud()
@@ -678,12 +733,14 @@ func _player_attack(e: Dictionary) -> void:
 	_end_player_turn()
 
 
-# Musuh gugur: hapus dari papan + beri loot (lihat _grant_loot).
-# Tahap 3: bunuh musuh ritual (Wraith di S9, Beyonder Liar di S8)
-# menandai ritual Sequence itu selesai (sekali per kenaikan).
+# Enemy falls: remove from the board + grant loot (see _grant_loot).
+# Stage 3: killing the ritual enemy (Wraith at S9, Beyonder Liar at S8)
+# marks that Sequence's ritual complete (once per advancement).
 func _kill_enemy(e: Dictionary) -> void:
 	enemies.erase(e)
-	_log("%s gugur." % e["name"])
+	_fx_kill(e["pos"])
+	_trigger_shake(2.0, 0.15)
+	_log("%s falls." % e["name"])
 	_grant_loot(e)
 	var seq := _player_sequence()
 	var rtype := _ritual_target_for(seq)
@@ -691,46 +748,56 @@ func _kill_enemy(e: Dictionary) -> void:
 		var rd: Dictionary = save_state.data.get("ritual_done", {})
 		rd[str(seq)] = true
 		save_state.data["ritual_done"] = rd
-		_log("Ritual %s→%s SELESAI! (%s gugur — syarat ritual terpenuhi.)" % [
+		_sfx("ritual")
+		_log("Ritual %s→%s COMPLETE! (%s has fallen — the ritual condition is met.)" % [
 			_sequence_name(seq), _sequence_name(seq - 1), e["name"]])
 
 
-# Loot saat musuh gugur (angka dari §4/§2 dokumen + data ENEMY_TYPES).
-# Brigand -> emas 5-10; Wraith -> emas 10-15 + 50% Kristal Bintang;
-# Beyonder Liar -> 1 Karakteristik Beyonder Seer; Lavos Squid -> 1 Darah Lavos.
-# Beyonder Clown/Magician (Tahap 3) -> 1 Karakteristik Beyonder Clown/Magician.
+# Loot when an enemy falls (numbers from §4/§2 of the doc + ENEMY_TYPES data).
+# Brigand -> gold 5-10; Wraith -> gold 10-15 + 50% Star Crystal;
+# Beyonder Liar -> 1 Seer Beyonder Characteristic; Lavos Squid -> 1 Lavos Squid Blood.
+# Beyonder Clown/Magician (Stage 3) -> 1 Clown/Magician Beyonder Characteristic.
+# Rat / Stone Guardian (Phase 2) -> gold 2-4 / 15-20.
 func _grant_loot(e: Dictionary) -> void:
 	var etype := str(e.get("type", ""))
 	match etype:
 		"brigand":
 			var g := randi_range(5, 10)
 			loot_gold += g
-			_log("Loot: +%d emas." % g)
+			_log("Loot: +%d gold." % g)
 		"wraith":
 			var g2 := randi_range(10, 15)
 			loot_gold += g2
-			_log("Loot: +%d emas." % g2)
+			_log("Loot: +%d gold." % g2)
 			if randf() < 0.5:
 				loot_items["star_crystal"] = int(loot_items.get("star_crystal", 0)) + 1
-				_log("Loot: Kristal Bintang x1.")
+				_log("Loot: Star Crystal x1.")
 		"beyonder_liar":
 			loot_characteristics.append("characteristic_seer")
-			_log("Loot: Karakteristik Beyonder Seer mengendap!")
+			_log("Loot: Seer Beyonder Characteristic settles!")
 		"beyonder_clown":
 			loot_characteristics.append("characteristic_clown")
-			_log("Loot: Karakteristik Beyonder Clown mengendap!")
+			_log("Loot: Clown Beyonder Characteristic settles!")
 		"beyonder_magician":
 			loot_characteristics.append("characteristic_magician")
-			_log("Loot: Karakteristik Beyonder Magician mengendap!")
+			_log("Loot: Magician Beyonder Characteristic settles!")
 		"lavos_squid":
 			loot_items["lavos_blood"] = int(loot_items.get("lavos_blood", 0)) + 1
-			_log("Loot: Darah Lavos Squid x1.")
+			_log("Loot: Lavos Squid Blood x1.")
+		"rat":
+			var g3 := randi_range(2, 4)
+			loot_gold += g3
+			_log("Loot: +%d gold." % g3)
+		"stone_guardian":
+			var g4 := randi_range(15, 20)
+			loot_gold += g4
+			_log("Loot: +%d gold." % g4)
 
 
 func _loot_text() -> String:
 	var parts: Array[String] = []
 	if loot_gold > 0:
-		parts.append("+%d emas" % loot_gold)
+		parts.append("+%d gold" % loot_gold)
 	for id in loot_items.keys():
 		parts.append("%s x%d" % [str(GameData.ITEMS[id]["name"]), int(loot_items[id])])
 	for cid in loot_characteristics:
@@ -740,36 +807,36 @@ func _loot_text() -> String:
 	return "Loot: " + ", ".join(parts)
 
 
-# Spirit Vision: aksi bebas (tidak menghabiskan giliran), tapi mahal:
-# 3 Spirituality + 10 Madness. Menandai semua musuh (cincin emas) dan
-# memberi +3 damage pada serangan berikutnya.
+# Spirit Vision: a free action (does not consume the turn), but costly:
+# 3 Spirituality + 10 Madness. Marks all enemies (gold ring) and
+# gives +3 damage on the next attack.
 func _use_spirit_vision() -> void:
 	if phase != "player":
 		return
 	if spirit_buff:
-		_log("Spirit Vision sudah aktif.")
+		_log("Spirit Vision is already active.")
 		return
 	if player["sp"] < SPIRIT_COST:
-		_log("Spirituality tidak cukup (butuh %d)." % SPIRIT_COST)
+		_log("Not enough Spirituality (needs %d)." % SPIRIT_COST)
 		return
 	player["sp"] -= SPIRIT_COST
 	var mad_gain := _apply_ability_madness(SPIRIT_MADNESS)
 	spirit_buff = true
-	_log("Spirit Vision! Matamu melihat menembus kabut. (+%d Madness)" % mad_gain)
-	_log("Seranganmu berikutnya +%d damage." % SPIRIT_BONUS)
+	_log("Spirit Vision! Your eyes see through the fog. (+%d Madness)" % mad_gain)
+	_log("Your next attack +%d damage." % SPIRIT_BONUS)
 	_update_hud()
 	board.queue_redraw()
 	_check_end()
 
 
-# --- Ability S9–S7 (Tahap 2) ------------------------------------------------
-# Aturan umum: ability aktif mengikuti pola _use_spirit_vision (cek phase,
-# cek SP, ubah state, _update_hud, board.queue_redraw, _check_end).
-# Ability tampil/aktif hanya kalau Sequence pemain sudah mencapainya:
-# ability Sequence N bisa dipakai kalau sequence pemain <= N (9=Seer,
-# 8=Clown, 7=Magician). Serangan (Paper Dagger, Air Bullet, Flame, Ilusi,
-# Flaming Jump) menghabiskan giliran; Spirit Vision, Damage Transfer dan
-# Paper Figurine adalah aksi bebas.
+# --- Abilities S9–S7 (Stage 2) ------------------------------------------------
+# General rule: active abilities follow the _use_spirit_vision pattern (check phase,
+# check SP, change state, _update_hud, board.queue_redraw, _check_end).
+# Abilities show/activate only once the player's Sequence has reached them:
+# an ability of Sequence N is usable when the player sequence <= N (9=Seer,
+# 8=Clown, 7=Magician). Attacks (Paper Dagger, Air Bullet, Flame, Illusion,
+# Flaming Jump) consume the turn; Spirit Vision, Damage Transfer and
+# Paper Figurine are free actions.
 func _player_sequence() -> int:
 	return int(player.get("sequence", 9))
 
@@ -779,11 +846,11 @@ func _has_body_control() -> bool:
 
 
 func _has_paper_as_weapons() -> bool:
-	return _player_sequence() <= 7  # Kertas Jadi Senjata (Magician S7)
+	return _player_sequence() <= 7  # Paper as Weapon (Magician S7)
 
 
-# Madness tambahan saat memakai ability. Tier Ambang (90-99): +5 Madness.
-# Mengembalikan total Madness yang ditambahkan.
+# Extra Madness when using an ability. Threshold tier (90-99): +5 Madness.
+# Returns the total Madness added.
 func _apply_ability_madness(base: int) -> int:
 	var extra := 0
 	if _madness_tier_index(int(player.get("madness", 0))) == 3:
@@ -794,13 +861,13 @@ func _apply_ability_madness(base: int) -> int:
 	return total
 
 
-# --- Targeting (tap target di papan) ---------------------------------------
+# --- Targeting (tap a target on the board) ---------------------------------------
 func _on_ability_button(ability_id: String) -> void:
 	if phase != "player":
 		return
 	if targeting == ability_id:
 		targeting = ""
-		_log("Dibatalkan.")
+		_log("Cancelled.")
 		_update_hud()
 		board.queue_redraw()
 		return
@@ -819,15 +886,15 @@ func _on_ability_button(ability_id: String) -> void:
 func _targeting_hint(ability_id: String) -> String:
 	match ability_id:
 		"paper_dagger":
-			return "Paper Dagger: tap musuh dalam jangkauan 3 tile."
+			return "Paper Dagger: tap an enemy within 3 tiles."
 		"air_bullet":
-			return "Air Bullet: tap musuh dalam jangkauan 4 tile."
+			return "Air Bullet: tap an enemy within 4 tiles."
 		"flaming_jump":
-			return "Flaming Jump: tap tile lantai dalam radius 5 di sebelah obor."
+			return "Flaming Jump: tap a floor tile within radius 5 next to a torch."
 		"flame_controlling":
-			return "Flame Controlling: tap tile dalam jangkauan 3 tile untuk dibakar."
+			return "Flame Controlling: tap a tile within 3 tiles to set it ablaze."
 		"illusion":
-			return "Ilusi: tap tile kosong di sebelahmu."
+			return "Illusion: tap an empty tile beside you."
 	return ""
 
 
@@ -836,41 +903,41 @@ func _handle_targeting_click(t: Vector2i) -> void:
 		"paper_dagger":
 			var e = enemy_at(t)
 			if e == null:
-				_log("Paper Dagger: pilih musuh sebagai target.")
+				_log("Paper Dagger: choose an enemy as the target.")
 				return
 			if chebyshev(player["pos"], t) > int(GameData.ABILITIES["paper_dagger"]["range"]):
-				_log("Paper Dagger: di luar jangkauan (maks 3 tile).")
+				_log("Paper Dagger: out of range (max 3 tiles).")
 				return
 			_execute_paper_dagger(e)
 		"air_bullet":
 			var e2 = enemy_at(t)
 			if e2 == null:
-				_log("Air Bullet: pilih musuh sebagai target.")
+				_log("Air Bullet: choose an enemy as the target.")
 				return
 			if chebyshev(player["pos"], t) > int(GameData.ABILITIES["air_bullet"]["range"]):
-				_log("Air Bullet: di luar jangkauan (maks 4 tile).")
+				_log("Air Bullet: out of range (max 4 tiles).")
 				return
 			_execute_air_bullet(e2)
 		"flaming_jump":
 			if _flaming_jump_targets().has(t):
 				_execute_flaming_jump(t)
 			else:
-				_log("Flaming Jump: pilih tile lantai dalam radius 5 di sebelah obor.")
+				_log("Flaming Jump: choose a floor tile within radius 5 next to a torch.")
 		"flame_controlling":
 			if is_wall(t):
-				_log("Flame Controlling: tidak bisa membakar dinding.")
+				_log("Flame Controlling: cannot burn a wall.")
 			elif chebyshev(player["pos"], t) > int(GameData.ABILITIES["flame_controlling"]["range"]):
-				_log("Flame Controlling: di luar jangkauan (maks 3 tile).")
+				_log("Flame Controlling: out of range (max 3 tiles).")
 			else:
 				_execute_flame_controlling(t)
 		"illusion":
 			if _illusion_targets().has(t):
 				_execute_illusion(t)
 			else:
-				_log("Ilusi: pilih tile kosong di sebelahmu.")
+				_log("Illusion: choose an empty tile beside you.")
 
 
-# Musuh dalam jangkauan `r` dari pemain (untuk disable tombol).
+# Enemies within range `r` of the player (to disable buttons).
 func _enemies_in_range(r: int) -> Array:
 	var out: Array = []
 	for e in enemies:
@@ -879,8 +946,8 @@ func _enemies_in_range(r: int) -> Array:
 	return out
 
 
-# Tile tujuan Flaming Jump yang valid: lantai, tidak dihuni, radius 5,
-# bersebelahan dengan tile obor.
+# Valid Flaming Jump destination tiles: floor, unoccupied, radius 5,
+# adjacent to a torch tile.
 func _flaming_jump_targets() -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	for x in range(GRID_W):
@@ -897,7 +964,7 @@ func _flaming_jump_targets() -> Array[Vector2i]:
 	return out
 
 
-# Tile yang bisa dibakar Flame Controlling: lantai dalam jangkauan 3.
+# Tiles Flame Controlling can burn: floor within range 3.
 func _flame_tiles_in_range() -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	var r := int(GameData.ABILITIES["flame_controlling"]["range"])
@@ -911,12 +978,12 @@ func _flame_tiles_in_range() -> Array[Vector2i]:
 	return out
 
 
-# Tile tujuan Ilusi yang valid: tile kosong di sebelah pemain.
+# Valid Illusion destination tiles: an empty tile beside the player.
 func _illusion_targets() -> Array[Vector2i]:
 	return _free_adjacent_tiles(player["pos"])
 
 
-# Apakah musuh `e` target yang valid untuk ability targeting aktif (board.gd).
+# Whether enemy `e` is a valid target for the active targeting ability (board.gd).
 func targeting_enemy_valid(e: Dictionary) -> bool:
 	if targeting == "paper_dagger":
 		return chebyshev(player["pos"], e["pos"]) <= int(GameData.ABILITIES["paper_dagger"]["range"])
@@ -925,20 +992,20 @@ func targeting_enemy_valid(e: Dictionary) -> bool:
 	return false
 
 
-# --- Eksekusi ability ------------------------------------------------------
-# Paper Dagger (Clown S8): 2 SP, jangkauan 3, 6 damage. Butuh 1 kertas —
-# kecuali Magician S7 (Kertas Jadi Senjata: tidak mengonsumsi kertas).
+# --- Ability execution ------------------------------------------------------
+# Paper Dagger (Clown S8): 2 SP, range 3, 6 damage. Needs 1 paper —
+# except Magician S7 (Paper as Weapon: consumes no paper).
 func _execute_paper_dagger(e: Dictionary) -> void:
 	if phase != "player":
 		return
 	if player["sp"] < 2:
-		_log("Spirituality tidak cukup untuk Paper Dagger (butuh 2).")
+		_log("Not enough Spirituality for Paper Dagger (needs 2).")
 		return
 	if _player_sequence() == 8 and not save_state.has_item("paper", 1):
-		_log("Paper Dagger butuh 1 kertas (beli di toko).")
+		_log("Paper Dagger needs 1 paper (buy it at the shop).")
 		return
 	if chebyshev(player["pos"], e["pos"]) > 3:
-		_log("Paper Dagger: target di luar jangkauan.")
+		_log("Paper Dagger: target out of range.")
 		return
 	_mark_first_attack()
 	player["sp"] -= 2
@@ -947,7 +1014,9 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 	_apply_ability_madness(0)
 	var dmg := int(GameData.ABILITIES["paper_dagger"]["damage"])
 	e["hp"] -= dmg
-	_log("Paper Dagger! Belati kertas menghantam %s: -%d HP." % [e["name"], dmg])
+	_log("Paper Dagger! A paper dagger strikes %s: -%d HP." % [e["name"], dmg])
+	_fx_hit(e["pos"], dmg)
+	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
 	targeting = ""
@@ -956,18 +1025,18 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 	_end_player_turn()
 
 
-# Air Bullet (Magician S7): 3 SP, jangkauan 4, 8 damage, cooldown 2 giliran.
+# Air Bullet (Magician S7): 3 SP, range 4, 8 damage, 2-turn cooldown.
 func _execute_air_bullet(e: Dictionary) -> void:
 	if phase != "player":
 		return
 	if player["sp"] < 3:
-		_log("Spirituality tidak cukup untuk Air Bullet (butuh 3).")
+		_log("Not enough Spirituality for Air Bullet (needs 3).")
 		return
 	if int(cooldowns.get("air_bullet", 0)) > 0:
-		_log("Air Bullet masih cooldown.")
+		_log("Air Bullet is still on cooldown.")
 		return
 	if chebyshev(player["pos"], e["pos"]) > 4:
-		_log("Air Bullet: target di luar jangkauan.")
+		_log("Air Bullet: target out of range.")
 		return
 	_mark_first_attack()
 	player["sp"] -= 3
@@ -975,7 +1044,9 @@ func _execute_air_bullet(e: Dictionary) -> void:
 	_apply_ability_madness(0)
 	var dmg := int(GameData.ABILITIES["air_bullet"]["damage"])
 	e["hp"] -= dmg
-	_log("Air Bullet! Tembakan udara menghantam %s: -%d HP. (Letusan terdengar jauh...)" % [e["name"], dmg])
+	_log("Air Bullet! A blast of air slams into %s: -%d HP. (A distant blast echoes...)" % [e["name"], dmg])
+	_fx_hit(e["pos"], dmg)
+	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
 	targeting = ""
@@ -984,139 +1055,139 @@ func _execute_air_bullet(e: Dictionary) -> void:
 	_end_player_turn()
 
 
-# Damage Transfer (Magician S7): 5 SP, 1x per pertarungan, aksi bebas.
-# Perisai: serangan fatal berikutnya dibatalkan, HP sisa 1.
+# Damage Transfer (Magician S7): 5 SP, 1x per battle, free action.
+# Shield: the next fatal attack is cancelled, 1 HP remains.
 func _use_damage_transfer() -> void:
 	if phase != "player":
 		return
 	if bool(once_used.get("damage_transfer", false)):
-		_log("Damage Transfer sudah terpakai di pertarungan ini.")
+		_log("Damage Transfer already used in this battle.")
 		return
 	if damage_transfer_active:
-		_log("Damage Transfer sudah aktif.")
+		_log("Damage Transfer is already active.")
 		return
 	if player["sp"] < 5:
-		_log("Spirituality tidak cukup untuk Damage Transfer (butuh 5).")
+		_log("Not enough Spirituality for Damage Transfer (needs 5).")
 		return
 	player["sp"] -= 5
 	_apply_ability_madness(0)
 	once_used["damage_transfer"] = true
 	damage_transfer_active = true
-	_log("Damage Transfer aktif — serangan fatal berikutnya akan dipindahkan (HP sisa 1).")
+	_log("Damage Transfer active — the next fatal attack will be transferred (1 HP remains).")
 	_update_hud()
 	board.queue_redraw()
 	_check_end()
 
 
-# Flaming Jump (Magician S7): 4 SP, cooldown 3, teleport ke tile lantai
-# dalam radius 5 yang bersebelahan dengan tile obor.
+# Flaming Jump (Magician S7): 4 SP, cooldown 3, teleport to a floor tile
+# within radius 5 adjacent to a torch tile.
 func _execute_flaming_jump(t: Vector2i) -> void:
 	if phase != "player":
 		return
 	if player["sp"] < 4:
-		_log("Spirituality tidak cukup untuk Flaming Jump (butuh 4).")
+		_log("Not enough Spirituality for Flaming Jump (needs 4).")
 		return
 	if int(cooldowns.get("flaming_jump", 0)) > 0:
-		_log("Flaming Jump masih cooldown.")
+		_log("Flaming Jump is still on cooldown.")
 		return
 	if not _flaming_jump_targets().has(t):
-		_log("Flaming Jump: tile tujuan tidak valid.")
+		_log("Flaming Jump: invalid destination tile.")
 		return
 	player["sp"] -= 4
 	cooldowns["flaming_jump"] = int(GameData.ABILITIES["flaming_jump"]["cooldown"])
 	_apply_ability_madness(0)
 	player["pos"] = t
-	_log("Flaming Jump! Kau melompat lewat api.")
+	_log("Flaming Jump! You leap through the flames.")
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
 	_end_player_turn()
 
 
-# Paper Figurine Substitute (Magician S7): 4 SP, 1x per pertarungan, aksi
-# bebas. Butuh 1 boneka kertas. Serangan berikutnya yang mengenai pemain
-# dibatalkan + pemain pindah 1 tile acak yang aman.
+# Paper Figurine Substitute (Magician S7): 4 SP, 1x per battle, free
+# action. Needs 1 paper figurine. The next attack that would hit the player
+# is cancelled + the player moves to 1 random safe tile.
 func _use_paper_figurine() -> void:
 	if phase != "player":
 		return
 	if bool(once_used.get("paper_figurine_substitute", false)):
-		_log("Paper Figurine Substitute sudah terpakai di pertarungan ini.")
+		_log("Paper Figurine Substitute already used in this battle.")
 		return
 	if figurine_active:
-		_log("Boneka kertas sudah terpasang.")
+		_log("A paper figurine is already in place.")
 		return
 	if player["sp"] < 4:
-		_log("Spirituality tidak cukup untuk Paper Figurine (butuh 4).")
+		_log("Not enough Spirituality for Paper Figurine (needs 4).")
 		return
 	if not save_state.has_item("paper_figurine", 1):
-		_log("Paper Figurine butuh 1 boneka kertas (beli di toko).")
+		_log("Paper Figurine needs 1 paper figurine (buy it at the shop).")
 		return
 	player["sp"] -= 4
 	save_state.take_item("paper_figurine", 1)
 	_apply_ability_madness(0)
 	once_used["paper_figurine_substitute"] = true
 	figurine_active = true
-	prep_done = true  # Tahap 3: boneka terpasang = persiapan Magician
-	_log("Boneka kertas terpasang — serangan berikutnya akan mengenai boneka itu.")
+	prep_done = true  # Stage 3: figurine placed = Magician preparation
+	_log("Paper figurine in place — the next attack will strike the figurine instead.")
 	_update_hud()
 	board.queue_redraw()
 	_check_end()
 
 
-# Flame Controlling (Magician S7): 2 SP, jangkauan 3. Bakar 1 tile — siapa
-# pun di tile itu kena 3 damage/giliran x 2 giliran (musuh DAN kamu).
+# Flame Controlling (Magician S7): 2 SP, range 3. Burn 1 tile — whoever
+# is on that tile takes 3 damage/turn x 2 turns (enemies AND you).
 func _execute_flame_controlling(t: Vector2i) -> void:
 	if phase != "player":
 		return
 	if player["sp"] < 2:
-		_log("Spirituality tidak cukup untuk Flame Controlling (butuh 2).")
+		_log("Not enough Spirituality for Flame Controlling (needs 2).")
 		return
 	if is_wall(t) or chebyshev(player["pos"], t) > 3:
-		_log("Flame Controlling: tile tidak valid.")
+		_log("Flame Controlling: invalid tile.")
 		return
 	player["sp"] -= 2
 	_apply_ability_madness(0)
 	flames[t] = FLAME_TURNS
-	prep_done = true  # Tahap 3: api dinyalakan = persiapan Magician
-	_log("Api menyala di tile itu selama %d giliran." % FLAME_TURNS)
+	prep_done = true  # Stage 3: fire lit = Magician preparation
+	_log("Flames burn on that tile for %d turns." % FLAME_TURNS)
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
 	_end_player_turn()
 
 
-# Ilusi (Magician S7): 3 SP, durasi 2 giliran. Buat ilusi di 1 tile —
-# musuh menyerang ilusi dulu; ilusi hilang setelah 1 serangan.
+# Illusion (Magician S7): 3 SP, 2-turn duration. Create an illusion on 1 tile —
+# enemies attack the illusion first; the illusion vanishes after 1 attack.
 func _execute_illusion(t: Vector2i) -> void:
 	if phase != "player":
 		return
 	if player["sp"] < 3:
-		_log("Spirituality tidak cukup untuk Ilusi (butuh 3).")
+		_log("Not enough Spirituality for Illusion (needs 3).")
 		return
 	if illusion_tile.x >= 0:
-		_log("Ilusi sudah ada di papan.")
+		_log("An illusion is already on the board.")
 		return
 	if not _illusion_targets().has(t):
-		_log("Ilusi: tile tidak valid.")
+		_log("Illusion: invalid tile.")
 		return
 	player["sp"] -= 3
 	_apply_ability_madness(0)
 	illusion_tile = t
 	illusion_turns = ILLUSION_TURNS
-	prep_done = true  # Tahap 3: ilusi dibuat = persiapan Magician
-	_log("Ilusi dirimu muncul di kabut — musuh akan menyerangnya dulu.")
+	prep_done = true  # Stage 3: illusion created = Magician preparation
+	_log("An illusion of you appears in the fog — enemies will attack it first.")
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
 	_end_player_turn()
 
 
-# --- Efek tier Madness (§6 dokumen) -----------------------------------------
-# 30-59 Gelisah: 1 musuh palsu (halusinasi) muncul; hilang saat diserang.
-# 60-89 Gangguan: bisikan — 10% aksi pemain diganti aksi acak (lihat
-#   _maybe_whisper_hijack) + Divinasi bisa salah (lihat _divination_reveal).
-# 90-99 Ambang: overlay kabut tebal (board.gd) + semua ability +5 Madness
-#   (lihat _apply_ability_madness). 100 = kalah (sudah ada, _check_end).
+# --- Madness tier effects (§6 of the doc) -----------------------------------------
+# 30-59 Uneasy: 1 fake enemy (hallucination) appears; vanishes when attacked.
+# 60-89 Disturbed: whispers — 10% of player actions are replaced by random ones (see
+#   _maybe_whisper_hijack) + Divination can be wrong (see _divination_reveal).
+# 90-99 Threshold: thick-fog overlay (board.gd) + all abilities +5 Madness
+#   (see _apply_ability_madness). 100 = lose (already exists, _check_end).
 func _madness_tier_index(m: int) -> int:
 	for i in range(GameData.MADNESS_TIERS.size()):
 		var t: Dictionary = GameData.MADNESS_TIERS[i]
@@ -1125,8 +1196,8 @@ func _madness_tier_index(m: int) -> int:
 	return 0
 
 
-# Halusinasi: muncul saat Madness masuk tier Gelisah, hilang saat Madness
-# keluar dari tier itu atau saat diserang (lihat _on_board_click).
+# Hallucination: appears when Madness enters the Uneasy tier, vanishes when Madness
+# leaves that tier or when attacked (see _on_board_click).
 func _update_hallucination() -> void:
 	var tier := _madness_tier_index(int(player.get("madness", 0)))
 	if tier == 1:
@@ -1140,7 +1211,7 @@ func _update_hallucination() -> void:
 				spots.append(t)
 			if not spots.is_empty():
 				hallucination = {"pos": spots[randi() % spots.size()]}
-				_log("Sosok samar muncul di kabut... apakah itu nyata?")
+				_log("A vague figure appears in the fog... is it real?")
 				tier_effects_seen.append("hallucination")
 				board.queue_redraw()
 	else:
@@ -1149,8 +1220,8 @@ func _update_hallucination() -> void:
 			board.queue_redraw()
 
 
-# Bisikan (tier Gangguan): 10% aksi gerak/serang diganti aksi acak.
-# Mengembalikan true kalau aksi asli diganti (pemanggil harus return).
+# Whispers (Disturbed tier): 10% of move/attack actions are replaced by random ones.
+# Returns true if the original action was replaced (caller must return).
 func _maybe_whisper_hijack() -> bool:
 	if _madness_tier_index(int(player.get("madness", 0))) != 2:
 		return false
@@ -1162,16 +1233,16 @@ func _maybe_whisper_hijack() -> bool:
 
 func _do_whisper_hijack() -> void:
 	tier_effects_seen.append("whisper")
-	_log("Bisikan mengacaukan langkahmu...")
+	_log("Whispers scramble your steps...")
 	if randf() < 0.5:
 		var dest := _random_safe_tile_around(player["pos"])
 		if dest.x >= 0:
 			player["pos"] = dest
-			_log("...kakimu melangkah sendiri ke arah yang salah.")
+			_log("...your feet step on their own, in the wrong direction.")
 		else:
-			_log("...kau terpaku di tempat.")
+			_log("...you freeze in place.")
 	else:
-		_log("...kau terpaku, menahan napas.")
+		_log("...you freeze, holding your breath.")
 	_update_hud()
 	board.queue_redraw()
 	_end_player_turn()
@@ -1180,12 +1251,12 @@ func _do_whisper_hijack() -> void:
 func _player_wait() -> void:
 	if phase != "player":
 		return
-	_log("Kamu menunggu, menahan napas...")
+	_log("You wait, holding your breath...")
 	_end_player_turn()
 
 
-# Kabur: keluar dungeon kembali ke desa TANPA reward. Kontrak tetap aktif.
-# Loot yang sudah terkumpul tetap milikmu.
+# Flee: leave the dungeon and return to the village with NO reward. Contract stays active.
+# Loot already collected stays yours.
 func _flee_dungeon() -> void:
 	if phase == "over":
 		return
@@ -1194,16 +1265,16 @@ func _flee_dungeon() -> void:
 	save_state.save()
 	phase = "over"
 	show_screen("village")
-	village_msg.text = "Kau kabur dari dungeon tanpa hadiah." + (
-		" " + lt + " tetap milikmu." if lt != "" else "") + " Kontrak masih aktif."
+	village_msg.text = "You flee the dungeon with no reward." + (
+		" " + lt + " stays yours." if lt != "" else "") + " Contract still active."
 	_update_hud()
 
 
-# --- Alur giliran ----------------------------------------------------------
+# --- Turn flow ----------------------------------------------------------
 func _end_player_turn() -> void:
 	if phase != "player":
 		return
-	# Tahap 3 (Clown): giliran berakhir dengan HP <25% tanpa kabur.
+	# Stage 3 (Clown): turn ends with HP <25% without fleeing.
 	_on_clown_turn_ended()
 	_update_hud()
 	board.queue_redraw()
@@ -1235,41 +1306,48 @@ func _enemy_phase() -> void:
 
 func _enemy_act(e: Dictionary) -> void:
 	var p: Vector2i = player["pos"]
-	# Ilusi: musuh menyerang ilusi dulu kalau bersebelahan dengannya.
+	# Illusion: enemies attack the illusion first if adjacent to it.
 	if illusion_tile.x >= 0 and adjacent(e["pos"], illusion_tile):
 		illusion_tile = Vector2i(-1, -1)
 		illusion_turns = 0
-		_log("%s menyerang ilusimu — ilusi hancur!" % e["name"])
+		_log("%s attacks your illusion — the illusion shatters!" % e["name"])
 		return
 	if adjacent(e["pos"], p):
-		# Kontrol Tubuh (Clown S8): +25% peluang musuh meleset.
+		# Body Control (Clown S8): +25% chance an enemy misses.
 		if _has_body_control() and randf() < BODY_CONTROL_DODGE:
-			_log("%s menyerang, tapi kau menghindar (Kontrol Tubuh)!" % e["name"])
+			_log("%s attacks, but you dodge (Body Control)!" % e["name"])
+			_fx_miss(p)
+			_sfx("miss")
 			return
-		# Paper Figurine Substitute: batalkan serangan + pindah 1 tile acak yang aman.
+		# Paper Figurine Substitute: cancel the attack + move to 1 random safe tile.
 		if figurine_active:
 			figurine_active = false
 			var dest := _random_safe_tile_around(p)
 			if dest.x >= 0:
 				player["pos"] = dest
-			_log("Boneka kertas menggantikanmu! %s menyerang boneka itu — kau berpindah." % e["name"])
+			_log("The paper figurine takes your place! %s strikes the figurine — you slip away." % e["name"])
+			_fx_miss(p)
+			_sfx("miss")
 			return
-		# Damage Transfer: serangan fatal dibatalkan, HP sisa 1.
+		# Damage Transfer: fatal attack cancelled, 1 HP remains.
 		if damage_transfer_active and int(player["hp"]) - int(e["dmg"]) <= 0:
 			damage_transfer_active = false
 			player["hp"] = 1
 			player["madness"] = mini(player["madness"] + HIT_MADNESS, PLAYER_MAX_MADNESS)
-			_log("Damage Transfer! Luka fatal dipindahkan — HP-mu sisa 1. (+%d Madness)" % HIT_MADNESS)
+			_log("Damage Transfer! The fatal wound is transferred — you are left with 1 HP. (+%d Madness)" % HIT_MADNESS)
 			return
 		player["hp"] -= e["dmg"]
 		player["madness"] = mini(player["madness"] + HIT_MADNESS, PLAYER_MAX_MADNESS)
-		_log("%s menyerangmu: -%d HP. (+%d Madness)" % [e["name"], e["dmg"], HIT_MADNESS])
+		_log("%s attacks you: -%d HP. (+%d Madness)" % [e["name"], e["dmg"], HIT_MADNESS])
+		_fx_hit(p, int(e["dmg"]))
+		_sfx("hit")
+		_trigger_shake(4.0, 0.2)
 		return
-	# Musuh lambat (Wraith, Lavos Squid): hanya bergerak tiap giliran musuh ke-2.
+	# Slow enemies (Wraith, Lavos Squid): only move every 2nd enemy turn.
 	if bool(e.get("slow", false)):
 		e["skip"] = not e.get("skip", false)
 		if e["skip"]:
-			_log("%s bergerak perlahan..." % e["name"])
+			_log("%s moves slowly..." % e["name"])
 			return
 	var step := _step_toward(e["pos"], p)
 	if step != Vector2i.ZERO:
@@ -1279,20 +1357,22 @@ func _enemy_act(e: Dictionary) -> void:
 func _start_player_turn() -> void:
 	turn += 1
 	player["sp"] = mini(player["sp"] + SP_REGEN, PLAYER_MAX_SP)
-	# Cooldown ability berkurang 1 tiap giliran.
+	# Ability cooldowns decrease by 1 each turn.
 	for k in cooldowns.keys():
 		cooldowns[k] = maxi(int(cooldowns[k]) - 1, 0)
-	# Api (Flame Controlling): siapa pun di tile api kena 3 damage, lalu api berkurang.
+	# Fire (Flame Controlling): whoever is on a fire tile takes 3 damage, then the fire decreases.
 	if not flames.is_empty():
 		for t in flames.keys():
 			if player.get("pos") == t:
 				player["hp"] -= FLAME_DMG
-				_log("Api membakarmu: -%d HP." % FLAME_DMG)
+				_log("Flames burn you: -%d HP." % FLAME_DMG)
+				_fx_burn(t, FLAME_DMG)
 			else:
 				var fe = enemy_at(t)
 				if fe != null:
 					fe["hp"] -= FLAME_DMG
-					_log("Api membakar %s: -%d HP." % [fe["name"], FLAME_DMG])
+					_log("Flames burn %s: -%d HP." % [fe["name"], FLAME_DMG])
+					_fx_burn(t, FLAME_DMG)
 					if fe["hp"] <= 0:
 						_kill_enemy(fe)
 			flames[t] = int(flames[t]) - 1
@@ -1301,17 +1381,17 @@ func _start_player_turn() -> void:
 				flames.erase(t)
 		if _check_end():
 			return
-	# Ilusi memudar setelah durasinya habis.
+	# The illusion fades once its duration ends.
 	if illusion_tile.x >= 0:
 		illusion_turns -= 1
 		if illusion_turns <= 0:
 			illusion_tile = Vector2i(-1, -1)
-			_log("Ilusi memudar menjadi kabut.")
+			_log("The illusion fades into fog.")
 	moves_left = 2 if _has_body_control() else 1
 	phase = "player"
-	_log("— Giliran %d —" % turn)
-	# Intuisi Bahaya (pasif Seer): musuh yang bersebelahan akan menyerang
-	# di fase musuh — ditandai cincin merah (board.gd) + satu baris log.
+	_log("— Turn %d —" % turn)
+	# Danger Intuition (Seer passive): adjacent enemies will attack
+	# in the enemy phase — marked with a red ring (board.gd) + one log line.
 	var dangers: Array = []
 	for e in enemies:
 		if adjacent(player["pos"], e["pos"]):
@@ -1320,7 +1400,7 @@ func _start_player_turn() -> void:
 		var names: Array[String] = []
 		for e in dangers:
 			names.append(str(e["name"]))
-		_log("Intuisimu berteriak: %s akan menyerang!" % ", ".join(names))
+		_log("Your intuition screams: %s will attack!" % ", ".join(names))
 	_update_hud()
 	board.queue_redraw()
 
@@ -1341,7 +1421,8 @@ func _check_end() -> bool:
 func _win() -> void:
 	phase = "over"
 	end_reason = "win"
-	# Hadiah dari kontrak aktif (GameData.CONTRACTS).
+	_sfx("sequence_up")
+	# Reward from the active contract (GameData.CONTRACTS).
 	var cid: String = str(save_state.data.get("active_contract", ""))
 	var reward_text := ""
 	if cid != "" and GameData.CONTRACTS.has(cid):
@@ -1355,19 +1436,19 @@ func _win() -> void:
 		save_state.data["contracts_done"] = done
 		save_state.data["active_contract"] = ""
 		save_state.data["divination_used"] = false
-		reward_text = "\n\nHadiah: %d emas + %s" % [int(c["reward_gold"]), _items_text(items)]
-	# Tahap 3 (Seer): dungeon selesai sebagai Seer = pencernaan +10%.
+		reward_text = "\n\nReward: %d gold + %s" % [int(c["reward_gold"]), _items_text(items)]
+	# Stage 3 (Seer): dungeon completed as Seer = digestion +10%.
 	if int(save_state.data.get("sequence", 9)) == 9:
-		_add_digestion(DIGEST_SEER_DUNGEON, "Seer: dungeon selesai — prinsip Seer.")
+		_add_digestion(DIGEST_SEER_DUNGEON, "Seer: dungeon complete — Seer principle.")
 	var loot_text := _loot_text()
 	_sync_combat_to_state()
 	save_state.save()
-	end_title.text = "MENANG"
-	end_text.text = ("Semua musuh gugur. Kabut pun surut — untuk malam ini.\n"
-		+ "Kontrak selesai." + reward_text
+	end_title.text = "VICTORY"
+	end_text.text = ("All enemies have fallen. The fog recedes — for tonight.\n"
+		+ "Contract complete." + reward_text
 		+ ("\n" + loot_text if loot_text != "" else ""))
-	end_button.text = "Kembali ke Desa"
-	_log("MENANG! Semua musuh gugur." + reward_text)
+	end_button.text = "Back to Village"
+	_log("VICTORY! All enemies have fallen." + reward_text)
 	end_panel.visible = true
 	_update_hud()
 	board.queue_redraw()
@@ -1376,11 +1457,12 @@ func _win() -> void:
 func _lose(kind: String) -> void:
 	phase = "over"
 	end_reason = kind
-	# Kalah: HP pulih 50% saat kembali ke desa, Madness tetap.
+	_sfx("game_over")
+	# Lose: HP restores 50% on returning to the village, Madness stays.
 	_sync_combat_to_state()
 	save_state.data["hp"] = int(int(save_state.data.get("max_hp", PLAYER_MAX_HP)) * LOSE_HP_RESTORE_FRAC)
-	# Tahap 3: kalah karena HP 0 — 25% satu anchor acak yang tersisa hilang.
-	# Anchor hilang: Madness +10 langsung (di save), batas aman −10/anchor.
+	# Stage 3: losing at HP 0 — 25% one random remaining anchor is lost.
+	# Anchor lost: Madness +10 immediately (in the save), safe limit −10/anchor.
 	var anchor_msg := ""
 	if kind == "hp":
 		var anchors: Array = save_state.data.get("anchors", [])
@@ -1398,70 +1480,77 @@ func _lose(kind: String) -> void:
 			for a in anchors:
 				if not bool(a.get("lost", false)):
 					remaining += 1
-			anchor_msg = ("\n\nANCHOR HILANG: %s! Kemanusiaanmu terkikis — "
-				+ "Madness +10, batas aman kini %d.") % [
+			anchor_msg = ("\n\nANCHOR LOST: %s! Your humanity wears away — "
+				+ "Madness +10, safe limit now %d.") % [
 				str(lost_one.get("name", "?")), _safe_madness_limit()]
 			if remaining == 0:
-				anchor_msg += ("\nSEMUA anchor hilang! Tidak ada lagi yang "
-					+ "mengingatkanmu siapa dirimu. Jaga kewarasanmu — atau kau akan hilang selamanya.")
-			_log("Anchor hilang: %s! Madness +10, batas aman kini %d." % [
+				anchor_msg += ("\nALL anchors lost! Nothing remains to "
+					+ "remind you who you are. Guard your sanity — or you will be lost forever.")
+			_log("Anchor lost: %s! Madness +10, safe limit now %d." % [
 				str(lost_one.get("name", "?")), _safe_madness_limit()])
 	save_state.save()
-	end_title.text = "KALAH"
+	end_title.text = "DEFEAT"
 	if kind == "madness":
-		end_text.text = ("KEHILANGAN KENDALI — Kabut menelan pikiranmu.\n"
-			+ "Kau mendengar bisikan yang tak seharusnya ada.\n"
-			+ "Sang Seer... menjadi sesuatu yang lain.\n\n"
-			+ "HP pulih 50% saat kembali ke desa. Madness tetap.")
-		_log("KALAH — Madness penuh. Kau kehilangan kendali.")
+		end_text.text = ("LOSING CONTROL — The fog swallows your mind.\n"
+			+ "You hear whispers that should not exist.\n"
+			+ "The Seer... becomes something else.\n\n"
+			+ "HP restores 50% when you return to the village. Madness remains.")
+		_log("DEFEAT — Madness full. You lose control.")
 	else:
-		end_text.text = ("Sang Seer gugur di kegelapan dungeon.\n"
-			+ "Kabut abu-abu menutup segalanya.\n\n"
-			+ "HP pulih 50% saat kembali ke desa. Madness tetap." + anchor_msg)
-		_log("KALAH — HP habis. Sang Seer gugur.")
-	end_button.text = "Kembali ke Desa"
+		end_text.text = ("The Seer falls in the darkness of the dungeon.\n"
+			+ "The gray fog closes over everything.\n\n"
+			+ "HP restores 50% when you return to the village. Madness remains." + anchor_msg)
+		_log("DEFEAT — HP depleted. The Seer falls.")
+	end_button.text = "Back to Village"
 	end_panel.visible = true
 	_update_hud()
 	board.queue_redraw()
 
 
-# Kembali ke desa dari panel akhir dungeon.
+# Return to the village from the dungeon end panel.
+# Phase 2 fix: a run that ended because Madness hit 100 does NOT return
+# to the village with Madness 100 — it ends here via _show_lose_control
+# (run over, inheritance for the next run). Only Madness-100 losses
+# take this path; HP losses return to the village as before.
 func _on_return_to_village() -> void:
 	end_panel.visible = false
+	if end_reason == "madness" and int(save_state.data.get("madness", 0)) >= PLAYER_MAX_MADNESS:
+		_show_lose_control("Madness reached 100 in the dungeon — the fog swallows your mind.")
+		return
 	show_screen("village")
 
 
-# --- Progresi Tahap 3: acting + pencernaan, ritual, minum potion -----------
-# Pencernaan 0–100% per Sequence saat ini (reset ke 0 tiap naik Sequence).
-# Prinsip acting tiap Sequence (§4 dokumen):
-#   Seer: Divinasi sebelum ekspedisi (+20%, maks 5x) / dungeon selesai (+10%).
-#   Clown: akhiri giliran dengan HP <25% tanpa kabur (+34%/giliran).
-#   Magician: pertarungan dimulai dengan persiapan (api/ilusi/boneka)
-#     sebelum serangan pertama (+34%/pertarungan).
+# --- Stage 3 progression: acting + digestion, ritual, drinking potions -----------
+# Digestion 0–100% for the current Sequence (resets to 0 on each Sequence up).
+# Acting principle per Sequence (§4 of the doc):
+#   Seer: Divination before an expedition (+20%, max 5x) / dungeon completed (+10%).
+#   Clown: end a turn with HP <25% without fleeing (+34%/turn).
+#   Magician: battle starts with preparation (fire/illusion/figurine)
+#     before the first attack (+34%/battle).
 func _add_digestion(amount: int, reason: String) -> int:
 	var cur := int(save_state.data.get("digestion", 0))
 	if cur >= 100:
 		return 0
 	var gained := mini(amount, 100 - cur)
 	save_state.data["digestion"] = cur + gained
-	_log("Pencernaan +%d%% (%d%%): %s" % [gained, cur + gained, reason])
+	_log("Digestion +%d%% (%d%%): %s" % [gained, cur + gained, reason])
 	return gained
 
 
 func _acting_principle_text(seq: int) -> String:
 	match seq:
 		9:
-			return "Seer: ramal sebelum ekspedisi (+20%%, maks 5x) / selesaikan dungeon (+10%%)."
+			return "Seer: divine before an expedition (+20%, max 5x) / complete a dungeon (+10%)."
 		8:
-			return "Clown: akhiri giliran dengan HP <25%% tanpa kabur (+34%%/giliran)."
+			return "Clown: end a turn with HP <25% without fleeing (+34%/turn)."
 		7:
-			return "Magician: mulai pertarungan dengan persiapan sebelum serangan pertama (+34%%)."
+			return "Magician: start a battle prepared before the first attack (+34%)."
 	return "—"
 
 
-# Seer: Divinasi dipakai sebelum ekspedisi. Dipanggil _on_divination()
-# (1x per ekspedisi) dan langsung oleh autotest progresi (5x = 100%).
-# Mengembalikan persen pencernaan yang didapat (0 kalau sudah penuh/maks).
+# Seer: Divination used before an expedition. Called by _on_divination()
+# (1x per expedition) and directly by the progression autotest (5x = 100%).
+# Returns the digestion percent gained (0 if already full/max).
 func _on_divination_used() -> int:
 	if int(save_state.data.get("sequence", 9)) != 9:
 		return 0
@@ -1472,23 +1561,23 @@ func _on_divination_used() -> int:
 		return 0
 	save_state.data["divination_count"] = count + 1
 	return _add_digestion(DIGEST_SEER_DIVINATION,
-		"Divinasi dipakai sebelum ekspedisi — prinsip Seer.")
+		"Divination used before an expedition — Seer principle.")
 
 
-# Clown: dipanggil tiap giliran pemain berakhir (_end_player_turn).
-# Bertahan dengan HP <25% tanpa kabur = +34% (3 giliran ≈ 100%).
+# Clown: called each time the player turn ends (_end_player_turn).
+# Enduring with HP <25% without fleeing = +34% (3 turns ≈ 100%).
 func _on_clown_turn_ended() -> int:
 	if _player_sequence() != 8:
 		return 0
 	var max_hp := int(player.get("max_hp", PLAYER_MAX_HP))
 	if int(player.get("hp", 0)) * 4 >= max_hp:
-		return 0  # HP >= 25% — tidak dihitung
+		return 0  # HP >= 25% — does not count
 	return _add_digestion(DIGEST_CLOWN_TURN,
-		"Clown: bertahan satu giliran dengan HP di bawah 25% tanpa kabur.")
+		"Clown: endured one turn with HP below 25% without fleeing.")
 
 
-# Tandai serangan pertama pertarungan ini (melee / Paper Dagger / Air Bullet).
-# Kalau Magician sudah menyiapkan (prep_done), pencernaan +34%.
+# Mark the first attack of this battle (melee / Paper Dagger / Air Bullet).
+# If the Magician already prepared (prep_done), digestion +34%.
 func _mark_first_attack() -> void:
 	if attacked_this_combat:
 		return
@@ -1502,11 +1591,11 @@ func _on_magician_first_attack() -> void:
 	if not prep_done:
 		return
 	_add_digestion(DIGEST_MAGICIAN_PREP,
-		"Magician: pertarungan dimulai dengan persiapan — prinsip Magician.")
+		"Magician: battle started prepared — Magician principle.")
 
 
-# Ritual sederhana (§5 dokumen, v1): S9→S8 bunuh 1 Wraith, S8→S7 bunuh
-# 1 Beyonder Liar — masing-masing dalam satu dungeon, sekali per kenaikan.
+# Simple ritual (§5 of the doc, v1): S9→S8 kill 1 Wraith, S8→S7 kill
+# 1 Beyonder Liar — each within one dungeon, once per advancement.
 func _ritual_target_for(seq: int) -> String:
 	match seq:
 		9:
@@ -1523,18 +1612,18 @@ func _ritual_done_for(seq: int) -> bool:
 
 func _ritual_status_text(seq: int) -> String:
 	if seq <= 7:
-		return "Ritual: kau sudah Sequence 7 (Magician) — maks Fase 1."
+		return "Ritual: you are already Sequence 7 (Magician) — max in Phase 1."
 	var rtype := _ritual_target_for(seq)
 	var rname := str(GameData.ENEMY_TYPES[rtype]["name"]) if rtype != "" else "?"
 	var done := _ritual_done_for(seq)
-	return "Ritual %s→%s: %s — bunuh 1 %s dalam satu dungeon." % [
+	return "Ritual %s→%s: %s — defeat 1 %s in a single dungeon." % [
 		_sequence_name(seq), _sequence_name(seq - 1),
-		"SELESAI ✓" if done else "BELUM ✗", rname]
+		"DONE ✓" if done else "NOT YET ✗", rname]
 
 
-# Anchor (§6 dokumen): 3 anchor awal; tiap anchor hilang menurunkan batas
-# aman Madness permanen −10. Batas aman hanya info + pemicu Madness +10
-# saat anchor hilang (lihat _lose) — kalah tetap di Madness 100.
+# Anchors (§6 of the doc): 3 starting anchors; each lost anchor lowers the
+# Madness safe limit permanently by −10. The safe limit is only info + the trigger for Madness +10
+# when an anchor is lost (see _lose) — losing still happens at Madness 100.
 func _lost_anchor_count() -> int:
 	var n := 0
 	for a in save_state.data.get("anchors", []):
@@ -1550,13 +1639,13 @@ func _safe_madness_limit() -> int:
 func _anchor_status_text() -> String:
 	var parts: Array[String] = []
 	for a in save_state.data.get("anchors", []):
-		var mark := "✗ hilang" if bool(a.get("lost", false)) else "✓"
+		var mark := "✗ lost" if bool(a.get("lost", false)) else "✓"
 		parts.append("%s %s" % [str(a.get("name", "?")), mark])
 	return " · ".join(parts)
 
 
-# --- Minum potion → naik Sequence ------------------------------------------
-# Potion Sequence BERIKUTNYA: potion_s8 saat S9, potion_s7 saat S8.
+# --- Drink a potion → Sequence up ------------------------------------------
+# The NEXT Sequence's potion: potion_s8 at S9, potion_s7 at S8.
 func _next_potion_id() -> String:
 	match int(save_state.data.get("sequence", 9)):
 		9:
@@ -1566,48 +1655,49 @@ func _next_potion_id() -> String:
 	return ""
 
 
-# Tombol MINUM di layar brew. Syarat tampil jelas di panel brew; kalau
-# pencernaan <100% atau ritual belum selesai, tombol tetap bisa ditekan
-# tapi muncul panel konfirmasi peringatan dulu.
+# The DRINK button on the brew screen. Requirements are shown clearly on the brew panel; if
+# digestion <100% or the ritual is incomplete, the button can still be pressed
+# but a warning confirmation panel appears first.
 func _on_drink_button_pressed() -> void:
+	_sfx("click")
 	var seq := int(save_state.data.get("sequence", 9))
 	if seq <= 7:
-		brew_msg.text = "Kau sudah Sequence 7 (Magician) — maks Fase 1."
+		brew_msg.text = "You are already Sequence 7 (Magician) — max in Phase 1."
 		return
 	var potion_id := _next_potion_id()
 	if not save_state.has_item(potion_id, 1):
-		brew_msg.text = "Kau belum punya %s — brew dulu di bengkel ini." % str(GameData.ITEMS[potion_id]["name"])
+		brew_msg.text = "You don't have %s yet — brew it in this workshop first." % str(GameData.ITEMS[potion_id]["name"])
 		return
 	var dig := int(save_state.data.get("digestion", 0))
 	var ritual_ok := _ritual_done_for(seq)
 	if dig >= 100 and ritual_ok:
 		_drink_potion("")
 		return
-	var warn := "Kau akan meminum %s sebelum siap:\n" % str(GameData.ITEMS[potion_id]["name"])
+	var warn := "You are about to drink %s before you are ready:\n" % str(GameData.ITEMS[potion_id]["name"])
 	if not ritual_ok:
-		warn += "• Ritual BELUM selesai — minum sekarang OTOMATIS GAGAL (potion hangus, Madness +30).\n"
+		warn += "• Ritual NOT complete — drinking now AUTOMATICALLY FAILS (potion lost, Madness +30).\n"
 	if dig < 100:
-		warn += "• Pencernaan baru %d%% — peluang GAGAL 50%% (potion hangus, Madness +30).\n" % dig
-	warn += "\nMinum saja, atau batal dan siapkan dulu?"
-	_show_popup("PERINGATAN — MINUM POTION", warn, "confirm_drink", "MINUM SAJA", "BATAL")
+		warn += "• Digestion only %d%% — 50%% chance to FAIL (potion lost, Madness +30).\n" % dig
+	warn += "\nDrink it anyway, or cancel and prepare first?"
+	_show_popup("WARNING — DRINK POTION", warn, "confirm_drink", "DRINK IT ANYWAY", "CANCEL")
 
 
-# Minum potion Sequence berikutnya. force_result ("success"/"fail"/"")
-# hanya dipakai autotest — di game nyata hasil ditentukan syarat:
-# ritual belum selesai = otomatis gagal; pencernaan <100% = 50% gagal;
-# syarat terpenuhi = berhasil. Potion selalu hangus (berhasil/gagal).
-# Berhasil: Sequence naik, max HP +5 & HP penuh, max SP +2 & SP penuh,
-# Madness +20, digestion reset 0, ritual Sequence baru di-reset.
-# Gagal: Madness +30. Madness 100 saat minum = kehilangan kendali.
+# Drink the next Sequence's potion. force_result ("success"/"fail"/"")
+# only used by the autotest — in the real game the result follows the requirements:
+# ritual incomplete = automatic fail; digestion <100% = 50% fail;
+# requirements met = success. The potion is always consumed (success/fail).
+# Success: Sequence up, max HP +5 & HP full, max SP +2 & SP full,
+# Madness +20, digestion reset to 0, the new Sequence's ritual reset.
+# Fail: Madness +30. Madness 100 while drinking = losing control.
 func _drink_potion(force_result: String = "") -> void:
 	var seq := int(save_state.data.get("sequence", 9))
 	if seq <= 7:
-		brew_msg.text = "Kau sudah Sequence 7 (Magician) — maks Fase 1."
+		brew_msg.text = "You are already Sequence 7 (Magician) — max in Phase 1."
 		return
 	var next_seq := seq - 1
 	var potion_id := _next_potion_id()
 	if not save_state.has_item(potion_id, 1):
-		brew_msg.text = "Kau tidak punya %s." % str(GameData.ITEMS[potion_id]["name"])
+		brew_msg.text = "You don't have %s." % str(GameData.ITEMS[potion_id]["name"])
 		return
 	var dig := int(save_state.data.get("digestion", 0))
 	var ritual_ok := _ritual_done_for(seq)
@@ -1620,7 +1710,7 @@ func _drink_potion(force_result: String = "") -> void:
 		result = "fail" if randf() < DRINK_FAIL_CHANCE else "success"
 	else:
 		result = "success"
-	save_state.take_item(potion_id, 1)  # potion hangus — berhasil atau gagal
+	save_state.take_item(potion_id, 1)  # potion consumed — success or fail
 	if result == "success":
 		save_state.data["sequence"] = next_seq
 		var new_max_hp := int(save_state.data.get("max_hp", PLAYER_MAX_HP)) + SEQ_UP_HP
@@ -1634,48 +1724,52 @@ func _drink_potion(force_result: String = "") -> void:
 		save_state.data["digestion"] = 0
 		save_state.data["divination_count"] = 0
 		var rd: Dictionary = save_state.data.get("ritual_done", {})
-		rd.erase(str(next_seq))  # ritual Sequence baru mulai dari belum
+		rd.erase(str(next_seq))  # the new Sequence's ritual starts from incomplete
 		save_state.data["ritual_done"] = rd
 		save_state.save()
 		_refresh_brew()
-		_log("NAIK SEQUENCE! Kau kini %s (Sequence %d)." % [_sequence_name(next_seq), next_seq])
+		_log("SEQUENCE UP! You are now %s (Sequence %d)." % [_sequence_name(next_seq), next_seq])
+		_sfx("drink")
+		_sfx("sequence_up")
 		if new_mad >= PLAYER_MAX_MADNESS:
-			_show_lose_control("Potion berhasil — kau kini %s — tapi Madness mencapai 100 di saat yang sama." % _sequence_name(next_seq))
+			_show_lose_control("The potion worked — you are now %s — but Madness hit 100 at the same moment." % _sequence_name(next_seq))
 			return
 		var abilities_text := ""
 		if next_seq == 8:
-			abilities_text = "Ability baru: Paper Dagger (lempar belati kertas, 2 SP, butuh 1 kertas)."
+			abilities_text = "New ability: Paper Dagger (throw a paper dagger, 2 SP, needs 1 paper)."
 		elif next_seq == 7:
-			abilities_text = "Mantra baru: Air Bullet, Damage Transfer, Flaming Jump, Paper Figurine, Flame Controlling, Ilusi."
-		brew_msg.text = "NAIK SEQUENCE! Kau kini %s (Sequence %d)." % [_sequence_name(next_seq), next_seq]
-		_show_popup("NAIK SEQUENCE!",
-			"Kau kini %s — Sequence %d!\n%s\nMax HP +%d (%d), Max SP +%d (%d), HP/SP penuh.\nMadness +%d (sekarang %d)." % [
+			abilities_text = "New spells: Air Bullet, Damage Transfer, Flaming Jump, Paper Figurine, Flame Controlling, Illusion."
+		brew_msg.text = "SEQUENCE UP! You are now %s (Sequence %d)." % [_sequence_name(next_seq), next_seq]
+		_show_popup("SEQUENCE UP!",
+			"You are now %s — Sequence %d!\n%s\nMax HP +%d (%d), Max SP +%d (%d), HP/SP full.\nMadness +%d (now %d)." % [
 				_sequence_name(next_seq), next_seq, abilities_text,
 				SEQ_UP_HP, new_max_hp, SEQ_UP_SP, new_max_sp,
 				DRINK_MADNESS, new_mad],
-			"drink_success", "LANJUTKAN")
+			"drink_success", "CONTINUE")
 	else:
 		var fail_mad := mini(int(save_state.data.get("madness", 0)) + DRINK_FAIL_MADNESS, PLAYER_MAX_MADNESS)
 		save_state.data["madness"] = fail_mad
 		save_state.save()
 		_refresh_brew()
-		_log("Minum potion GAGAL! Potion hangus. Madness +30.")
+		_log("Drinking the potion FAILED! Potion lost. Madness +30.")
+		_sfx("drink")
+		_sfx("death")
 		if fail_mad >= PLAYER_MAX_MADNESS:
-			_show_lose_control("Potion gagal — dan Madness mencapai 100.")
+			_show_lose_control("The potion failed — and Madness hit 100.")
 			return
 		var reason := ""
 		if not ritual_ok:
-			reason = "Ritual belum selesai."
+			reason = "Ritual not complete."
 		elif dig < 100:
-			reason = "Pencernaan baru %d%% (butuh 100%%)." % dig
-		brew_msg.text = "Minum potion GAGAL! %s Potion hangus. Madness +30." % reason
-		_show_popup("MINUM GAGAL",
-			"Potion hangus — bahan harus dicari ulang.\n%s\nMadness +%d (sekarang %d)." % [
+			reason = "Digestion only %d%% (needs 100%%)." % dig
+		brew_msg.text = "Drinking the potion FAILED! %s Potion lost. Madness +30." % reason
+		_show_popup("DRINK FAILED",
+			"Potion lost — the ingredients must be gathered again.\n%s\nMadness +%d (now %d)." % [
 				reason, DRINK_FAIL_MADNESS, fail_mad],
-			"drink_fail", "LANJUTKAN")
+			"drink_fail", "CONTINUE")
 
 
-# --- Panel popup generik ----------------------------------------------------
+# --- Generic popup panel ----------------------------------------------------
 func _show_popup(title: String, text: String, mode: String, primary_text: String, secondary_text: String = "") -> void:
 	popup_mode = mode
 	popup_title.text = title
@@ -1688,6 +1782,7 @@ func _show_popup(title: String, text: String, mode: String, primary_text: String
 
 
 func _on_popup_primary() -> void:
+	_sfx("click")
 	match popup_mode:
 		"confirm_drink":
 			popup_panel.visible = false
@@ -1700,16 +1795,100 @@ func _on_popup_primary() -> void:
 
 
 func _on_popup_secondary() -> void:
+	_sfx("click")
 	popup_panel.visible = false
 
 
-# Madness 100 saat minum potion: kehilangan kendali — run berakhir.
-# Satu-satunya jalan: mulai run baru.
+# Madness 100 while drinking a potion: losing control — run over.
+# The only way forward: start a new run.
+# Phase 2: the run leaves behind ONE Beyonder Characteristic matching
+# the Sequence at the moment of losing control — the next run inherits
+# it (see _on_new_game). S9 -> Seer, S8 -> Clown, S7 -> Magician.
 func _show_lose_control(detail: String) -> void:
-	_log("KEHILANGAN KENDALI — Madness 100. Run berakhir.")
-	_show_popup("KEHILANGAN KENDALI",
-		"%s\nKabut menelan pikiranmu — sang Beyonder menjadi sesuatu yang lain.\n\nRun ini berakhir." % detail,
-		"lose_control", "MULAI RUN BARU")
+	var seq := int(save_state.data.get("sequence", 9))
+	var inherit_id := ""
+	match seq:
+		9:
+			inherit_id = "characteristic_seer"
+		8:
+			inherit_id = "characteristic_clown"
+		7:
+			inherit_id = "characteristic_magician"
+	if inherit_id != "":
+		save_state.data["inherited_characteristic"] = inherit_id
+		save_state.save()
+		_log("LOSING CONTROL — Madness 100. Run over. A %s condenses from the fog for the next run." % str(GameData.ITEMS[inherit_id]["name"]))
+	else:
+		_log("LOSING CONTROL — Madness 100. Run over.")
+	_show_popup("LOSING CONTROL",
+		"%s\nThe fog swallows your mind — the Beyonder becomes something else.\n\nThis run is over." % detail,
+		"lose_control", "START NEW RUN")
+
+
+# --- Phase 2 helpers: audio + board juice + mute -------------------------
+# All guarded: nothing here may crash if audio / board is unavailable.
+func _sfx(sfx_name: String) -> void:
+	if audio != null:
+		audio.play_sfx(sfx_name)
+
+
+func _trigger_shake(strength: float, duration: float) -> void:
+	shake_strength = strength
+	shake_time = duration
+
+
+func _fx_hit(tile: Vector2i, dmg: int) -> void:
+	if board == null:
+		return
+	board.spawn_popup(tile, "-%d" % dmg, Color(1.0, 0.35, 0.3))
+	board.flash_tile(tile, Color(1.0, 0.3, 0.25))
+	board.spawn_particles(tile, "hit")
+
+
+func _fx_miss(tile: Vector2i) -> void:
+	if board == null:
+		return
+	board.spawn_popup(tile, "MISS", Color(0.75, 0.75, 0.8))
+
+
+func _fx_kill(tile: Vector2i) -> void:
+	if board == null:
+		return
+	board.spawn_particles(tile, "ember")
+
+
+func _fx_dust(tile: Vector2i) -> void:
+	if board == null:
+		return
+	board.spawn_particles(tile, "dust")
+
+
+func _fx_burn(tile: Vector2i, dmg: int) -> void:
+	if board == null:
+		return
+	board.spawn_popup(tile, "-%d" % dmg, Color(1.0, 0.55, 0.15))
+	board.flash_tile(tile, Color(1.0, 0.5, 0.1))
+
+
+func _on_toggle_mute() -> void:
+	var m := true
+	if audio != null:
+		m = not audio.is_muted()
+		audio.set_muted(m)
+	save_state.data["muted"] = m
+	save_state.save()
+	_update_mute_buttons()
+
+
+func _update_mute_buttons() -> void:
+	var m := false
+	if audio != null:
+		m = audio.is_muted()
+	var txt := "♪ OFF" if m else "♪ ON"
+	if mute_button_title != null:
+		mute_button_title.text = txt
+	if mute_button_dungeon != null:
+		mute_button_dungeon.text = txt
 
 
 # --- Helper teks -----------------------------------------------------------
@@ -1728,7 +1907,7 @@ func _madness_tier_name(m: int) -> String:
 	for t in GameData.MADNESS_TIERS:
 		if m >= int(t["min"]) and m <= int(t["max"]):
 			return str(t["name"])
-	return "Tenang"
+	return "Calm"
 
 
 func _items_text(items: Dictionary) -> String:
@@ -1764,25 +1943,25 @@ func _update_hud() -> void:
 	mad_bar.value = 100.0 * mad / PLAYER_MAX_MADNESS
 	mad_label.text = "Madness %d/%d (%s)" % [mad, PLAYER_MAX_MADNESS, _madness_tier_name(mad)]
 	if mad_tier_label != null:
-		var tier_descs := ["tanpa efek", "halusinasi muncul", "bisikan mengacaukan aksi",
-			"kabut tebal · ability +5 Madness", "kehilangan kendali"]
+		var tier_descs := ["no effect", "hallucinations appear", "whispers scramble actions",
+			"thick fog · abilities +5 Madness", "losing control"]
 		mad_tier_label.text = "%s — %s" % [_madness_tier_name(mad), tier_descs[_madness_tier_index(mad)]]
 	if _has_body_control():
-		turn_label.text = "Giliran %d · gerak x%d" % [turn, moves_left]
+		turn_label.text = "Turn %d · moves x%d" % [turn, moves_left]
 	else:
-		turn_label.text = "Giliran %d" % turn
+		turn_label.text = "Turn %d" % turn
 	buff_label.visible = spirit_buff
 	spirit_button.disabled = phase != "player" or spirit_buff or sp < SPIRIT_COST
 	wait_button.disabled = phase != "player"
 	if enemy_status != null:
 		if enemies.is_empty():
-			enemy_status.text = "Musuh: — (semua gugur)"
+			enemy_status.text = "Enemies: — (all fallen)"
 		else:
 			var parts: Array[String] = []
 			for e in enemies:
 				parts.append("%s HP %d/%d" % [e["name"], maxi(int(e["hp"]), 0), int(e["max_hp"])])
-			enemy_status.text = "Musuh: " + "  ·  ".join(parts)
-	# Intuisi Bahaya: posisi musuh yang bersebelahan (cincin merah di board.gd).
+			enemy_status.text = "Enemies: " + "  ·  ".join(parts)
+	# Danger Intuition: positions of adjacent enemies (red ring in board.gd).
 	danger_tiles.clear()
 	for e in enemies:
 		if adjacent(player["pos"], e["pos"]):
@@ -1792,7 +1971,7 @@ func _update_hud() -> void:
 	_update_hallucination()
 
 
-# Tombol ability: aktif/nonaktif + teks cooldown mengikuti state combat.
+# Ability buttons: enabled/disabled + cooldown text follows combat state.
 func _update_ability_buttons() -> void:
 	for id in ability_buttons.keys():
 		var b: Button = ability_buttons[id]
@@ -1826,7 +2005,7 @@ func _update_ability_buttons() -> void:
 				if not save_state.has_item("paper_figurine", 1):
 					dis = true
 			"flame_controlling":
-				pass  # selalu ada tile lantai dalam jangkauan 3
+				pass  # there is always a floor tile within range 3
 			"illusion":
 				if illusion_tile.x >= 0:
 					dis = true
@@ -1837,7 +2016,7 @@ func _update_ability_buttons() -> void:
 		if cd > 0:
 			base += " (CD %d)" % cd
 		elif bool(once_used.get(id, false)):
-			base += " (terpakai)"
+			base += " (used)"
 		if b.text != base:
 			b.text = base
 
@@ -1857,24 +2036,24 @@ func _ability_short_name(ability_id: String) -> String:
 		"flame_controlling":
 			return "Flame Control"
 		"illusion":
-			return "Ilusi"
+			return "Illusion"
 	return str(GameData.ABILITIES[ability_id]["name"])
 
 
-# Label pasif + niat musuh (Intuisi Bahaya+) + petunjuk targeting.
+# Passive label + enemy intent (Danger Intuition+) + targeting hint.
 func _update_passive_labels() -> void:
 	if passive_label == null:
 		return
 	var seq := _player_sequence()
 	var passives: Array[String] = []
-	passives.append("Intuisi Bahaya: musuh yang akan menyerang ditandai cincin merah.")
+	passives.append("Danger Intuition: enemies about to attack are marked with a red ring.")
 	if seq <= 8:
-		passives.append("Kontrol Tubuh: 2 gerak/giliran, +25% hindaran.")
-		passives.append("Intuisi Bahaya+: niat musuh terdekat terlihat di bawah.")
+		passives.append("Body Control: 2 moves/turn, +25% dodge.")
+		passives.append("Danger Intuition+: the nearest enemy's intent shows below.")
 	if seq <= 7:
-		passives.append("Kertas Jadi Senjata: Paper Dagger tanpa kertas.")
-		passives.append("Napas Air + Tulang Lunak: pasif situasional (tanpa efek combat di Fase 1).")
-	passive_label.text = "Pasif — " + " ".join(passives)
+		passives.append("Paper as Weapon: Paper Dagger without paper.")
+		passives.append("Water Breathing + Soft Bones: situational passives (no combat effect in Phase 1).")
+	passive_label.text = "Passive — " + " ".join(passives)
 	if intent_label == null:
 		return
 	if seq <= 8 and not enemies.is_empty():
@@ -1886,12 +2065,12 @@ func _update_passive_labels() -> void:
 				best = dd
 				near = e
 		if near != null:
-			var intent := "akan bergerak mendekat"
+			var intent := "will move closer"
 			if adjacent(player["pos"], near["pos"]):
-				intent = "akan menyerang"
+				intent = "will attack"
 			elif bool(near.get("slow", false)) and not bool(near.get("skip", false)):
-				intent = "akan melayang perlahan"
-			intent_label.text = "Intuisi Bahaya+: %s %s." % [str(near["name"]), intent]
+				intent = "will drift slowly"
+			intent_label.text = "Danger Intuition+: %s %s." % [str(near["name"]), intent]
 		else:
 			intent_label.text = ""
 	else:
@@ -1900,7 +2079,7 @@ func _update_passive_labels() -> void:
 		return
 	if targeting != "":
 		targeting_label.visible = true
-		targeting_label.text = _targeting_hint(targeting) + " (Tap tombol lagi untuk batal.)"
+		targeting_label.text = _targeting_hint(targeting) + " (Tap the button again to cancel.)"
 	else:
 		targeting_label.visible = false
 
@@ -1968,6 +2147,17 @@ func _panel_style() -> StyleBoxFlat:
 	return style
 
 
+# Phase 2: title panel only — semi-transparent so the TitleArt behind it shows.
+func _title_panel_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.04, 0.04, 0.07, 0.82)
+	style.content_margin_left = 24
+	style.content_margin_right = 24
+	style.content_margin_top = 24
+	style.content_margin_bottom = 24
+	return style
+
+
 func _popup_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.07, 0.07, 0.11, 0.97)
@@ -1981,8 +2171,8 @@ func _popup_style() -> StyleBoxFlat:
 	return style
 
 
-# Satu screen baru: PanelContainer sepenuh layar + VBox di dalamnya.
-# Mengembalikan VBox untuk diisi konten.
+# A new screen: a full-screen PanelContainer + a VBox inside it.
+# Returns the VBox to fill with content.
 func _new_screen(sname: String) -> VBoxContainer:
 	var p := PanelContainer.new()
 	p.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2012,10 +2202,10 @@ func _build_hud() -> void:
 
 
 # --- HUD dungeon (portrait) ------------------------------------------------
-# Judul + giliran (y=8) | 3 kolom stat (y=40/60) | tier Madness (y=84)
-# info kontrak (y=116/150) | Papan: BOARD_ORIGIN (24,210), 672x448, berakhir y=658.
-# Log (y=672) | tombol aksi (y=800) | status musuh (y=880) | footer (y=936)
-# Panel Ability (y=968..1268): tombol ability + label pasif/intent/targeting.
+# Title + turn (y=8) | 3 stat columns (y=40/60) | Madness tier (y=84)
+# contract info (y=116/150) | Board: BOARD_ORIGIN (24,210), 672x448, ends y=658.
+# Log (y=672) | action buttons (y=800) | enemy status (y=880) | footer (y=936)
+# Ability panel (y=968..1268): ability buttons + passive/intent/targeting labels.
 func _build_dungeon_hud() -> void:
 	dungeon_hud = Control.new()
 	dungeon_hud.name = "DungeonHUD"
@@ -2023,20 +2213,20 @@ func _build_dungeon_hud() -> void:
 	dungeon_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(dungeon_hud)
 
-	dungeon_title = _make_label("KABUT ABU-ABU", 20, Color(0.85, 0.85, 0.92))
+	dungeon_title = _make_label("GRAY FOG", 20, Color(0.85, 0.85, 0.92))
 	dungeon_title.position = Vector2(16, 8)
 	dungeon_title.size = Vector2(520, 28)
 	dungeon_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(dungeon_title)
 
-	turn_label = _make_label("Giliran 1", 16, Color(0.75, 0.75, 0.82))
+	turn_label = _make_label("Turn 1", 16, Color(0.75, 0.75, 0.82))
 	turn_label.position = Vector2(560, 12)
 	turn_label.size = Vector2(144, 24)
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dungeon_hud.add_child(turn_label)
 
-	# 3 kolom stat: x = 16 / 252 / 488, lebar 220.
+	# 3 stat columns: x = 16 / 252 / 488, width 220.
 	var cols := [
 		["HP", 16, Color(0.75, 0.2, 0.2)],
 		["Spirituality", 252, Color(0.25, 0.45, 0.85)],
@@ -2049,9 +2239,9 @@ func _build_dungeon_hud() -> void:
 		b.size = Vector2(220, 18)
 		dungeon_hud.add_child(b)
 		bars.append(b)
-	# Label stat (nilai HP/SP/Madness) — referensi disimpan untuk _update_hud.
-	# Ukuran eksplisit: tanpa size, autowrap label tanpa wadah me-wrap teks
-	# per karakter (cacat terlihat di screenshot dungeon pertama).
+	# Stat labels (HP/SP/Madness values) — references kept for _update_hud.
+	# Explicit size: without a size, an autowrap label with no container wraps text
+	# per character (defect visible in the first dungeon screenshot).
 	hp_label = _make_stat_label("HP")
 	hp_label.position = Vector2(16, 40)
 	hp_label.size = Vector2(220, 24)
@@ -2071,7 +2261,7 @@ func _build_dungeon_hud() -> void:
 	sp_bar = bars[1]
 	mad_bar = bars[2]
 
-	buff_label = _make_label("◉ Spirit Vision AKTIF — serangan berikutnya +3 damage",
+	buff_label = _make_label("◉ Spirit Vision ACTIVE — next attack +3 damage",
 		14, Color(0.95, 0.8, 0.3))
 	buff_label.position = Vector2(16, 84)
 	buff_label.size = Vector2(460, 24)
@@ -2079,7 +2269,7 @@ func _build_dungeon_hud() -> void:
 	buff_label.visible = false
 	dungeon_hud.add_child(buff_label)
 
-	# Tier Madness di bawah bar Madness (kolom kanan, sejajar buff label).
+	# Madness tier below the Madness bar (right column, aligned with the buff label).
 	mad_tier_label = _make_label("", 13, Color(0.78, 0.6, 0.95))
 	mad_tier_label.position = Vector2(488, 84)
 	mad_tier_label.size = Vector2(220, 24)
@@ -2091,7 +2281,7 @@ func _build_dungeon_hud() -> void:
 	dungeon_info.size = Vector2(688, 28)
 	dungeon_hud.add_child(dungeon_info)
 
-	var hint := _make_label("Tap tile di sebelahmu untuk bergerak, tap musuh untuk menyerang.",
+	var hint := _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
 		14, Color(0.65, 0.65, 0.72))
 	hint.position = Vector2(16, 148)
 	hint.size = Vector2(688, 24)
@@ -2102,7 +2292,7 @@ func _build_dungeon_hud() -> void:
 	log_label.size = Vector2(688, 108)
 	dungeon_hud.add_child(log_label)
 
-	# Tombol aksi (satu baris, tinggi 56 — ramah sentuh).
+	# Action buttons (one row, 56 tall — touch-friendly).
 	var row := HBoxContainer.new()
 	row.position = Vector2(16, 800)
 	row.size = Vector2(688, 56)
@@ -2115,12 +2305,12 @@ func _build_dungeon_hud() -> void:
 	spirit_button.pressed.connect(_use_spirit_vision)
 	row.add_child(spirit_button)
 
-	wait_button = _make_button("Tunggu")
+	wait_button = _make_button("Wait")
 	wait_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wait_button.pressed.connect(_player_wait)
 	row.add_child(wait_button)
 
-	var flee_button := _make_button("Kabur")
+	var flee_button := _make_button("Flee")
 	flee_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	flee_button.pressed.connect(_flee_dungeon)
 	row.add_child(flee_button)
@@ -2130,20 +2320,25 @@ func _build_dungeon_hud() -> void:
 	restart_button.pressed.connect(start_game)
 	row.add_child(restart_button)
 
-	enemy_status = _make_label("Musuh: —", 14, Color(0.75, 0.75, 0.82))
+	mute_button_dungeon = _make_button("♪ ON")
+	mute_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mute_button_dungeon.pressed.connect(_on_toggle_mute)
+	row.add_child(mute_button_dungeon)
+
+	enemy_status = _make_label("Enemies: —", 14, Color(0.75, 0.75, 0.82))
 	enemy_status.position = Vector2(16, 880)
 	enemy_status.size = Vector2(688, 48)
 	dungeon_hud.add_child(enemy_status)
 
-	var foot := _make_label("Spirit Vision: 3 Spirituality, +10 Madness, serangan berikut +3 damage.",
+	var foot := _make_label("Spirit Vision: 3 Spirituality, +10 Madness, next attack +3 damage.",
 		13, Color(0.55, 0.55, 0.62))
 	foot.position = Vector2(16, 936)
 	foot.size = Vector2(688, 24)
 	dungeon_hud.add_child(foot)
 
-	# Panel Ability (Tahap 2): ruang kosong di bawah footer (y=968..1268).
-	# Tombol min. tinggi 48 px, font 15 — hanya ability sesuai Sequence
-	# pemain saat ini (dan di bawahnya) yang dibuat di sini.
+	# Ability panel (Stage 2): empty space below the footer (y=968..1268).
+	# Buttons min. 48 px tall, font 15 — only abilities matching the player's Sequence
+	# (and below) are built here.
 	ability_panel = VBoxContainer.new()
 	ability_panel.position = Vector2(16, 968)
 	ability_panel.size = Vector2(688, 300)
@@ -2166,8 +2361,8 @@ func _build_dungeon_hud() -> void:
 	ability_panel.add_child(targeting_label)
 
 
-# Bangun ulang tombol ability sesuai Sequence pemain saat ini.
-# Dipanggil start_game() dan saat Sequence berubah (autotest).
+# Rebuild the ability buttons for the player's current Sequence.
+# Called by start_game() and when the Sequence changes (autotest).
 func _rebuild_ability_buttons() -> void:
 	for c in ability_grid.get_children():
 		ability_grid.remove_child(c)
@@ -2178,7 +2373,7 @@ func _rebuild_ability_buttons() -> void:
 	for id in order:
 		var a: Dictionary = GameData.ABILITIES[id]
 		if int(a["sequence"]) < _player_sequence():
-			continue  # Sequence pemain belum mencapai ability ini
+			continue  # the player's Sequence has not reached this ability yet
 		if bool(a.get("passive", false)):
 			continue
 		var b := _make_button("%s · %d SP" % [_ability_short_name(id), int(a["cost_sp"])], 15)
@@ -2192,36 +2387,45 @@ func _rebuild_ability_buttons() -> void:
 
 # --- Screen: Title ---------------------------------------------------------
 func _build_title_screen() -> void:
+	# Phase 2: TitleArt (moon, stars, fog) behind the title panel.
+	title_art = TitleArt.new()
+	hud.add_child(title_art)
 	var v := _new_screen("title")
+	# Semi-transparent panel so the title art shows through.
+	screens["title"].add_theme_stylebox_override("panel", _title_panel_style())
 
-	var t := _make_label("KABUT ABU-ABU", 36, Color(0.9, 0.9, 0.95), true)
+	var t := _make_label("GRAY FOG", 36, Color(0.9, 0.9, 0.95), true)
 	v.add_child(t)
-	v.add_child(_make_label("Fase 1 — Seer, Sequence 9 · Jalur Fool",
+	v.add_child(_make_label("Phase 2 — Seer, Sequence 9 · Fool Pathway",
 		16, Color(0.7, 0.7, 0.78), true))
 	v.add_child(_make_label(
-		"Tingen, Kerajaan Loen, 1349. Kau anggota baru Nighthawks — seorang Beyonder Sequence 9 Jalur Seer.\n"
-		+ "Korban ditemukan dengan karakteristiknya hilang. Ada yang memanen Beyonder.\n\n"
-		+ "Ambil kontrak, siapkan bekal, masuki dungeon. Kumpulkan bahan, brew potion, dan naik Sequence —\n"
-		+ "sebelum kabut abu-abu menelan kewarasanmu.",
+		"Tingen, Kingdom of Loen, 1349. You are a new member of the Nighthawks — a Sequence 9 Beyonder of the Seer Pathway.\n"
+		+ "Victims are found with their characteristics gone. Someone is harvesting Beyonders.\n\n"
+		+ "Take a contract, prepare supplies, enter the dungeon. Gather ingredients, brew potions, and advance in Sequence —\n"
+		+ "before the gray fog swallows your sanity.",
 		15, Color(0.82, 0.82, 0.88), true))
 	v.add_child(_make_label(
-		"CARA MAIN\n"
-		+ "• Desa Tingen: ambil kontrak, beli bekal di toko, brew potion.\n"
-		+ "• Dungeon: tap tile di sebelahmu untuk bergerak, tap musuh untuk menyerang.\n"
-		+ "• Spirit Vision (tombol): 3 Spirituality, +10 Madness, serangan berikut +3 damage.\n"
-		+ "• Ability baru terbuka saat Sequence naik (Clown S8, Magician S7) — panel Ability di dungeon.\n"
-		+ "• Divinasi di desa (1x per ekspedisi) meramal isi dungeon sebelum berangkat.\n"
-		+ "• Menang: kalahkan semua musuh. Kalah: HP habis, atau Madness 100 (kehilangan kendali).\n"
-		+ "• Sefirah Castle: istirahat (Madness -30), kunjungi Anchor (-15), simpan permainan.",
+		"HOW TO PLAY\n"
+		+ "• Tingen village: take a contract, buy supplies at the shop, brew potions.\n"
+		+ "• Dungeon: tap an adjacent tile to move, tap an enemy to attack.\n"
+		+ "• Spirit Vision (button): 3 Spirituality, +10 Madness, next attack +3 damage.\n"
+		+ "• New abilities unlock as your Sequence rises (Clown S8, Magician S7) — Ability panel in the dungeon.\n"
+		+ "• Divination in the village (1x per expedition) foretells the dungeon's contents before you depart.\n"
+		+ "• Win: defeat all enemies. Lose: HP runs out, or Madness hits 100 (losing control).\n"
+		+ "• Sefirah Castle: rest (Madness -30), visit an Anchor (-15), save the game.",
 		14, Color(0.68, 0.68, 0.76), true))
 
-	var start_button := _make_big_button("MULAI")
+	var start_button := _make_big_button("START")
 	start_button.pressed.connect(_on_new_game)
 	v.add_child(start_button)
 
-	continue_button = _make_big_button("LANJUTKAN")
+	continue_button = _make_big_button("CONTINUE")
 	continue_button.pressed.connect(_on_continue)
 	v.add_child(continue_button)
+
+	mute_button_title = _make_big_button("♪ ON")
+	mute_button_title.pressed.connect(_on_toggle_mute)
+	v.add_child(mute_button_title)
 
 	title_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
 	v.add_child(title_msg)
@@ -2232,25 +2436,25 @@ func _build_village_screen() -> void:
 	var v := _new_screen("village")
 
 	v.add_child(_make_label("TINGEN", 32, Color(0.9, 0.9, 0.95), true))
-	v.add_child(_make_label("Desa — Kerajaan Loen, 1349",
+	v.add_child(_make_label("Village — Kingdom of Loen, 1349",
 		15, Color(0.7, 0.7, 0.78), true))
 
 	village_stats = _make_label("", 16)
 	v.add_child(village_stats)
 
-	var b_contracts := _make_big_button("Papan Kontrak")
+	var b_contracts := _make_big_button("Contract Board")
 	b_contracts.pressed.connect(func() -> void: show_screen("contracts"))
 	v.add_child(b_contracts)
 
-	var b_shop := _make_big_button("Toko")
+	var b_shop := _make_big_button("Shop")
 	b_shop.pressed.connect(func() -> void: show_screen("shop"))
 	v.add_child(b_shop)
 
-	var b_brew := _make_big_button("Bengkel Brew")
+	var b_brew := _make_big_button("Brew Workshop")
 	b_brew.pressed.connect(func() -> void: show_screen("brew"))
 	v.add_child(b_brew)
 
-	var b_inn := _make_big_button("Penginapan — Tidur (Pulihkan HP/SP + Simpan)")
+	var b_inn := _make_big_button("Inn — Sleep (Restore HP/SP + Save)")
 	b_inn.pressed.connect(_on_sleep_inn)
 	v.add_child(b_inn)
 
@@ -2258,24 +2462,24 @@ func _build_village_screen() -> void:
 	b_sefirah.pressed.connect(func() -> void: show_screen("sefirah"))
 	v.add_child(b_sefirah)
 
-	var b_div := _make_big_button("Divinasi — Ramal Ekspedisi (1x)")
+	var b_div := _make_big_button("Divination — Foretell the Expedition (1x)")
 	b_div.pressed.connect(_on_divination)
 	v.add_child(b_div)
 
-	var b_dungeon := _make_big_button("Berangkat: Dungeon")
+	var b_dungeon := _make_big_button("Depart: Dungeon")
 	b_dungeon.pressed.connect(_on_start_dungeon)
 	v.add_child(b_dungeon)
 
 	village_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
 	v.add_child(village_msg)
-	v.add_child(_make_label("Semua aksi lewat tombol / tap. Keyboard opsional.",
+	v.add_child(_make_label("All actions via buttons / taps. Keyboard optional.",
 		13, Color(0.55, 0.55, 0.62), true))
 
 
 # --- Screen: Shop ----------------------------------------------------------
 func _build_shop_screen() -> void:
 	var v := _new_screen("shop")
-	v.add_child(_make_label("TOKO", 28, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("SHOP", 28, Color(0.9, 0.9, 0.95), true))
 	shop_gold = _make_label("", 16, Color(0.95, 0.8, 0.3), true)
 	v.add_child(shop_gold)
 	var scroll := ScrollContainer.new()
@@ -2288,7 +2492,7 @@ func _build_shop_screen() -> void:
 	scroll.add_child(shop_rows)
 	shop_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
 	v.add_child(shop_msg)
-	var back := _make_big_button("Kembali ke Desa")
+	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
 
@@ -2296,15 +2500,15 @@ func _build_shop_screen() -> void:
 # --- Screen: Contracts -----------------------------------------------------
 func _build_contracts_screen() -> void:
 	var v := _new_screen("contracts")
-	v.add_child(_make_label("PAPAN KONTRAK", 28, Color(0.9, 0.9, 0.95), true))
-	v.add_child(_make_label("Satu kontrak aktif dalam satu waktu. Mengambil kontrak baru menggantikan yang lama.",
+	v.add_child(_make_label("CONTRACT BOARD", 28, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("One active contract at a time. Taking a new contract replaces the old one.",
 		14, Color(0.7, 0.7, 0.78), true))
 	contracts_rows = VBoxContainer.new()
 	contracts_rows.add_theme_constant_override("separation", 16)
 	v.add_child(contracts_rows)
 	contracts_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
 	v.add_child(contracts_msg)
-	var back := _make_big_button("Kembali ke Desa")
+	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
 
@@ -2312,23 +2516,23 @@ func _build_contracts_screen() -> void:
 # --- Screen: Brew ----------------------------------------------------------
 func _build_brew_screen() -> void:
 	var v := _new_screen("brew")
-	v.add_child(_make_label("BENGKEL BREW", 28, Color(0.9, 0.9, 0.95), true))
-	v.add_child(_make_label("Gabungkan bahan sesuai resep menjadi potion. Lalu minum potion untuk naik Sequence — kalau pencernaanmu 100% dan ritualmu selesai.",
+	v.add_child(_make_label("BREW WORKSHOP", 28, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("Combine ingredients by recipe into a potion. Then drink the potion to advance in Sequence — once your digestion is 100% and your ritual is complete.",
 		14, Color(0.7, 0.7, 0.78), true))
 	brew_owned = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(brew_owned)
-	# Tahap 3: panel progresi — pencernaan + ritual + minum potion.
+	# Stage 3: progression panel — digestion + ritual + drinking a potion.
 	brew_digestion_label = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
 	v.add_child(brew_digestion_label)
 	brew_ritual_label = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
 	v.add_child(brew_ritual_label)
 	brew_drink_reqs = _make_label("", 14, Color(0.68, 0.68, 0.76), true)
 	v.add_child(brew_drink_reqs)
-	brew_drink_button = _make_big_button("MINUM POTION")
+	brew_drink_button = _make_big_button("DRINK POTION")
 	brew_drink_button.pressed.connect(_on_drink_button_pressed)
 	v.add_child(brew_drink_button)
-	# Daftar resep bisa panjang — pakai ScrollContainer seperti toko,
-	# supaya tombol MINUM + "Kembali ke Desa" tetap terlihat.
+	# The recipe list can be long — use a ScrollContainer like the shop,
+	# so the DRINK + "Back to Village" buttons stay visible.
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -2339,7 +2543,7 @@ func _build_brew_screen() -> void:
 	scroll.add_child(brew_rows)
 	brew_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
 	v.add_child(brew_msg)
-	var back := _make_big_button("Kembali ke Desa")
+	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
 
@@ -2349,36 +2553,36 @@ func _build_sefirah_screen() -> void:
 	var v := _new_screen("sefirah")
 	v.add_child(_make_label("SEFIRAH CASTLE", 28, Color(0.9, 0.9, 0.95), true))
 	v.add_child(_make_label(
-		"Di atas kabut abu-abu, di antara bintang-bintang. Istana kuno yang hanya bisa kau masuki.\n"
-		+ "Di sini kabut tidak bisa menyentuhmu — tempat istirahat dan save point.",
+		"Above the gray fog, among the stars. An ancient castle only you can enter.\n"
+		+ "Here the fog cannot touch you — a place to rest and save.",
 		15, Color(0.82, 0.82, 0.88), true))
 	sefirah_stats = _make_label("", 16)
 	v.add_child(sefirah_stats)
 
-	rest_button = _make_big_button("Istirahat — 1 Malam (Madness -30, HP/SP Penuh)")
+	rest_button = _make_big_button("Rest — 1 Night (Madness -30, HP/SP Full)")
 	rest_button.pressed.connect(_on_rest_sefirah)
 	v.add_child(rest_button)
 
-	var save_btn := _make_big_button("Simpan Permainan")
+	var save_btn := _make_big_button("Save Game")
 	save_btn.pressed.connect(_on_save_sefirah)
 	v.add_child(save_btn)
 
-	v.add_child(_make_label("Kunjungi Anchor (Madness -15, pilih satu per kunjungan):",
+	v.add_child(_make_label("Visit Anchor (Madness -15, choose one per visit):",
 		15, Color(0.82, 0.82, 0.88), true))
 	for a in GameData.ANCHORS:
-		var ab := _make_big_button("Kunjungi: %s" % str(a["name"]))
+		var ab := _make_big_button("Visit: %s" % str(a["name"]))
 		ab.pressed.connect(_on_visit_anchor.bind(str(a["id"])))
 		sefirah_anchor_buttons.append(ab)
 		v.add_child(ab)
 
 	sefirah_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
 	v.add_child(sefirah_msg)
-	var back := _make_big_button("Kembali ke Desa")
+	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
 
 
-# --- Panel akhir dungeon (menang/kalah) ------------------------------------
+# --- Dungeon end panel (win/lose) ------------------------------------
 func _build_end_panel() -> void:
 	end_panel = PanelContainer.new()
 	end_panel.set_anchors_preset(Control.PRESET_CENTER)
@@ -2392,7 +2596,7 @@ func _build_end_panel() -> void:
 	vbox.add_child(end_title)
 	end_text = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
 	vbox.add_child(end_text)
-	end_button = _make_big_button("Kembali ke Desa")
+	end_button = _make_big_button("Back to Village")
 	end_button.pressed.connect(_on_return_to_village)
 	vbox.add_child(end_button)
 
@@ -2400,7 +2604,7 @@ func _build_end_panel() -> void:
 	hud.add_child(end_panel)
 
 
-# --- Panel popup generik (Tahap 3: konfirmasi minum / hasil / kehilangan kendali) ---
+# --- Generic popup panel (Stage 3: drink confirmation / result / losing control) ---
 func _build_popup_panel() -> void:
 	popup_panel = PanelContainer.new()
 	popup_panel.set_anchors_preset(Control.PRESET_CENTER)
@@ -2414,23 +2618,27 @@ func _build_popup_panel() -> void:
 	vbox.add_child(popup_title)
 	popup_text = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
 	vbox.add_child(popup_text)
-	popup_primary = _make_big_button("LANJUTKAN")
+	popup_primary = _make_big_button("CONTINUE")
 	popup_primary.pressed.connect(_on_popup_primary)
 	vbox.add_child(popup_primary)
-	popup_secondary = _make_big_button("BATAL")
+	popup_secondary = _make_big_button("CANCEL")
 	popup_secondary.pressed.connect(_on_popup_secondary)
 	vbox.add_child(popup_secondary)
 
 	popup_panel.visible = false
 	hud.add_child(popup_panel)
 
-# --- Mesin screen ----------------------------------------------------------
+# --- Screen engine ----------------------------------------------------------
 func show_screen(sname: String) -> void:
+	_sfx("click")
 	screen = sname
 	for k in screens.keys():
 		screens[k].visible = (k == sname)
 	dungeon_hud.visible = (sname == "dungeon")
 	board.visible = (sname == "dungeon")
+	# Phase 2: title art only on the title screen.
+	if title_art != null:
+		title_art.visible = (sname == "title")
 	if sname != "dungeon":
 		end_panel.visible = false
 	match sname:
@@ -2446,39 +2654,77 @@ func show_screen(sname: String) -> void:
 		"brew":
 			_refresh_brew()
 		"sefirah":
-			# Kunjungan baru: jatah istirahat & anchor di-reset.
+			# New visit: rest & anchor allowances reset.
 			save_state.data["sefirah_rest_used"] = false
 			save_state.data["sefirah_anchors_used"] = []
 			_refresh_sefirah()
 
 
-# --- Aksi title / village --------------------------------------------------
+# --- Title / village actions --------------------------------------------------
+# Phase 2: read the pending values BEFORE new_game() resets the data.
+#   - inherited_characteristic: the run lost to Madness 100 leaves one
+#     characteristic for the new run (see _show_lose_control); only then
+#     is it added to data["characteristics"] and runs_lost +1.
+#   - muted: the sound preference survives a new run.
+# If this session holds no run yet (e.g. the app was restarted at the
+# lose-control popup), the pending values are read from the save file.
 func _on_new_game() -> void:
 	popup_panel.visible = false
+	var pending_char := str(save_state.data.get("inherited_characteristic", ""))
+	var prev_runs_lost := int(save_state.data.get("runs_lost", 0))
+	var was_muted := bool(save_state.data.get("muted", false))
+	if save_state.data.is_empty():
+		var _prev := GameState.new()
+		if _prev.load():
+			pending_char = str(_prev.data.get("inherited_characteristic", ""))
+			prev_runs_lost = int(_prev.data.get("runs_lost", 0))
+			was_muted = bool(_prev.data.get("muted", false))
 	save_state.new_game()
+	save_state.data["muted"] = was_muted
+	if audio != null:
+		audio.set_muted(was_muted)
+	# runs_lost is cumulative across runs: carried over, +1 only when the
+	# previous run was actually lost to Madness 100 (pending != "").
+	save_state.data["runs_lost"] = prev_runs_lost + (1 if pending_char != "" else 0)
+	var inherit_msg := ""
+	if pending_char != "":
+		var ch: Dictionary = save_state.data.get("characteristics", {})
+		ch[pending_char] = int(ch.get(pending_char, 0)) + 1
+		save_state.data["characteristics"] = ch
+		save_state.data["inherited_characteristic"] = ""
+		var cname := pending_char
+		if GameData.ITEMS.has(pending_char):
+			cname = str(GameData.ITEMS[pending_char]["name"])
+		inherit_msg = "A gray fog condenses... You begin the new run carrying 1 %s." % cname
 	save_state.save()
 	show_screen("village")
+	_update_mute_buttons()
+	if inherit_msg != "":
+		village_msg.text = inherit_msg
 
 
 func _on_continue() -> void:
 	if save_state.load():
+		if audio != null:
+			audio.set_muted(bool(save_state.data.get("muted", false)))
+		_update_mute_buttons()
 		show_screen("village")
 	else:
-		title_msg.text = "Tidak ada simpanan yang bisa dilanjutkan."
+		title_msg.text = "No save to continue from."
 
 
 func _refresh_village() -> void:
 	var d: Dictionary = save_state.data
 	var cid: String = str(d.get("active_contract", ""))
-	var cname := "— (belum ada)"
+	var cname := "— (none yet)"
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		cname = str(GameData.CONTRACTS[cid]["name"])
-	village_stats.text = ("Emas: %d emas\n"
-		+ "Sequence: %d — %s (Jalur %s)\n"
-		+ "Madness: %d/100 (%s) · Batas aman: %d\n"
+	village_stats.text = ("Gold: %d gold\n"
+		+ "Sequence: %d — %s (Pathway %s)\n"
+		+ "Madness: %d/100 (%s) · Safe limit: %d\n"
 		+ "HP: %d/%d    Spirituality: %d/%d\n"
-		+ "Kontrak aktif: %s\n"
-		+ "Pencernaan potion: %d%% — %s\n"
+		+ "Active contract: %s\n"
+		+ "Potion digestion: %d%% — %s\n"
 		+ "Anchor: %s") % [
 		int(d.get("gold", 0)),
 		int(d.get("sequence", 9)), _sequence_name(int(d.get("sequence", 9))),
@@ -2494,45 +2740,47 @@ func _refresh_village() -> void:
 
 
 func _on_sleep_inn() -> void:
+	_sfx("click")
 	save_state.data["hp"] = int(save_state.data.get("max_hp", PLAYER_MAX_HP))
 	save_state.data["sp"] = int(save_state.data.get("max_sp", PLAYER_MAX_SP))
 	save_state.save()
 	_refresh_village()
-	village_msg.text = "Kau tidur nyenyak di penginapan. HP & Spirituality pulih penuh. Permainan disimpan."
+	village_msg.text = "You sleep soundly at the inn. HP & Spirituality fully restored. Game saved."
 
 
 func _on_start_dungeon() -> void:
 	var cid: String = str(save_state.data.get("active_contract", ""))
 	if cid == "":
-		village_msg.text = "Ambil kontrak dulu di Papan Kontrak."
+		village_msg.text = "Take a contract at the Contract Board first."
 		return
 	start_game()
 
 
-# Divinasi (Seer S9): ramal sebelum berangkat — reveal komposisi musuh +
-# gambaran ruangan dungeon berikutnya. 1x per ekspedisi; kalau Madness
-# >= 60 (tier Gangguan), 1 info musuh dalam ramalan BISA SALAH.
-# Penyederhanaan Tahap 2: tidak ada biaya SP di desa (SP hanya ada di
+# Divination (Seer S9): divine before departing — reveal enemy composition +
+# a picture of the next dungeon room. 1x per expedition; if Madness
+# >= 60 (Disturbed tier), 1 enemy detail in the divination CAN BE WRONG.
+# Stage 2 simplification: no SP cost in the village (SP only exists in
 # combat) — lihat README.
 func _on_divination() -> void:
+	_sfx("click")
 	var cid: String = str(save_state.data.get("active_contract", ""))
 	if cid == "" or not GameData.CONTRACTS.has(cid):
-		village_msg.text = "Ambil kontrak dulu di Papan Kontrak sebelum meramal."
+		village_msg.text = "Take a contract at the Contract Board before divining."
 		return
 	if bool(save_state.data.get("divination_used", false)):
-		village_msg.text = "Kau sudah meramal ekspedisi ini (1x per ekspedisi)."
+		village_msg.text = "You have already divined this expedition (1x per expedition)."
 		return
 	save_state.data["divination_used"] = true
 	save_state.save()
 	village_msg.text = _divination_reveal(cid)
-	# Tahap 3 (Seer): Divinasi dipakai = pencernaan +20% (maks 5x).
+	# Stage 3 (Seer): Divination used = digestion +20% (max 5x).
 	var gained := _on_divination_used()
 	if gained > 0:
-		village_msg.text += "\nPencernaan +%d%% (%d%%) — prinsip Seer: ramal sebelum ekspedisi." % [
+		village_msg.text += "\nDigestion +%d%% (%d%%) — Seer principle: divine before the expedition." % [
 			gained, int(save_state.data.get("digestion", 0))]
 		save_state.save()
 	elif int(save_state.data.get("sequence", 9)) == 9:
-		village_msg.text += "\nPencernaan tidak bertambah (sudah 100% atau sudah 5x meramal sebagai Seer)."
+		village_msg.text += "\nDigestion did not increase (already 100% or already divined 5x as Seer)."
 
 
 func _divination_reveal(contract_id: String) -> String:
@@ -2541,7 +2789,7 @@ func _divination_reveal(contract_id: String) -> String:
 	var names: Array[String] = []
 	for et in comp:
 		names.append(str(GameData.ENEMY_TYPES[str(et)]["name"]))
-	# Madness >= 60: 1 info palsu — satu nama musuh diganti tipe lain.
+	# Madness >= 60: 1 false detail — one enemy name is swapped for another type.
 	var mad := int(save_state.data.get("madness", 0))
 	if mad >= 60 and not names.is_empty():
 		var types: Array = GameData.ENEMY_TYPES.keys()
@@ -2553,14 +2801,14 @@ func _divination_reveal(contract_id: String) -> String:
 			guard += 1
 		names[idx] = wrong
 	var dtype := str(c.get("dungeon", "reruntuhan"))
-	var place := "Reruntuhan berdinding batu, lorong sempit di tengah" if dtype == "reruntuhan" else "Jalan desa yang terbuka"
-	return ("Ramalan: %s\n%s. Musuh di dalam: %s.\nDua obor menyala di dalam — api untuk Flaming Jump." % [
+	var place := "Stone-walled ruins, a narrow corridor in the middle" if dtype == "reruntuhan" else "An open village road"
+	return ("Divination: %s\n%s. Enemies inside: %s.\nTwo torches burn inside — flames for Flaming Jump." % [
 		str(c["name"]), place, ", ".join(names)])
 
 
-# --- Aksi toko -------------------------------------------------------------
+# --- Shop actions -------------------------------------------------------------
 func _refresh_shop() -> void:
-	shop_gold.text = "Emas: %d" % int(save_state.data.get("gold", 0))
+	shop_gold.text = "Gold: %d" % int(save_state.data.get("gold", 0))
 	shop_msg.text = ""
 	for c in shop_rows.get_children():
 		shop_rows.remove_child(c)
@@ -2568,23 +2816,23 @@ func _refresh_shop() -> void:
 	for id in GameData.ITEMS.keys():
 		var it: Dictionary = GameData.ITEMS[id]
 		if int(it["buy"]) <= 0:
-			continue  # tidak dijual di toko (loot / hasil brew)
+			continue  # not sold in the shop (loot / brew result)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var nm := _make_label(str(it["name"]), 15)
 		info.add_child(nm)
-		var pr := _make_label("Beli: %d emas  ·  Jual: %d emas  ·  Punya: %d" % [
+		var pr := _make_label("Buy: %d gold  ·  Sell: %d gold  ·  Owned: %d" % [
 			int(it["buy"]), int(it["sell"]), save_state.get_item_count(id)],
 			13, Color(0.68, 0.68, 0.76))
 		info.add_child(pr)
 		row.add_child(info)
-		var buy_b := _make_button("BELI", 16)
+		var buy_b := _make_button("BUY", 16)
 		buy_b.custom_minimum_size = Vector2(84, 48)
 		buy_b.pressed.connect(_buy_item.bind(id))
 		row.add_child(buy_b)
-		var sell_b := _make_button("JUAL", 16)
+		var sell_b := _make_button("SELL", 16)
 		sell_b.custom_minimum_size = Vector2(84, 48)
 		sell_b.pressed.connect(_sell_item.bind(id))
 		row.add_child(sell_b)
@@ -2592,29 +2840,31 @@ func _refresh_shop() -> void:
 
 
 func _buy_item(item_id: String) -> void:
+	_sfx("click")
 	var it: Dictionary = GameData.ITEMS[item_id]
 	var price: int = int(it["buy"])
 	if int(save_state.data.get("gold", 0)) < price:
-		shop_msg.text = "Emas tidak cukup untuk membeli %s (%d emas)." % [str(it["name"]), price]
+		shop_msg.text = "Not enough gold to buy %s (%d gold)." % [str(it["name"]), price]
 		return
 	save_state.add_gold(-price)
 	save_state.add_item(item_id, 1)
 	_refresh_shop()
-	shop_msg.text = "Membeli %s (%d emas)." % [str(it["name"]), price]
+	shop_msg.text = "Bought %s (%d gold)." % [str(it["name"]), price]
 
 
 func _sell_item(item_id: String) -> void:
+	_sfx("click")
 	var it: Dictionary = GameData.ITEMS[item_id]
 	if not save_state.has_item(item_id, 1):
-		shop_msg.text = "Kau tidak punya %s untuk dijual." % str(it["name"])
+		shop_msg.text = "You don't have %s to sell." % str(it["name"])
 		return
 	save_state.take_item(item_id, 1)
 	save_state.add_gold(int(it["sell"]))
 	_refresh_shop()
-	shop_msg.text = "Menjual %s (+%d emas)." % [str(it["name"]), int(it["sell"])]
+	shop_msg.text = "Sold %s (+%d gold)." % [str(it["name"]), int(it["sell"])]
 
 
-# --- Aksi kontrak ----------------------------------------------------------
+# --- Contract actions ----------------------------------------------------------
 func _refresh_contracts() -> void:
 	contracts_msg.text = ""
 	for c in contracts_rows.get_children():
@@ -2627,31 +2877,32 @@ func _refresh_contracts() -> void:
 		box.add_theme_constant_override("separation", 4)
 		box.add_child(_make_label(str(ct["name"]), 18, Color(0.9, 0.9, 0.95)))
 		box.add_child(_make_label(str(ct["desc"]), 14))
-		box.add_child(_make_label("Hadiah: %d emas + %s" % [
+		box.add_child(_make_label("Reward: %d gold + %s" % [
 			int(ct["reward_gold"]), _items_text(ct["reward_items"])],
 			14, Color(0.95, 0.8, 0.3)))
 		if id == active:
-			var on := _make_big_button("AKTIF ✓ — Kontrak ini sedang kau jalankan")
+			var on := _make_big_button("ACTIVE ✓ — You are running this contract")
 			on.disabled = true
 			box.add_child(on)
 		else:
-			var take := _make_big_button("AMBIL KONTRAK")
+			var take := _make_big_button("TAKE CONTRACT")
 			take.pressed.connect(_take_contract.bind(id))
 			box.add_child(take)
 		contracts_rows.add_child(box)
 
 
 func _take_contract(contract_id: String) -> void:
+	_sfx("click")
 	save_state.data["active_contract"] = contract_id
-	save_state.data["divination_used"] = false  # ekspedisi baru: boleh meramal lagi
+	save_state.data["divination_used"] = false  # new expedition: divination allowed again
 	_refresh_contracts()
-	contracts_msg.text = "Kontrak diambil: %s. Berangkat dari desa saat siap." % str(GameData.CONTRACTS[contract_id]["name"])
+	contracts_msg.text = "Contract taken: %s. Depart from the village when ready." % str(GameData.CONTRACTS[contract_id]["name"])
 
 
-# --- Aksi brew -------------------------------------------------------------
-# Jumlah bahan yang dimiliki — Karakteristik Beyonder dibaca dari
-# data["characteristics"] (loot dungeon), bahan lain dari inventory.
-# Dipakai _refresh_brew (tampilan ✓/✗) dan _brew_recipe.
+# --- Brew actions -------------------------------------------------------------
+# Amount of ingredients owned — Beyonder Characteristics are read from
+# data["characteristics"] (dungeon loot), other ingredients from inventory.
+# Used by _refresh_brew (✓/✗ display) and _brew_recipe.
 func _ingredient_count(item_id: String) -> int:
 	if str(item_id).begins_with("characteristic_"):
 		var ch: Dictionary = save_state.data.get("characteristics", {})
@@ -2666,32 +2917,32 @@ func _refresh_brew() -> void:
 		var n: int = save_state.get_item_count(pid)
 		if n > 0:
 			owned_parts.append("%s x%d" % [str(GameData.ITEMS[pid]["name"]), n])
-	# Karakteristik Beyonder yang dimiliki juga tampil (bahan utama S8/S7).
+	# Owned Beyonder Characteristics also show (main ingredient for S8/S7).
 	var ch_owned: Dictionary = save_state.data.get("characteristics", {})
 	for cid in ch_owned.keys():
 		if int(ch_owned[cid]) > 0:
 			owned_parts.append("%s x%d" % [str(GameData.ITEMS[cid]["name"]), int(ch_owned[cid])])
-	brew_owned.text = "Potion dimiliki: " + (", ".join(owned_parts) if not owned_parts.is_empty() else "—")
-	# Tahap 3: panel progresi (pencernaan + ritual + syarat minum).
+	brew_owned.text = "Potions owned: " + (", ".join(owned_parts) if not owned_parts.is_empty() else "—")
+	# Stage 3: progression panel (digestion + ritual + drink requirements).
 	var seq := int(save_state.data.get("sequence", 9))
 	var dig := int(save_state.data.get("digestion", 0))
-	brew_digestion_label.text = "Pencernaan: %d%% — prinsip: %s" % [dig, _acting_principle_text(seq)]
+	brew_digestion_label.text = "Digestion: %d%% — principle: %s" % [dig, _acting_principle_text(seq)]
 	brew_ritual_label.text = _ritual_status_text(seq)
 	if seq <= 7:
-		brew_drink_reqs.text = "Kau sudah Sequence 7 (Magician) — maks Fase 1."
-		brew_drink_button.text = "SUDAH SEQUENCE 7 — MAKS FASE 1"
+		brew_drink_reqs.text = "You are already Sequence 7 (Magician) — max in Phase 1."
+		brew_drink_button.text = "ALREADY SEQUENCE 7 — MAX PHASE 1"
 		brew_drink_button.disabled = true
 	else:
 		var potion_id := _next_potion_id()
 		var has_potion := save_state.has_item(potion_id, 1)
 		var ritual_ok := _ritual_done_for(seq)
-		brew_drink_reqs.text = ("Syarat minum %s:\n(a) punya potion: %s · (b) pencernaan 100%%: %d%% %s · (c) ritual selesai: %s\n"
-			+ "Minum sebelum siap: pencernaan <100%% = 50%% gagal; ritual belum = otomatis gagal. Gagal = potion hangus, Madness +30.") % [
+		brew_drink_reqs.text = ("Requirements to drink %s:\n(a) have the potion: %s · (b) digestion 100%%: %d%% %s · (c) ritual complete: %s\n"
+			+ "Drinking before ready: digestion <100%% = 50%% fail; ritual incomplete = automatic fail. Fail = potion lost, Madness +30.") % [
 			str(GameData.ITEMS[potion_id]["name"]),
-			"✓" if has_potion else "✗ (brew dulu)",
+			"✓" if has_potion else "✗ (brew first)",
 			dig, "✓" if dig >= 100 else "✗",
 			"✓" if ritual_ok else "✗"]
-		brew_drink_button.text = "MINUM %s" % str(GameData.ITEMS[potion_id]["name"]).to_upper()
+		brew_drink_button.text = "DRINK %s" % str(GameData.ITEMS[potion_id]["name"]).to_upper()
 		brew_drink_button.disabled = not has_potion
 	for c in brew_rows.get_children():
 		brew_rows.remove_child(c)
@@ -2721,6 +2972,7 @@ func _refresh_brew() -> void:
 
 
 func _brew_recipe(recipe_id: String) -> void:
+	_sfx("click")
 	var r: Dictionary = GameData.RECIPES[recipe_id]
 	var ings: Dictionary = r["ingredients"]
 	var missing: Array[String] = []
@@ -2728,11 +2980,11 @@ func _brew_recipe(recipe_id: String) -> void:
 		if _ingredient_count(iid) < int(ings[iid]):
 			missing.append(str(GameData.ITEMS[iid]["name"]))
 	if not missing.is_empty():
-		brew_msg.text = "Bahan kurang: " + ", ".join(missing) + "."
+		brew_msg.text = "Missing ingredients: " + ", ".join(missing) + "."
 		return
 	for iid in ings.keys():
-		# Karakteristik Beyonder diambil dari data["characteristics"],
-		# bahan lain dari inventory.
+		# Beyonder Characteristics are taken from data["characteristics"],
+		# other ingredients from inventory.
 		if str(iid).begins_with("characteristic_"):
 			var ch: Dictionary = save_state.data.get("characteristics", {})
 			ch[iid] = int(ch.get(iid, 0)) - int(ings[iid])
@@ -2743,13 +2995,14 @@ func _brew_recipe(recipe_id: String) -> void:
 			save_state.take_item(iid, int(ings[iid]))
 	save_state.add_item(str(r["result"]), 1)
 	_refresh_brew()
-	brew_msg.text = "Berhasil brew %s! Potion masuk ke inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
+	_sfx("brew")
+	brew_msg.text = "Successfully brewed %s! Potion added to inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
 
 
-# --- Aksi Sefirah Castle ---------------------------------------------------
+# --- Sefirah Castle actions ---------------------------------------------------
 func _refresh_sefirah() -> void:
 	var d: Dictionary = save_state.data
-	sefirah_stats.text = ("Madness: %d/100 (%s) · Batas aman: %d\nHP: %d/%d    Spirituality: %d/%d\nAnchor: %s") % [
+	sefirah_stats.text = ("Madness: %d/100 (%s) · Safe limit: %d\nHP: %d/%d    Spirituality: %d/%d\nAnchors: %s") % [
 		int(d.get("madness", 0)), _madness_tier_name(int(d.get("madness", 0))),
 		_safe_madness_limit(),
 		int(d.get("hp", 0)), int(d.get("max_hp", PLAYER_MAX_HP)),
@@ -2766,12 +3019,13 @@ func _refresh_sefirah() -> void:
 			if str(a.get("id", "")) == aid and bool(a.get("lost", false)):
 				lost = true
 		sefirah_anchor_buttons[i].disabled = used.has(aid) or lost
-		sefirah_anchor_buttons[i].text = "Kunjungi: %s (HILANG)" % aname if lost else "Kunjungi: %s" % aname
+		sefirah_anchor_buttons[i].text = "Visit: %s (LOST)" % aname if lost else "Visit: %s" % aname
 
 
 func _on_rest_sefirah() -> void:
+	_sfx("click")
 	if bool(save_state.data.get("sefirah_rest_used", false)):
-		sefirah_msg.text = "Kau sudah istirahat di kunjungan ini. Kembali ke desa dulu, lalu datang lagi."
+		sefirah_msg.text = "You have already rested on this visit. Return to the village first, then come again."
 		return
 	save_state.data["madness"] = maxi(int(save_state.data.get("madness", 0)) - SEFIRAH_REST_MADNESS, 0)
 	save_state.data["hp"] = int(save_state.data.get("max_hp", PLAYER_MAX_HP))
@@ -2779,13 +3033,14 @@ func _on_rest_sefirah() -> void:
 	save_state.data["sefirah_rest_used"] = true
 	save_state.save()
 	_refresh_sefirah()
-	sefirah_msg.text = "Kau beristirahat semalam di Sefirah Castle. Madness -30, HP/SP pulih penuh. Permainan disimpan."
+	sefirah_msg.text = "You rest overnight at Sefirah Castle. Madness -30, HP/SP fully restored. Game saved."
 
 
 func _on_visit_anchor(anchor_id: String) -> void:
+	_sfx("click")
 	var used: Array = save_state.data.get("sefirah_anchors_used", [])
 	if used.has(anchor_id):
-		sefirah_msg.text = "Anchor ini sudah kau kunjungi di kunjungan ini."
+		sefirah_msg.text = "You have already visited this anchor on this visit."
 		return
 	var aname := anchor_id
 	var lost := false
@@ -2794,41 +3049,44 @@ func _on_visit_anchor(anchor_id: String) -> void:
 			aname = str(a.get("name", anchor_id))
 			lost = bool(a.get("lost", false))
 	if lost:
-		sefirah_msg.text = "%s sudah hilang — tidak ada lagi yang bisa kau kunjungi di sana." % aname
+		sefirah_msg.text = "%s is already lost — there is nothing left for you to visit there." % aname
 		return
 	used.append(anchor_id)
 	save_state.data["sefirah_anchors_used"] = used
 	save_state.data["madness"] = maxi(int(save_state.data.get("madness", 0)) - SEFIRAH_ANCHOR_MADNESS, 0)
 	_refresh_sefirah()
-	sefirah_msg.text = "Kau mengingat %s. Hatimu tenang kembali. Madness -15." % aname
+	sefirah_msg.text = "You remember %s. Your heart calms again. Madness -15." % aname
 
 
 func _on_save_sefirah() -> void:
+	_sfx("click")
 	if save_state.save():
-		sefirah_msg.text = "Permainan disimpan di Sefirah Castle."
+		sefirah_msg.text = "Game saved at Sefirah Castle."
 	else:
-		sefirah_msg.text = "Gagal menyimpan permainan."
+		sefirah_msg.text = "Failed to save the game."
 
 
-# --- Tes otomatis (headless) -----------------------------------------------
+# --- Automatic tests (headless) -----------------------------------------------
 func _take_screenshot() -> void:
 	save_state.new_game()
-	if autotest_mode == "screenshot-village":
+	if autotest_mode == "screenshot-title":
+		show_screen("title")
+	elif autotest_mode == "screenshot-village":
 		show_screen("village")
 	elif autotest_mode == "screenshot-shop":
 		show_screen("shop")
 	elif autotest_mode == "screenshot-contracts":
 		show_screen("contracts")
 	elif autotest_mode == "screenshot-brew":
-		# Layar brew S9: pencernaan 100%, ritual S9->S8 selesai,
-		# potion S8 sudah di-brew — tombol MINUM siap.
+		# Brew screen at S9: digestion 100%, ritual S9->S8 complete,
+		# potion S8 already brewed — DRINK button ready.
 		save_state.data["digestion"] = 100
 		var rd: Dictionary = {"9": true}
 		save_state.data["ritual_done"] = rd
 		var ings: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
 		for iid in ings.keys():
-			# Karakteristik ke data["characteristics"] (seperti hasil buru),
-			# suplemen ke inventory — sesuai _brew_recipe.
+			# Characteristics into data["characteristics"] (like hunt results),
+			# supplements into inventory — matching _brew_recipe.
 			if str(iid).begins_with("characteristic_"):
 				var ch: Dictionary = save_state.data.get("characteristics", {})
 				ch[iid] = int(ch.get(iid, 0)) + int(ings[iid])
@@ -2839,8 +3097,8 @@ func _take_screenshot() -> void:
 		show_screen("brew")
 	else:
 		if autotest_mode == "screenshot-abilities":
-			# Dungeon Magician S7 + Madness 35 (tier Gelisah + halusinasi)
-			# untuk verifikasi visual panel Ability.
+			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
+			# for visual verification of the Ability panel.
 			save_state.data["sequence"] = 7
 			save_state.add_item("paper", 3)
 			save_state.add_item("paper_figurine", 1)
@@ -2851,7 +3109,7 @@ func _take_screenshot() -> void:
 			var foe = enemies[0]
 			var spot := _find_free_tile_near(1)
 			if spot.x >= 0:
-				foe["pos"] = spot  # musuh di sebelah pemain: cincin Intuisi Bahaya
+				foe["pos"] = spot  # enemy beside the player: Danger Intuition ring
 			player["madness"] = 35
 			_update_hud()
 			board.queue_redraw()
@@ -2860,7 +3118,9 @@ func _take_screenshot() -> void:
 	await get_tree().create_timer(0.5).timeout
 	var img := get_viewport().get_texture().get_image()
 	var path := "/tmp/lotm-shot.png"
-	if autotest_mode == "screenshot-village":
+	if autotest_mode == "screenshot-title":
+		path = "/tmp/lotm-shot-title.png"
+	elif autotest_mode == "screenshot-village":
 		path = "/tmp/lotm-shot-village.png"
 	elif autotest_mode == "screenshot-abilities":
 		path = "/tmp/lotm-shot-abilities.png"
@@ -2884,16 +3144,24 @@ func _run_autotest() -> void:
 		await _autotest_progression_fail()
 		return
 
+	if autotest_mode == "autotest-inheritance":
+		await _autotest_inheritance()
+		return
+
+	if autotest_mode == "autotest-balance":
+		await _autotest_balance()
+		return
+
 	if autotest_mode == "autotest-shop":
 		save_state.new_game()
 		var gold_before: int = int(save_state.data["gold"])
 		_buy_item("food")
 		if int(save_state.data["gold"]) == gold_before - int(GameData.ITEMS["food"]["buy"]) \
 				and save_state.get_item_count("food") == 1:
-			print("AUTOTEST autotest-shop: PASS - beli 1 makanan, emas %d -> %d, food x1." % [gold_before, int(save_state.data["gold"])])
+			print("AUTOTEST autotest-shop: PASS - bought 1 food, gold %d -> %d, food x1." % [gold_before, int(save_state.data["gold"])])
 			get_tree().quit(0)
 		else:
-			print("AUTOTEST autotest-shop: FAIL - gold=%d food=%d (harap gold=%d food=1)." % [
+			print("AUTOTEST autotest-shop: FAIL - gold=%d food=%d (expected gold=%d food=1)." % [
 				int(save_state.data["gold"]), save_state.get_item_count("food"),
 				gold_before - int(GameData.ITEMS["food"]["buy"])])
 			get_tree().quit(1)
@@ -2908,7 +3176,7 @@ func _run_autotest() -> void:
 		if save_state.get_item_count("potion_s9") == 1 \
 				and save_state.get_item_count("lavos_blood") == 0 \
 				and save_state.get_item_count("star_crystal") == 0:
-			print("AUTOTEST autotest-brew: PASS - brew potion S9, potion masuk inventory, bahan terpakai.")
+			print("AUTOTEST autotest-brew: PASS - brewed potion S9, potion in inventory, ingredients consumed.")
 			get_tree().quit(0)
 		else:
 			print("AUTOTEST autotest-brew: FAIL - potion_s9=%d lavos_blood=%d star_crystal=%d." % [
@@ -2924,7 +3192,7 @@ func _run_autotest() -> void:
 		save_state.add_item("paper", 3)
 		save_state.data["active_contract"] = "clear_ruins"
 		start_game()
-		# --- Paper Dagger (Clown S8): musuh dalam jangkauan 3 ---
+		# --- Paper Dagger (Clown S8): enemy within range 3 ---
 		var foe = enemies[0]
 		var spot := _find_free_tile_near(3)
 		if spot.x >= 0:
@@ -2954,7 +3222,7 @@ func _run_autotest() -> void:
 			await get_tree().process_frame
 			ok_bullet = int(foe2["hp"]) == hp2 - int(GameData.ABILITIES["air_bullet"]["damage"])
 		if ok_dagger and ok_bullet:
-			print("AUTOTEST autotest-abilities: PASS - Paper Dagger -%d HP & kertas -1; Air Bullet -%d HP." % [
+			print("AUTOTEST autotest-abilities: PASS - Paper Dagger -%d HP & paper -1; Air Bullet -%d HP." % [
 				int(GameData.ABILITIES["paper_dagger"]["damage"]),
 				int(GameData.ABILITIES["air_bullet"]["damage"])])
 			get_tree().quit(0)
@@ -2967,19 +3235,19 @@ func _run_autotest() -> void:
 		save_state.new_game()
 		save_state.data["active_contract"] = "clear_ruins"
 		start_game()
-		# Tier Gelisah (30-59): halusinasi harus muncul + tercatat.
+		# Uneasy tier (30-59): hallucination must appear + be recorded.
 		player["madness"] = 35
 		_update_hud()
 		var hallu_ok := not hallucination.is_empty() and tier_effects_seen.has("hallucination")
-		var tier1_ok := _madness_tier_name(35) == "Gelisah"
-		# Tier Gangguan (60-89): nama tier benar + jalur bisikan dieksekusi.
+		var tier1_ok := _madness_tier_name(35) == "Uneasy"
+		# Disturbed tier (60-89): tier name correct + whisper path executed.
 		player["madness"] = 65
 		_update_hud()
-		var tier2_ok := _madness_tier_name(65) == "Gangguan"
+		var tier2_ok := _madness_tier_name(65) == "Disturbed"
 		_do_whisper_hijack()
 		await get_tree().process_frame
 		var whisper_ok := tier_effects_seen.has("whisper")
-		# Mainkan beberapa giliran tanpa crash.
+		# Play a few turns without a crash.
 		var guard2 := 0
 		while phase != "over" and guard2 < 20:
 			guard2 += 1
@@ -2988,7 +3256,7 @@ func _run_autotest() -> void:
 			await get_tree().process_frame
 		var alive_ok := phase == "player" or phase == "over"
 		if hallu_ok and tier1_ok and tier2_ok and whisper_ok and alive_ok:
-			print("AUTOTEST autotest-madness-tier: PASS - Gelisah: halusinasi muncul; Gangguan: bisikan tereksekusi; %d giliran tanpa crash." % guard2)
+			print("AUTOTEST autotest-madness-tier: PASS - Uneasy: hallucination appeared; Disturbed: whisper executed; %d turns without a crash." % guard2)
 			get_tree().quit(0)
 		else:
 			print("AUTOTEST autotest-madness-tier: FAIL - hallu=%s tier1=%s tier2=%s whisper=%s alive=%s." % [
@@ -3000,13 +3268,13 @@ func _run_autotest() -> void:
 		save_state.new_game()
 		save_state.data["active_contract"] = "hunt_wraith"
 		start_game()
-		# Cari Beyonder Liar; jauhkan musuh lain ke tile terjauh.
+		# Find the Beyonder Liar; move other enemies to the farthest tiles.
 		var liar = null
 		for e in enemies:
 			if str(e.get("type", "")) == "beyonder_liar":
 				liar = e
 		if liar == null:
-			print("AUTOTEST autotest-loot: FAIL - kontrak hunt_wraith tidak punya Beyonder Liar.")
+			print("AUTOTEST autotest-loot: FAIL - contract hunt_wraith has no Beyonder Liar.")
 			get_tree().quit(1)
 			return
 		var far := Vector2i(10, 1)
@@ -3021,7 +3289,7 @@ func _run_autotest() -> void:
 		for e in enemies:
 			if e != liar:
 				e["pos"] = far
-		# Pertarungan scripted: teleport ke sebelah Beyonder Liar, serang.
+		# Scripted battle: teleport beside the Beyonder Liar, attack.
 		var guard3 := 0
 		while int(liar["hp"]) > 0 and guard3 < 30:
 			guard3 += 1
@@ -3039,7 +3307,7 @@ func _run_autotest() -> void:
 		var ch: Dictionary = save_state.data.get("characteristics", {})
 		var state_ok := int(ch.get("characteristic_seer", 0)) == 1
 		if loot_ok and state_ok:
-			print("AUTOTEST autotest-loot: PASS - Beyonder Liar gugur, 1 Karakteristik Beyonder Seer masuk state.")
+			print("AUTOTEST autotest-loot: PASS - Beyonder Liar fell, 1 Seer Beyonder Characteristic entered state.")
 			get_tree().quit(0)
 		else:
 			print("AUTOTEST autotest-loot: FAIL - liar_hp=%d loot=%s state=%s." % [int(liar["hp"]), str(loot_ok), str(state_ok)])
@@ -3056,7 +3324,7 @@ func _run_autotest() -> void:
 		_use_spirit_vision()
 		await get_tree().process_frame
 		if phase == "over" and player["madness"] >= PLAYER_MAX_MADNESS:
-			print("AUTOTEST autotest-madness: PASS - kalah karena Madness penuh (losing control).")
+			print("AUTOTEST autotest-madness: PASS - lost because Madness is full (losing control).")
 			get_tree().quit(0)
 		else:
 			print("AUTOTEST autotest-madness: FAIL - phase=%s madness=%d" % [phase, player["madness"]])
@@ -3072,26 +3340,26 @@ func _run_autotest() -> void:
 
 	if phase == "over":
 		if autotest_mode == "autotest":
-			print("AUTOTEST autotest: PASS - permainan berakhir (%s) dalam %d giliran." % [end_reason, turn])
+			print("AUTOTEST autotest: PASS - game ended (%s) in %d turns." % [end_reason, turn])
 			get_tree().quit(0)
 		elif autotest_mode == "autotest-lose":
 			if player["hp"] <= 0:
-				print("AUTOTEST autotest-lose: PASS - kalah karena HP 0 dalam %d giliran." % turn)
+				print("AUTOTEST autotest-lose: PASS - lost from HP 0 in %d turns." % turn)
 				get_tree().quit(0)
 			else:
-				print("AUTOTEST autotest-lose: FAIL - berakhir bukan karena HP (hp=%d madness=%d)." % [player["hp"], player["madness"]])
+				print("AUTOTEST autotest-lose: FAIL - ended not from HP (hp=%d madness=%d)." % [player["hp"], player["madness"]])
 				get_tree().quit(1)
 		else:
-			print("AUTOTEST %s: FAIL - mode tidak dikenal, permainan berakhir (%s)." % [autotest_mode, end_reason])
+			print("AUTOTEST %s: FAIL - unknown mode, game ended (%s)." % [autotest_mode, end_reason])
 			get_tree().quit(1)
 	else:
-		print("AUTOTEST %s: FAIL - tidak berakhir dalam %d langkah." % [autotest_mode, guard])
+		print("AUTOTEST %s: FAIL - did not end within %d steps." % [autotest_mode, guard])
 		get_tree().quit(1)
 
 
-# Autotest: bunuh 1 musuh tipe tertentu lewat pertarungan scripted
-# (teleport ke sebelah target, serang; pakai Spirit Vision kalau diminta
-# dan SP/Madness memungkinkan). Mengembalikan dict target (atau null).
+# Autotest: kill 1 enemy of a given type via a scripted battle
+# (teleport beside the target, attack; use Spirit Vision if requested
+# and SP/Madness allow). Returns the target dict (or null).
 func _autotest_kill_target(target_type: String, use_spirit: bool) -> Variant:
 	var target = null
 	for e in enemies:
@@ -3118,49 +3386,49 @@ func _autotest_kill_target(target_type: String, use_spirit: bool) -> Variant:
 	return target
 
 
-# --- Autotest progresi (Tahap 3) -------------------------------------------
-# Alur LENGKAP S9 -> S8 -> S7 dengan fungsi game yang sebenarnya (bukan
-# set Sequence langsung) — termasuk jalur permainan nyata: karakteristik
-# didapat dari memburu Beyonder liar (kontrak hunt_clown / hunt_magician),
-# suplemen dibeli di toko. Setup tes hanya emas awal + force minum potion.
+# --- Progression autotest (Stage 3) -------------------------------------------
+# The FULL S9 -> S8 -> S7 flow using the real game functions (not
+# setting Sequence directly) — including the real gameplay path: characteristics
+# come from hunting wild Beyonders (contracts hunt_clown / hunt_magician),
+# supplements are bought in the shop. Test setup is only starting gold + forced potion drinking.
 func _autotest_progression() -> void:
 	var fails: Array[String] = []
 	save_state.new_game()
-	# Setup tes: emas untuk beli suplemen di toko (jalur permainan nyata).
+	# Test setup: gold to buy supplements in the shop (real gameplay path).
 	save_state.add_gold(200)
 
-	# --- S9 -> S8: acting Seer dulu, ritual, lalu buru bahan potion ---
-	# --- Acting Seer: 1x Divinasi sungguhan + 4x fungsi acting ---
+	# --- S9 -> S8: Seer acting first, ritual, then hunt potion ingredients ---
+	# --- Seer acting: 1x real Divination + 4x acting function ---
 	_take_contract("clear_ruins")
 	_on_divination()
 	for i in range(4):
 		_on_divination_used()
 	if int(save_state.data.get("digestion", 0)) != 100:
-		fails.append("digestion Seer=%d (harap 100)" % int(save_state.data.get("digestion", 0)))
+		fails.append("Seer digestion=%d (expected 100)" % int(save_state.data.get("digestion", 0)))
 	if int(save_state.data.get("divination_count", 0)) != 5:
-		fails.append("divination_count=%d (harap 5)" % int(save_state.data.get("divination_count", 0)))
+		fails.append("divination_count=%d (expected 5)" % int(save_state.data.get("divination_count", 0)))
 
-	# --- Ritual S9->S8: bunuh Wraith lewat pertarungan scripted ---
+	# --- Ritual S9->S8: kill a Wraith via a scripted battle ---
 	start_game()
 	var wraith = null
 	for e in enemies:
 		if str(e.get("type", "")) == "wraith":
 			wraith = e
 	if wraith == null:
-		fails.append("kontrak clear_ruins tidak punya Wraith")
+		fails.append("contract clear_ruins has no Wraith")
 	else:
 		await _autotest_kill_target("wraith", false)
 		if int(wraith["hp"]) > 0:
-			fails.append("Wraith tidak gugur (hp=%d)" % int(wraith["hp"]))
+			fails.append("Wraith did not fall (hp=%d)" % int(wraith["hp"]))
 		elif not _ritual_done_for(9):
-			fails.append("ritual S9->S8 belum selesai setelah Wraith gugur")
+			fails.append("ritual S9->S8 not complete after Wraith fell")
 	if phase != "over":
-		_flee_dungeon()  # keluar dungeon, bawa loot pulang
-	# Pulihkan HP/SP di penginapan (jalur nyata) sebelum berburu Clown —
-	# HP yang tersisa dari pertarungan Wraith bisa tinggal sedikit.
+		_flee_dungeon()  # leave the dungeon, bring the loot home
+	# Restore HP/SP at the inn (real path) before hunting the Clown —
+	# HP left over from the Wraith battle may be very low.
 	_on_sleep_inn()
 
-	# --- Buru Beyonder Clown: bahan utama potion S8 dari permainan nyata ---
+	# --- Hunt Beyonder Clown: main ingredient for potion S8 from real gameplay ---
 	_take_contract("hunt_clown")
 	start_game()
 	var clown = null
@@ -3168,56 +3436,56 @@ func _autotest_progression() -> void:
 		if str(e.get("type", "")) == "beyonder_clown":
 			clown = e
 	if clown == null:
-		fails.append("kontrak hunt_clown tidak punya Beyonder Clown")
+		fails.append("contract hunt_clown has no Beyonder Clown")
 	else:
 		await _autotest_kill_target("beyonder_clown", true)
 		if int(clown["hp"]) > 0:
-			fails.append("Beyonder Clown tidak gugur (hp=%d)" % int(clown["hp"]))
+			fails.append("Beyonder Clown did not fall (hp=%d)" % int(clown["hp"]))
 	if phase != "over":
 		_flee_dungeon()
 	var ch8: Dictionary = save_state.data.get("characteristics", {})
 	if int(ch8.get("characteristic_clown", 0)) != 1:
-		fails.append("Karakteristik Beyonder Clown tidak masuk state (=%d)" % int(ch8.get("characteristic_clown", 0)))
-	# Suplemen dibeli di toko (jalur nyata), lalu brew potion S8.
+		fails.append("Clown Beyonder Characteristic did not enter state (=%d)" % int(ch8.get("characteristic_clown", 0)))
+	# Supplements bought in the shop (real path), then brew potion S8.
 	_buy_item("purified_water")
 	_buy_item("moon_powder")
 	_buy_item("silver_ink")
 	_brew_recipe("potion_s8")
 	if save_state.get_item_count("potion_s8") != 1:
-		fails.append("brew potion_s8 gagal (potion_s8=%d)" % save_state.get_item_count("potion_s8"))
+		fails.append("brew potion_s8 failed (potion_s8=%d)" % save_state.get_item_count("potion_s8"))
 	ch8 = save_state.data.get("characteristics", {})
 	if int(ch8.get("characteristic_clown", 0)) != 0:
-		fails.append("Karakteristik Beyonder Clown tidak terpakai saat brew (sisa %d)" % int(ch8.get("characteristic_clown", 0)))
+		fails.append("Clown Beyonder Characteristic not consumed when brewing (remaining %d)" % int(ch8.get("characteristic_clown", 0)))
 
-	# --- Minum potion S8 (force success) -> Sequence 8 ---
+	# --- Drink potion S8 (force success) -> Sequence 8 ---
 	var mad_pre_s8 := int(save_state.data.get("madness", 0))
 	_drink_potion("success")
 	if int(save_state.data.get("sequence", 9)) != 8:
-		fails.append("sequence=%d setelah minum potion_s8 (harap 8)" % int(save_state.data.get("sequence", 9)))
+		fails.append("sequence=%d after drinking potion_s8 (expected 8)" % int(save_state.data.get("sequence", 9)))
 	if int(save_state.data.get("max_hp", 0)) != 25 or int(save_state.data.get("max_sp", 0)) != 12:
-		fails.append("max_hp/max_sp setelah naik S8 = %d/%d (harap 25/12)" % [
+		fails.append("max_hp/max_sp after advancing to S8 = %d/%d (expected 25/12)" % [
 			int(save_state.data.get("max_hp", 0)), int(save_state.data.get("max_sp", 0))])
 	if save_state.get_item_count("potion_s8") != 0:
-		fails.append("potion_s8 tidak hangus setelah diminum (sisa %d)" % save_state.get_item_count("potion_s8"))
+		fails.append("potion_s8 not consumed after drinking (remaining %d)" % save_state.get_item_count("potion_s8"))
 	if int(save_state.data.get("digestion", 0)) != 0:
-		fails.append("digestion tidak reset setelah naik Sequence (=%d)" % int(save_state.data.get("digestion", 0)))
+		fails.append("digestion did not reset after Sequence up (=%d)" % int(save_state.data.get("digestion", 0)))
 	if int(save_state.data.get("madness", 0)) != mini(mad_pre_s8 + DRINK_MADNESS, PLAYER_MAX_MADNESS):
-		fails.append("madness setelah minum potion_s8 = %d (harap %d = %d + 20)" % [
+		fails.append("madness after drinking potion_s8 = %d (expected %d = %d + 20)" % [
 			int(save_state.data.get("madness", 0)), mini(mad_pre_s8 + DRINK_MADNESS, PLAYER_MAX_MADNESS), mad_pre_s8])
 
 	# --- Paper Dagger tersedia di S8 ---
 	save_state.data["active_contract"] = "clear_ruins"
 	start_game()
 	if not ability_buttons.has("paper_dagger"):
-		fails.append("Paper Dagger tidak tersedia di S8")
+		fails.append("Paper Dagger not available at S8")
 
-	# --- Istirahat di Sefirah Castle (jalur nyata): Madness -30, HP/SP penuh ---
-	# Penting sebelum berburu Beyonder Magician: Madness yang dibiarkan
-	# tinggi membuat bisikan tier Gangguan mengacaukan pertarungan.
+	# --- Rest at Sefirah Castle (real path): Madness -30, HP/SP full ---
+	# Important before hunting the Beyonder Magician: Madness left
+	# high lets Disturbed-tier whispers scramble the battle.
 	show_screen("sefirah")
 	_on_rest_sefirah()
 
-	# --- S8 -> S7: buru Beyonder Magician (bahan utama potion S7) ---
+	# --- S8 -> S7: hunt Beyonder Magician (main ingredient for potion S7) ---
 	_take_contract("hunt_magician")
 	start_game()
 	var mage = null
@@ -3225,30 +3493,30 @@ func _autotest_progression() -> void:
 		if str(e.get("type", "")) == "beyonder_magician":
 			mage = e
 	if mage == null:
-		fails.append("kontrak hunt_magician tidak punya Beyonder Magician")
+		fails.append("contract hunt_magician has no Beyonder Magician")
 	else:
 		await _autotest_kill_target("beyonder_magician", true)
 		if int(mage["hp"]) > 0:
-			fails.append("Beyonder Magician tidak gugur (hp=%d)" % int(mage["hp"]))
+			fails.append("Beyonder Magician did not fall (hp=%d)" % int(mage["hp"]))
 	if phase != "over":
 		_flee_dungeon()
 	var ch7: Dictionary = save_state.data.get("characteristics", {})
 	if int(ch7.get("characteristic_magician", 0)) != 1:
-		fails.append("Karakteristik Beyonder Magician tidak masuk state (=%d)" % int(ch7.get("characteristic_magician", 0)))
+		fails.append("Magician Beyonder Characteristic did not enter state (=%d)" % int(ch7.get("characteristic_magician", 0)))
 	_buy_item("purified_water")
 	_buy_item("dragon_blood_grass")
 	_buy_item("phoenix_ash")
 	_brew_recipe("potion_s7")
 	if save_state.get_item_count("potion_s7") != 1:
-		fails.append("brew potion_s7 gagal (potion_s7=%d)" % save_state.get_item_count("potion_s7"))
+		fails.append("brew potion_s7 failed (potion_s7=%d)" % save_state.get_item_count("potion_s7"))
 	ch7 = save_state.data.get("characteristics", {})
 	if int(ch7.get("characteristic_magician", 0)) != 0:
-		fails.append("Karakteristik Beyonder Magician tidak terpakai saat brew (sisa %d)" % int(ch7.get("characteristic_magician", 0)))
+		fails.append("Magician Beyonder Characteristic not consumed when brewing (remaining %d)" % int(ch7.get("characteristic_magician", 0)))
 
-	# --- Acting Clown: 1 giliran NYATA HP rendah + fungsi acting sampai 100% ---
+	# --- Clown acting: 1 REAL low-HP turn + acting functions up to 100% ---
 	save_state.data["active_contract"] = "hunt_wraith"
 	start_game()
-	player["hp"] = 4  # <25% dari max HP 25
+	player["hp"] = 4  # <25% of max HP 25
 	_park_enemies_far()
 	var dig_pre_wait := int(save_state.data.get("digestion", 0))
 	_player_wait()
@@ -3256,47 +3524,47 @@ func _autotest_progression() -> void:
 	await get_tree().process_frame
 	var dig_expect := mini(dig_pre_wait + DIGEST_CLOWN_TURN, 100)
 	if int(save_state.data.get("digestion", 0)) != dig_expect:
-		fails.append("digestion Clown setelah 1 giliran HP rendah = %d (harap %d)" % [
+		fails.append("Clown digestion after 1 low-HP turn = %d (expected %d)" % [
 			int(save_state.data.get("digestion", 0)), dig_expect])
 	var guard_c := 0
 	while int(save_state.data.get("digestion", 0)) < 100 and guard_c < 5:
 		guard_c += 1
 		_on_clown_turn_ended()
 	if int(save_state.data.get("digestion", 0)) != 100:
-		fails.append("digestion Clown=%d (harap 100)" % int(save_state.data.get("digestion", 0)))
+		fails.append("Clown digestion=%d (expected 100)" % int(save_state.data.get("digestion", 0)))
 
-	# --- Ritual S8->S7: bunuh Beyonder Liar ---
+	# --- Ritual S8->S7: kill Beyonder Liar ---
 	player["hp"] = int(player.get("max_hp", 25))
 	var liar = null
 	for e in enemies:
 		if str(e.get("type", "")) == "beyonder_liar":
 			liar = e
 	if liar == null:
-		fails.append("kontrak hunt_wraith tidak punya Beyonder Liar")
+		fails.append("contract hunt_wraith has no Beyonder Liar")
 	else:
 		await _autotest_kill_target("beyonder_liar", true)
 		if int(liar["hp"]) > 0:
-			fails.append("Beyonder Liar tidak gugur (hp=%d)" % int(liar["hp"]))
+			fails.append("Beyonder Liar did not fall (hp=%d)" % int(liar["hp"]))
 		elif not _ritual_done_for(8):
-			fails.append("ritual S8->S7 belum selesai setelah Beyonder Liar gugur")
+			fails.append("ritual S8->S7 not complete after Beyonder Liar fell")
 	if phase != "over":
 		_flee_dungeon()
 
-	# --- Minum potion S7 (force success) -> Sequence 7 ---
+	# --- Drink potion S7 (force success) -> Sequence 7 ---
 	_drink_potion("success")
 	if int(save_state.data.get("sequence", 9)) != 7:
-		fails.append("sequence=%d setelah minum potion_s7 (harap 7)" % int(save_state.data.get("sequence", 9)))
+		fails.append("sequence=%d after drinking potion_s7 (expected 7)" % int(save_state.data.get("sequence", 9)))
 	if int(save_state.data.get("max_hp", 0)) != 30 or int(save_state.data.get("max_sp", 0)) != 14:
-		fails.append("max_hp/max_sp setelah naik S7 = %d/%d (harap 30/14)" % [
+		fails.append("max_hp/max_sp after advancing to S7 = %d/%d (expected 30/14)" % [
 			int(save_state.data.get("max_hp", 0)), int(save_state.data.get("max_sp", 0))])
 
-	# --- Air Bullet tersedia di S7 + acting Magician (persiapan dulu) ---
+	# --- Air Bullet available at S7 + Magician acting (prepare first) ---
 	save_state.data["active_contract"] = "clear_ruins"
 	start_game()
 	if not ability_buttons.has("air_bullet"):
-		fails.append("Air Bullet tidak tersedia di S7")
+		fails.append("Air Bullet not available at S7")
 	else:
-		player["madness"] = 0  # jaga tier Tenang: bisikan tidak boleh mengacaukan uji ini
+		player["madness"] = 0  # keep the Calm tier: whispers must not scramble this test
 		player["hp"] = int(player.get("max_hp", 30))
 		player["sp"] = int(player.get("max_sp", 14))
 		var dig_before := int(save_state.data.get("digestion", 0))
@@ -3306,7 +3574,7 @@ func _autotest_progression() -> void:
 				ft = t
 				break
 		if ft.x < 0:
-			fails.append("tidak ada tile api untuk Flame Controlling")
+			fails.append("no fire tile for Flame Controlling")
 		else:
 			_execute_flame_controlling(ft)
 			await get_tree().process_frame
@@ -3317,37 +3585,37 @@ func _autotest_progression() -> void:
 					guard_p += 1
 					await get_tree().process_frame
 			if phase != "player":
-				fails.append("fase tidak kembali ke pemain setelah Flame Controlling (phase=%s)" % phase)
+				fails.append("phase did not return to player after Flame Controlling (phase=%s)" % phase)
 			elif enemies.is_empty():
-				fails.append("tidak ada musuh untuk uji acting Magician")
+				fails.append("no enemy for the Magician acting test")
 			else:
 				var foe2 = enemies[0]
 				var spot := _free_adjacent_tiles(player["pos"])
 				if spot.is_empty():
-					fails.append("tidak ada tile kosong di sebelah pemain untuk uji acting Magician")
+					fails.append("no empty tile beside the player for the Magician acting test")
 				else:
 					foe2["pos"] = spot[0]
 					_player_attack(foe2)
 					await get_tree().process_frame
 					if int(save_state.data.get("digestion", 0)) != dig_before + DIGEST_MAGICIAN_PREP:
-						fails.append("digestion Magician=%d (harap %d setelah persiapan + serangan pertama)" % [
+						fails.append("Magician digestion=%d (expected %d after preparation + first attack)" % [
 							int(save_state.data.get("digestion", 0)), dig_before + DIGEST_MAGICIAN_PREP])
 
 	if fails.is_empty():
-		print("AUTOTEST autotest-progression: PASS - S9->S8 (Divinasi 5x, ritual Wraith, buru Beyonder Clown -> karakteristik, beli suplemen, brew, minum, Paper Dagger) lalu S8->S7 (buru Beyonder Magician -> karakteristik, brew, Clown acting, ritual Beyonder Liar, minum, Air Bullet, acting Magician +34%).")
+		print("AUTOTEST autotest-progression: PASS - S9->S8 (Divination 5x, Wraith ritual, hunt Beyonder Clown -> characteristic, buy supplements, brew, drink, Paper Dagger) then S8->S7 (hunt Beyonder Magician -> characteristic, brew, Clown acting, Beyonder Liar ritual, drink, Air Bullet, Magician acting +34%).")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-progression: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 
-# Minum dengan force fail: potion hangus, Madness +30, Sequence tetap.
+# Drink with force fail: potion lost, Madness +30, Sequence unchanged.
 func _autotest_progression_fail() -> void:
 	save_state.new_game()
 	var ings8: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
 	for iid in ings8.keys():
-		# Setup tes: karakteristik ke data["characteristics"] (seperti
-		# hasil buru sungguhan), suplemen ke inventory.
+		# Test setup: characteristics into data["characteristics"] (like
+		# real hunt results), supplements into inventory.
 		if str(iid).begins_with("characteristic_"):
 			var ch: Dictionary = save_state.data.get("characteristics", {})
 			ch[iid] = int(ch.get(iid, 0)) + int(ings8[iid])
@@ -3356,26 +3624,259 @@ func _autotest_progression_fail() -> void:
 			save_state.add_item(iid, int(ings8[iid]))
 	_brew_recipe("potion_s8")
 	if save_state.get_item_count("potion_s8") != 1:
-		print("AUTOTEST autotest-progression-fail: FAIL - brew potion_s8 gagal (setup tes).")
+		print("AUTOTEST autotest-progression-fail: FAIL - brew potion_s8 failed (test setup).")
 		get_tree().quit(1)
 		return
 	_drink_potion("fail")
 	var fails: Array[String] = []
 	if save_state.get_item_count("potion_s8") != 0:
-		fails.append("potion_s8 tidak hangus (sisa %d)" % save_state.get_item_count("potion_s8"))
+		fails.append("potion_s8 not consumed (remaining %d)" % save_state.get_item_count("potion_s8"))
 	if int(save_state.data.get("madness", 0)) != DRINK_FAIL_MADNESS:
-		fails.append("madness=%d (harap %d)" % [int(save_state.data.get("madness", 0)), DRINK_FAIL_MADNESS])
+		fails.append("madness=%d (expected %d)" % [int(save_state.data.get("madness", 0)), DRINK_FAIL_MADNESS])
 	if int(save_state.data.get("sequence", 9)) != 9:
-		fails.append("sequence=%d (harap tetap 9)" % int(save_state.data.get("sequence", 9)))
+		fails.append("sequence=%d (expected to stay 9)" % int(save_state.data.get("sequence", 9)))
 	if fails.is_empty():
-		print("AUTOTEST autotest-progression-fail: PASS - minum gagal (force fail): potion hangus, Madness +30, Sequence tetap 9.")
+		print("AUTOTEST autotest-progression-fail: PASS - drink failed (force fail): potion lost, Madness +30, Sequence stays 9.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-progression-fail: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 
-# Autotest: pindahkan semua musuh ke tile lantai terjauh dari pemain.
+# --- Inheritance autotest (Phase 2) -------------------------------------------
+# Force losing control (Madness 100 while drinking) -> the new run must
+# inherit exactly 1 characteristic matching the lost Sequence (S9 -> Seer);
+# a second new game without losing grants nothing; an HP-0 loss grants
+# nothing either (only Madness-100 losses leave an inheritance).
+func _autotest_inheritance() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	# Setup: brew potion S8, digestion 100%, ritual done, Madness 85.
+	var ings8: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
+	for iid in ings8.keys():
+		if str(iid).begins_with("characteristic_"):
+			var ch: Dictionary = save_state.data.get("characteristics", {})
+			ch[iid] = int(ch.get(iid, 0)) + int(ings8[iid])
+			save_state.data["characteristics"] = ch
+		else:
+			save_state.add_item(iid, int(ings8[iid]))
+	_brew_recipe("potion_s8")
+	save_state.data["digestion"] = 100
+	var rd: Dictionary = {"9": true}
+	save_state.data["ritual_done"] = rd
+	save_state.data["madness"] = 85
+	_drink_potion("success")  # potion works (S9 -> S8) but Madness 85 + 20 = 100
+	# The Sequence AT THE MOMENT OF LOSING CONTROL is 8 (the potion worked
+	# first, then Madness hit 100) — so the inheritance is a Clown characteristic.
+	if int(save_state.data.get("sequence", 9)) != 8:
+		fails.append("sequence=%d after drinking (expected 8 — potion worked, then Madness hit 100)" % int(save_state.data.get("sequence", 9)))
+	if str(save_state.data.get("inherited_characteristic", "")) != "characteristic_clown":
+		fails.append("inherited_characteristic='%s' (expected 'characteristic_clown' for a run lost as Clown S8)" % str(save_state.data.get("inherited_characteristic", "")))
+	# New run: the inheritance arrives, exactly 1, runs_lost = 1.
+	_on_new_game()
+	var ch2: Dictionary = save_state.data.get("characteristics", {})
+	if int(ch2.get("characteristic_clown", 0)) != 1 or ch2.size() != 1:
+		fails.append("new run characteristics=%s (expected exactly {characteristic_clown: 1})" % str(ch2))
+	if int(save_state.data.get("runs_lost", 0)) != 1:
+		fails.append("runs_lost=%d after losing control (expected 1)" % int(save_state.data.get("runs_lost", 0)))
+	if str(save_state.data.get("inherited_characteristic", "")) != "":
+		fails.append("inherited_characteristic not cleared after the new run started")
+	if not str(village_msg.text).contains("Clown Beyonder Characteristic"):
+		fails.append("village message does not name the inherited characteristic: '%s'" % str(village_msg.text))
+	# Second new game WITHOUT losing: no inheritance, runs_lost stays 1.
+	_on_new_game()
+	var ch2b: Dictionary = save_state.data.get("characteristics", {})
+	if not ch2b.is_empty():
+		fails.append("second new game granted inheritance anyway: %s" % str(ch2b))
+	if int(save_state.data.get("runs_lost", 0)) != 1:
+		fails.append("runs_lost=%d after a plain new game (expected still 1)" % int(save_state.data.get("runs_lost", 0)))
+	# HP-0 loss must NOT grant inheritance: die in a dungeon, return,
+	# start a new game — characteristics stay empty, runs_lost stays 1.
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 10
+	player["hp"] = 0
+	_check_end()
+	if end_reason != "hp":
+		fails.append("expected an HP loss, got end_reason='%s'" % end_reason)
+	_on_return_to_village()
+	if popup_panel.visible:
+		fails.append("lose-control popup shown after an HP loss (only Madness-100 losses show it)")
+	_on_new_game()
+	var ch3: Dictionary = save_state.data.get("characteristics", {})
+	if not ch3.is_empty():
+		fails.append("HP loss granted inheritance: %s" % str(ch3))
+	if int(save_state.data.get("runs_lost", 0)) != 1:
+		fails.append("runs_lost=%d after an HP loss (expected still 1)" % int(save_state.data.get("runs_lost", 0)))
+	# Failed drink at S9 (Madness 70 + 30 = 100): the run is lost while
+	# still Sequence 9 — the inheritance must be a Seer characteristic.
+	var ings8b: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
+	for iid in ings8b.keys():
+		if str(iid).begins_with("characteristic_"):
+			var chb: Dictionary = save_state.data.get("characteristics", {})
+			chb[iid] = int(chb.get(iid, 0)) + int(ings8b[iid])
+			save_state.data["characteristics"] = chb
+		else:
+			save_state.add_item(iid, int(ings8b[iid]))
+	_brew_recipe("potion_s8")
+	save_state.data["digestion"] = 100
+	var rdb: Dictionary = {"9": true}
+	save_state.data["ritual_done"] = rdb
+	save_state.data["madness"] = 70
+	_drink_potion("fail")
+	if int(save_state.data.get("sequence", 9)) != 9:
+		fails.append("sequence=%d after a failed drink (expected to stay 9)" % int(save_state.data.get("sequence", 9)))
+	if str(save_state.data.get("inherited_characteristic", "")) != "characteristic_seer":
+		fails.append("inherited_characteristic='%s' after a failed drink at S9 (expected 'characteristic_seer')" % str(save_state.data.get("inherited_characteristic", "")))
+	_on_new_game()
+	var ch4: Dictionary = save_state.data.get("characteristics", {})
+	if int(ch4.get("characteristic_seer", 0)) != 1 or ch4.size() != 1:
+		fails.append("new run characteristics=%s after a failed drink at S9 (expected exactly {characteristic_seer: 1})" % str(ch4))
+	if int(save_state.data.get("runs_lost", 0)) != 2:
+		fails.append("runs_lost=%d after two lost runs (expected 2)" % int(save_state.data.get("runs_lost", 0)))
+	if not str(village_msg.text).contains("Seer Beyonder Characteristic"):
+		fails.append("village message does not name the inherited Seer characteristic: '%s'" % str(village_msg.text))
+	if fails.is_empty():
+		print("AUTOTEST autotest-inheritance: PASS - lose control as Clown S8 -> next run inherits exactly 1 Clown Beyonder Characteristic (runs_lost 1); plain new game and HP-0 loss grant nothing; failed drink at S9 -> next run inherits exactly 1 Seer Beyonder Characteristic (runs_lost 2).")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-inheritance: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- Balance autotest (Phase 2) -----------------------------------------------
+# Scripted fights (base S9 stats, melee + Spirit Vision when sensible)
+# vs every enemy type in an open arena, 20 runs each: win rate, average
+# turns, average HP left, average Madness gained. Plus an economy trace:
+# gold over time on the real gameplay path (contract wins + shop buys).
+func _autotest_balance() -> void:
+	var lines: Array[String] = []
+	var fails: Array[String] = []
+	var types: Array = ["brigand", "wraith", "beyonder_liar", "beyonder_clown",
+		"beyonder_magician", "lavos_squid", "rat", "stone_guardian"]
+	lines.append("BALANCE — scripted S9 player (melee + Spirit Vision), 20 runs each:")
+	for etype in types:
+		var wins := 0
+		var turns_sum := 0
+		var hp_sum := 0
+		var mad_sum := 0
+		var stuck := 0
+		for r in range(20):
+			var res: Dictionary = await _balance_fight(etype)
+			if bool(res.get("stuck", false)):
+				stuck += 1
+			if bool(res.get("win", false)):
+				wins += 1
+			turns_sum += int(res.get("turns", 0))
+			hp_sum += int(res.get("hp", 0))
+			mad_sum += int(res.get("madness", 0))
+		if stuck > 0:
+			fails.append("%s: %d/20 fights did not end within 200 steps" % [etype, stuck])
+		var wr := 100.0 * float(wins) / 20.0
+		lines.append("  %-18s win %2d/20 (%5.1f%%)  avg turns %5.1f  avg HP left %5.1f  avg Madness +%5.1f" % [
+			etype, wins, wr, float(turns_sum) / 20.0, float(hp_sum) / 20.0, float(mad_sum) / 20.0])
+		if wr < 20.0:
+			lines.append("    NOTE: %s win rate very low (%.0f%%) — very hard for a base S9." % [etype, wr])
+		if wr > 95.0 and etype in ["beyonder_magician", "stone_guardian"]:
+			lines.append("    NOTE: %s win rate very high (%.0f%%) — easy for a tough foe." % [etype, wr])
+	# --- Economy trace: real gameplay path, gold over time ---
+	lines.append("ECONOMY — gold over time (real path: contract wins + shop buys):")
+	save_state.new_game()
+	lines.append("  start: %d gold" % int(save_state.data["gold"]))
+	_take_contract("clear_ruins")
+	var econ_ok := true
+	if await _balance_win_dungeon():
+		lines.append("  after Clear the Ruins win: %d gold (reward 40 + loot)" % int(save_state.data["gold"]))
+	else:
+		econ_ok = false
+		lines.append("  Clear the Ruins: LOST after 3 attempts (no reward)")
+	_on_sleep_inn()
+	_buy_item("purified_water")
+	_buy_item("night_vanilla")
+	_buy_item("gold_mint")
+	_buy_item("poison_hemlock")
+	_buy_item("dragon_blood_grass")
+	lines.append("  after buying S9 supplements (49 gold): %d gold" % int(save_state.data["gold"]))
+	_take_contract("deliver_goods")
+	if await _balance_win_dungeon():
+		lines.append("  after Deliver Goods win: %d gold (reward 30 + loot)" % int(save_state.data["gold"]))
+	else:
+		econ_ok = false
+		lines.append("  Deliver Goods: LOST after 3 attempts (no reward)")
+	_take_contract("rat_infestation")
+	if await _balance_win_dungeon():
+		lines.append("  after Rat Infestation win: %d gold (reward 35 + loot)" % int(save_state.data["gold"]))
+	else:
+		econ_ok = false
+		lines.append("  Rat Infestation: LOST after 3 attempts (no reward)")
+	if not econ_ok:
+		fails.append("economy trace: a contract dungeon could not be won in 3 scripted attempts")
+	for l in lines:
+		print(l)
+	if fails.is_empty():
+		print("AUTOTEST autotest-balance: PASS - all 8 enemy types fought 20x each + economy trace completed (see BALANCE/ECONOMY lines above).")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-balance: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# One scripted arena fight vs a single enemy of `etype` (open arena,
+# base S9 stats, _autotest_act policy). Returns {win, turns, hp, madness, stuck}.
+func _balance_fight(etype: String) -> Dictionary:
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	# Replace the contract's enemies with ONE enemy of the tested type.
+	var t: Dictionary = GameData.ENEMY_TYPES[etype]
+	var pos := Vector2i(3, 6)
+	var spot := _find_free_tile_near(2)
+	if spot.x >= 0:
+		pos = spot
+	enemies = [{"type": etype, "name": t["name"], "pos": pos,
+		"hp": int(t["hp"]), "max_hp": int(t["hp"]),
+		"dmg": int(t["dmg"]), "slow": bool(t["slow"]), "skip": false}]
+	var mad_start := int(player.get("madness", 0))  # Wraith +5 already applied by start_game
+	phase = "player"
+	_update_hud()
+	board.queue_redraw()
+	var guard := 0
+	while phase != "over" and guard < 200:
+		guard += 1
+		if phase == "player":
+			_autotest_act()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	var stuck := phase != "over"
+	return {"win": end_reason == "win", "turns": turn,
+		"hp": maxi(int(player.get("hp", 0)), 0),
+		"madness": int(player.get("madness", 0)) - mad_start,
+		"stuck": stuck}
+
+
+# Win the active contract's dungeon with the scripted player (up to 3
+# attempts; rests + clears Madness between attempts). Returns true on a win.
+func _balance_win_dungeon() -> bool:
+	for attempt in range(3):
+		save_state.data["madness"] = 0
+		_on_sleep_inn()
+		start_game()
+		var guard := 0
+		while phase != "over" and guard < 400:
+			guard += 1
+			if phase == "player":
+				_autotest_act()
+			await get_tree().process_frame
+			await get_tree().process_frame
+		if end_reason == "win":
+			return true
+		if phase != "over":
+			return false  # stuck — do not retry forever
+		_on_return_to_village()
+	return false
+
+
+# Autotest: move all enemies to the floor tiles farthest from the player.
 func _park_enemies_far() -> void:
 	for e in enemies:
 		var best := Vector2i(-1, -1)

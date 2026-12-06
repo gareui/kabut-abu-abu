@@ -1,176 +1,246 @@
-# KABUT ABU-ABU — Fase 1 SELESAI (Tahap 3: progresi + export)
+# GRAY FOG — Phase 2 COMPLETE
 
-Game turn-based di grid ala Stoneshard, tema **Lord of the Mysteries**.
-**Mobile-first: portrait 720×1280, semua aksi lewat tombol / tap.**
-Dibangun dari prototipe `~/workspace/game-dev/lotm-prototype/` (arsip —
-jangan diubah) ke proyek baru ini.
+A turn-based grid game in the style of Stoneshard, themed on **Lord of the Mysteries**.
+**Mobile-first: portrait 720×1280, every action via buttons / taps.**
+Built from the prototype `~/workspace/game-dev/lotm-prototype/` (archive —
+do not modify) into this new project.
 
-> Seer Sequence 9 di desa Tingen: ambil kontrak → beli bekal → masuki
-> dungeon → kembali → brew potion → cerna lewat acting → jalani ritual →
-> minum potion dan naik Sequence (Clown S8, Magician S7). Madness
-> menggerogoti setiap langkah — dan anchor yang hilang tak kembali.
+> A Seer Sequence 9 in the village of Tingen: take a contract → buy
+> supplies → enter the dungeon → return → brew a potion → digest it
+> through acting → perform the ritual → drink the potion and advance
+> Sequence (Clown S8, Magician S7). Madness gnaws at every step — and
+> a lost anchor never comes back.
 
-![Tangkapan layar desa](screenshot-village.png)
-![Tangkapan layar dungeon](screenshot.png)
-![Tangkapan layar dungeon Magician + panel Ability](screenshot-abilities.png)
-![Tangkapan layar brew — pencernaan 100%, ritual selesai, siap minum](screenshot-brew.png)
+![Title screen](screenshot-title.png)
+![Village screenshot](screenshot-village.png)
+![Dungeon screenshot](screenshot.png)
+![Magician dungeon screenshot + Ability panel](screenshot-abilities.png)
+![Brew screenshot — digestion 100%, ritual complete, ready to drink](screenshot-brew.png)
 
-## Cara memainkan
+## How to play
 
-### Web (paling mudah — buka di browser)
-Buka file `../kabut-abu-abu-web/index.html` di browser (Chrome/Firefox).
-Build web ini **single-threaded** (tanpa dukungan thread), jadi tidak butuh
-header COOP/COEP khusus di server — cukup sajikan folder-nya lewat server
-HTTP statis apa pun, atau buka langsung. Klik kanvas sekali untuk memberi
-fokus, lalu main. Di HP: buka link yang sama dari browser HP.
+### Web (easiest — open in a browser)
+Play it live at **https://gareui.github.io/kabut-abu-abu/** (GitHub Pages;
+the `docs/` folder is the web export). Or open the local file
+`docs/index.html` in a browser (Chrome/Firefox). This web build is
+**single-threaded** (no thread support), so it needs no special COOP/COEP
+headers on the server — just serve the folder through any static HTTP
+server, or open it directly. Click the canvas once to give it focus,
+then play. On a phone: open the same link from the phone's browser.
 
 ### Linux
 ```bash
 ./kabut-abu-abu-linux/kabut-abu-abu.x86_64
 ```
 
-### Dari editor Godot
-Buka proyek ini (`kabut-abu-abu/project.godot`) di **Godot 4.7.2**
-(binary terpasang di `~/workspace/tools/godot/`), lalu tekan F5.
+### From the Godot editor
+Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
+(binary installed in `~/workspace/tools/godot/`), then press F5.
 
-## Kontrol (semua lewat tombol / tap; keyboard hanya bonus)
+## Controls (all via buttons / taps; keyboard is a bonus only)
 
-| Aksi | Cara |
+| Action | How |
 |---|---|
-| Bergerak (1 tile, 8 arah) | Tap tile kosong di sebelah pemain |
-| Serang jarak dekat | Tap musuh yang bersebelahan |
-| Spirit Vision | Tombol "Spirit Vision" (atau V) |
-| Ability (sesuai Sequence) | Panel Ability di bawah papan — tap tombol, lalu tap target |
-| Tunggu satu giliran | Tombol "Tunggu" (atau Spasi) |
-| Kabur dari dungeon | Tombol "Kabur" (tanpa reward, kontrak tetap aktif; loot tetap milikmu) |
-| Restart dungeon | Tombol "Restart" (atau R) |
-| Divinasi (sebelum berangkat) | Tombol "Divinasi" di desa (1x per ekspedisi) — juga +20% pencernaan Seer |
-| Minum potion / naik Sequence | Bengkel Brew → tombol "MINUM POTION ..." (syarat tampil di panel) |
-| Semua menu desa | Tombol besar (min. tinggi 56 px) |
+| Move (1 tile, 8 directions) | Tap an empty tile next to the player |
+| Melee attack | Tap an adjacent enemy |
+| Spirit Vision | "Spirit Vision" button (or V) |
+| Ability (per Sequence) | Ability panel below the board — tap a button, then tap a target |
+| Wait one turn | "Tunggu" button (or Space) |
+| Flee the dungeon | "Kabur" button (no reward, contract stays active; loot stays yours) |
+| Restart dungeon | "Restart" button (or R) |
+| Divination (before departing) | "Divinasi" button in the village (1x per expedition) — also +20% Seer digestion |
+| Drink potion / advance Sequence | Brew Workshop → "MINUM POTION ..." button (requirements shown in the panel) |
+| Mute / unmute sound | "♪ ON/OFF" toggle on the title screen and in the dungeon HUD |
+| All village menus | Large buttons (min. height 56 px) |
 
-## Cara naik Sequence (alur progresi Fase 1)
+## How to advance Sequence (Phase 1 progression flow)
 
-1. **Brew potion Sequence berikutnya** di Bengkel Brew (S8: 1 Karakteristik
-   Beyonder Clown + suplemen; S7: 1 Karakteristik Beyonder Magician +
-   suplemen — resep S8/S7 masih sementara, TODO verifikasi kanon).
-2. **Acting — pencernaan 0–100%** (prinsip Sequence-mu saat ini, tampil di
-   desa + layar brew):
-   - **Seer:** Divinasi sebelum ekspedisi +20% (maks 5x) atau selesaikan
-     dungeon +10%.
-   - **Clown:** akhiri giliran dengan HP <25% tanpa kabur +34%/giliran.
-   - **Magician:** mulai pertarungan dengan persiapan (Flame Controlling /
-     Ilusi / Paper Figurine) sebelum serangan pertama +34%/pertarungan.
-3. **Ritual** — bunuh 1 Wraith dalam satu dungeon (S9→S8) atau 1 Beyonder
-   Liar (S8→S7). Status ritual tampil di layar brew.
-4. **Minum potion** di Bengkel Brew. Syarat: (a) punya potion, (b)
-   pencernaan 100%, (c) ritual selesai. Kalau (b)/(c) belum terpenuhi,
-   tombol tetap bisa ditekan tapi muncul panel konfirmasi peringatan:
-   pencernaan <100% = 50% gagal; ritual belum = otomatis gagal. Gagal =
-   potion hangus, Madness +30. Berhasil = Sequence naik, max HP +5 & HP
-   penuh, max SP +2 & SP penuh, Madness +20, pencernaan reset 0, ability
-   baru terbuka. Madness 100 saat minum = **KEHILANGAN KENDALI** — run
-   berakhir, satu-satunya jalan "Mulai Run Baru".
+1. **Brew the next Sequence's potion** in the Brew Workshop (S8: 1 Clown
+   Beyonder Characteristic + supplements; S7: 1 Magician Beyonder
+   Characteristic + supplements — the S8/S7 recipes are still
+   PROVISIONAL, canon TBD; only the Seer S9 recipe is canon).
+2. **Acting — digestion 0–100%** (your current Sequence's principle, shown
+   in the village + on the brew screen):
+   - **Seer:** Divination before an expedition +20% (max 5x) or complete
+     a dungeon +10%.
+   - **Clown:** end a turn with HP <25% without fleeing +34%/turn.
+   - **Magician:** start a fight prepared (Flame Controlling /
+     Illusion / Paper Figurine) before the first attack +34%/fight.
+3. **Ritual** — kill 1 Wraith in a single dungeon (S9→S8) or 1 Wild
+   Beyonder (S8→S7). Ritual status is shown on the brew screen.
+4. **Drink the potion** in the Brew Workshop. Requirements: (a) you have
+   the potion, (b) digestion 100%, (c) ritual complete. If (b)/(c) are
+   not met, the button can still be pressed but a warning confirmation
+   panel appears: digestion <100% = 50% chance of failure; ritual not
+   done = automatic failure. Failure = potion lost, Madness +30.
+   Success = Sequence up, max HP +5 & HP full, max SP +2 & SP full,
+   Madness +20, digestion reset to 0, new ability unlocked. Madness 100
+   while drinking = **LOSING CONTROL** — the run ends; in Phase 2 the
+   next run starts with 1 inherited Beyonder characteristic (see
+   "Phase 2 changes").
 
-## Sistem yang ada (Tahap 1 + Tahap 2 + Tahap 3)
+## Phase 2 changes
 
-- **Desa Tingen (hub)** — Papan Kontrak, Toko, Bengkel Brew, Penginapan
-  (Tidur = pulihkan HP/SP + SAVE), Sefirah Castle, Divinasi (ramal
-  ekspedisi 1x, sebelum berangkat), Berangkat: Dungeon.
-- **Kontrak (5 tipe)** — Bersihkan Reruntuhan (2 Brigand + 1 Wraith),
-  Buru Wraith (1 Wraith + 1 Beyonder Liar S9), Antar Barang ke Desa
-  Sebelah (2 Brigand + 1 Lavos Squid), Buru Beyonder Clown (1 Beyonder
-  Liar S8 + 1 Wraith), Buru Beyonder Magician (1 Beyonder Liar S7 +
-  1 Wraith). Satu kontrak aktif; hadiah emas + bahan saat menang.
-- **Toko** — beli/jual item dari `GameData.ITEMS` (harga jual ~½ harga beli).
-- **Bengkel Brew** — 3 resep (Seer S9 kanon; Clown S8 & Magician S7
-  sementara — TODO verifikasi kanon, lihat `scripts/data.gd`).
-- **Sefirah Castle** — Istirahat 1 malam (Madness −30, HP/SP penuh,
-  1×/kunjungan), Simpan, Kunjungi Anchor (Madness −15, 1 anchor/kunjungan).
-- **Dungeon (Tahap 2)** — grid 12×8 portrait, generator: 1 tipe
-  "reruntuhan" (3 template layout dinding, acak per ekspedisi) + 1 tipe
-  "jalan_desa" (terbuka); spawn musuh acak di tile lantai terjangkau
-  (BFS — jalur selalu ada); 2 tile obor (Flaming Jump). Pathfinding
-  gerak musuh/pemain memakai BFS, jadi tidak ada yang terjebak di balik
-  dinding.
-- **Ability S9–S7 (Tahap 2)** — semua ability `GameData.ABILITIES`
-  sebagai tombol di panel Ability (hanya yang sesuai Sequence pemain):
-  Seer — Spirit Vision, Divinasi, Intuisi Bahaya (pasif); Clown —
-  Paper Dagger, Intuisi Bahaya+ (pasif), Kontrol Tubuh (pasif);
-  Magician — Air Bullet, Damage Transfer, Flaming Jump, Paper Figurine
-  Substitute, Flame Controlling, Ilusi, Napas Air + Tulang Lunak (pasif
-  tampil saja), Kertas Jadi Senjata (pasif). Serangan dasar belati
-  (5 damage) tetap ada untuk semua Sequence.
-- **Musuh baru (Tahap 2)** — Beyonder Liar S9 ("Y", ungu, HP 12, dmg 3,
-  serakah seperti Brigand) dan Lavos Squid ("Q", biru-teal, HP 10, dmg 2,
-  lambat seperti Wraith).
-- **Musuh baru (Tahap 3)** — Beyonder Liar S8 ("C", oranye, HP 16, dmg 4)
-  dan Beyonder Liar S7 ("M", biru, HP 20, dmg 5); keduanya menjatuhkan
-  Karakteristik Beyonder Clown/Magician (bahan utama potion S8/S7).
-- **Efek tier Madness (Tahap 2, §6)** — Gelisah (30–59): 1 musuh palsu
-  (halusinasi "?") muncul, hilang saat diserang; Gangguan (60–89):
-  Divinasi bisa salah (1 info palsu) + 10% aksi gerak/serang diganti
-  aksi acak ("Bisikan mengacaukan langkahmu..."); Ambang (90–99):
-  overlay kabut abu-abu tebal di papan + semua ability +5 Madness;
-  100 = kalah (kehilangan kendali). Tier tampil di HUD Madness.
-- **Loot (Tahap 2)** — Brigand: emas 5–10; Wraith: emas 10–15 + 50%
-  Kristal Bintang; Beyonder Liar: 1 Karakteristik Beyonder Seer;
-  Lavos Squid: 1 Darah Lavos Squid. Loot tampil di panel menang dan
-  masuk ke state (juga saat kabur/kalah — loot yang terkumpul tetap
-  milikmu).
-- **Save/Load** — JSON di `user://kabut-abu-abu-save.json` (tombol LANJUTKAN
-  di layar judul kalau ada save).
-- **Acting + pencernaan 0–100% (Tahap 3)** — per Sequence saat ini, reset
-  ke 0 tiap naik Sequence; lacak otomatis dari aksi nyata (lihat "Cara naik
-  Sequence" di atas). Pencernaan % + prinsip tampil di HUD desa dan layar
-  brew; tiap kenaikan tercatat di log.
-- **Ritual sederhana (Tahap 3)** — S9→S8: bunuh 1 Wraith; S8→S7: bunuh
-  1 Beyonder Liar; masing-masing dalam satu dungeon, sekali per kenaikan.
-  Status tampil di layar brew.
-- **Minum potion → naik Sequence (Tahap 3)** — lihat "Cara naik Sequence".
-  Panel popup generik untuk konfirmasi peringatan, hasil naik/gagal, dan
-  kehilangan kendali (run berakhir → "Mulai Run Baru").
-- **Kehilangan Anchor (Tahap 3)** — tiap kalah karena HP 0 di dungeon, ada
-  peluang 25% satu anchor acak yang tersisa hilang: Madness +10 langsung,
-  batas aman Madness −10/anchor (tampil di HUD desa + Sefirah: "Batas aman:
-  90"). Anchor yang hilang tidak bisa dikunjungi lagi di Sefirah. Kalau
-  ketiga anchor hilang, ada peringatan khusus di log. Kalah tetap di
-  Madness 100.
+- **Full English** — the game and the repository are now entirely in
+  English (this README included). The repository name stays
+  `kabut-abu-abu` (not renamed).
+- **Sound** — synthesized sound effects + an ambient music loop, made
+  in-engine with no external assets. Mute toggle (♪ ON/OFF) on the
+  title screen and in the dungeon HUD.
+- **Visual juice** — damage numbers, hit flash, screen shake, particles,
+  and an improved title screen.
+- **Run inheritance** — losing control (Madness 100) ends the run, and
+  the next run starts with 1 inherited Beyonder characteristic, so a
+  failed run still moves the next one forward.
+- **2 new enemies** — Sewer Rat and Stone Guardian.
+- **1 new contract** — Rat Infestation (6 contract types total).
+- **Wraith sighting** now applies +5 Madness, as its description always
+  said.
 
-## Isi file
+## Phase 2 balance changes
+
+Balance is now data-driven. The `--autotest-balance` mode runs scripted
+fights per enemy type, 20 runs each, logging win rate, average turns,
+average HP remaining, and average Madness gained; economy logging is
+also collected from the progression path.
+
+Results (`--autotest-balance`, run 3×; combat numbers identical across
+runs — the arena is deterministic; gold varies slightly by loot rolls):
+
+| Enemy | Win rate (20 runs) | Avg turns | Avg HP left | Avg Madness gained |
+|---|---|---|---|---|
+| Brigand | 20/20 (100%) | 2.0 | 18.0 | +13.0 |
+| Wraith | 20/20 (100%) | 3.0 | 14.0 | +26.0 |
+| Wild Beyonder S9 | 20/20 (100%) | 3.0 | 14.0 | +26.0 |
+| Wild Beyonder S8 (Clown) | 20/20 (100%) | 3.0 | 12.0 | +26.0 |
+| Wild Beyonder S7 (Magician) | 20/20 (100%) | 4.0 | 5.0 | +39.0 |
+| Lavos Squid | 20/20 (100%) | 3.0 | 16.0 | +26.0 |
+| Sewer Rat | 20/20 (100%) | 2.0 | 19.0 | +13.0 |
+| Stone Guardian | 20/20 (100%) | 4.0 | 8.0 | +39.0 |
+
+Economy (real path, 3 runs): start 50 gold → after Clear the Ruins
+116–120 → after buying S9 supplements (49 gold) 67–71 → after Deliver
+Goods 111–115 → after Rat Infestation 166–175.
+
+**No balance numbers were changed in Phase 2.** The arena is 1v1 with
+adjacent spawn — deliberately favorable to the player — so a 100% win
+rate there does not prove the real dungeons are too easy (3 enemies,
+distant spawns, Madness accumulating across the run). Even in the
+favorable arena the toughest foes are close fights: the Magician leaves
+the player at 5 HP, the Stone Guardian at 8 HP. Human playtesting is
+still needed before any tuning.
+
+## Systems in the game (Stage 1 + Stage 2 + Stage 3, plus Phase 2)
+
+- **Village of Tingen (hub)** — Contract Board, Shop, Brew Workshop,
+  Inn (Sleep = restore HP/SP + SAVE), Sefirah Castle, Divination
+  (foretell an expedition 1x, before departing), Depart: Dungeon.
+- **Contracts (6 types)** — Clear the Ruins (2 Brigand + 1 Wraith),
+  Hunt a Wraith (1 Wraith + 1 Wild Beyonder S9), Deliver Goods to the
+  Neighbouring Village (2 Brigand + 1 Lavos Squid), Hunt a Wild Clown
+  (1 Wild Beyonder S8 + 1 Wraith), Hunt a Wild Magician (1 Wild
+  Beyonder S7 + 1 Wraith), Rat Infestation. One active contract at a
+  time; gold + materials as reward on victory.
+- **Shop** — buy/sell items from `GameData.ITEMS` (sell price ~½ buy
+  price).
+- **Brew Workshop** — 3 recipes (Seer S9 canon; Clown S8 & Magician S7
+  PROVISIONAL — canon TBD, see `scripts/data.gd`).
+- **Sefirah Castle** — Rest 1 night (Madness −30, HP/SP full,
+  1×/visit), Save, Visit Anchor (Madness −15, 1 anchor/visit).
+- **Dungeon (Stage 2)** — 12×8 portrait grid, generator: 1 "ruins" type
+  (3 wall-layout templates, random per expedition) + 1 "village road"
+  type (open); enemies spawn randomly on reachable floor tiles
+  (BFS — a path always exists); 2 torch tiles (Flaming Jump).
+  Enemy/player movement pathfinding uses BFS, so nothing gets stuck
+  behind a wall.
+- **Abilities S9–S7 (Stage 2)** — every ability in `GameData.ABILITIES`
+  as a button in the Ability panel (only those matching the player's
+  Sequence): Seer — Spirit Vision, Divination, Danger Intuition
+  (passive); Clown — Paper Dagger, Danger Intuition+ (passive), Body
+  Control (passive); Magician — Air Bullet, Damage Transfer, Flaming
+  Jump, Paper Figurine Substitute, Flame Controlling, Illusion, Water
+  Breath + Soft Bones (passive, shown only), Paper as Weapons (passive).
+  The basic dagger attack (5 damage) remains available at every
+  Sequence.
+- **New enemies (Stage 2)** — Wild Beyonder S9 ("Y", purple, HP 12,
+  dmg 3, greedy like a Brigand) and Lavos Squid ("Q", blue-teal, HP 10,
+  dmg 2, slow like a Wraith).
+- **New enemies (Stage 3)** — Wild Beyonder S8 ("C", orange, HP 16,
+  dmg 4) and Wild Beyonder S7 ("M", blue, HP 20, dmg 5); both drop the
+  Clown/Magician Beyonder Characteristic (the main ingredient of the
+  S8/S7 potions).
+- **New enemies (Phase 2)** — Sewer Rat and Stone Guardian.
+- **Madness tier effects (Stage 2, §6)** — Restless (30–59): 1 fake
+  enemy (hallucination "?") appears, vanishing when attacked; Disturbed
+  (60–89): Divination can be wrong (1 false piece of info) + 10% of
+  move/attack actions replaced by a random action ("Whispers scramble
+  your step..."); Threshold (90–99): thick grey-fog overlay on the board
+  + all abilities +5 Madness; 100 = defeat (losing control). Tiers are
+  shown in the Madness HUD.
+- **Loot (Stage 2)** — Brigand: 5–10 gold; Wraith: 10–15 gold + 50%
+  Star Crystal; Wild Beyonder: 1 Seer Beyonder Characteristic; Lavos
+  Squid: 1 Lavos Squid Blood. Loot is shown in the victory panel and
+  goes into state (also on fleeing/losing — collected loot stays yours).
+- **Save/Load** — JSON at `user://kabut-abu-abu-save.json` (CONTINUE
+  button on the title screen when a save exists).
+- **Acting + digestion 0–100% (Stage 3)** — per current Sequence, reset
+  to 0 on each Sequence advance; tracked automatically from real actions
+  (see "How to advance Sequence" above). Digestion % + principle shown
+  in the village HUD and on the brew screen; each increase is logged.
+- **Simple ritual (Stage 3)** — S9→S8: kill 1 Wraith; S8→S7: kill
+  1 Wild Beyonder; each within a single dungeon, once per advancement.
+  Status shown on the brew screen.
+- **Drink potion → advance Sequence (Stage 3)** — see "How to advance
+  Sequence". A generic popup panel for the warning confirmation, the
+  advance/failure result, and losing control (run ends → "Start New
+  Run").
+- **Losing an Anchor (Stage 3)** — each time you lose by HP 0 in a
+  dungeon, there is a 25% chance that one random remaining anchor is
+  lost: Madness +10 immediately, safe Madness limit −10/anchor (shown
+  in the village HUD + Sefirah: "Safe limit: 90"). A lost anchor can no
+  longer be visited in Sefirah. If all three anchors are lost, a special
+  warning appears in the log. Losing still caps at Madness 100.
+- **Sound & juice (Phase 2)** — synthesized SFX + ambient music loop,
+  damage numbers, hit flash, screen shake, particles, improved title
+  screen, mute toggle (♪ ON/OFF).
+
+## File contents
 
 ```
 kabut-abu-abu/
 ├── project.godot          # Portrait 720x1280, GL Compatibility
-├── main.tscn              # Scene utama (Main + Board)
+├── main.tscn              # Main scene (Main + Board)
 ├── export_presets.cfg     # Web (single-threaded) + Linux
-├── screenshot.png         # Tangkapan layar dungeon (Tahap 2)
-├── screenshot-village.png # Tangkapan layar desa Tingen (Tahap 3: pencernaan + batas aman + anchor)
-├── screenshot-abilities.png # Tangkapan layar dungeon Magician S7 + panel Ability
-├── screenshot-brew.png    # Tangkapan layar brew (Tahap 3: pencernaan 100%, ritual selesai, tombol MINUM)
+├── docs/                  # Web export (served at https://gareui.github.io/kabut-abu-abu/)
+├── screenshot-title.png   # Title screen screenshot (Phase 2)
+├── screenshot.png         # Dungeon screenshot (Stage 2)
+├── screenshot-village.png # Village of Tingen screenshot (Stage 3: digestion + safe limit + anchors)
+├── screenshot-abilities.png # Magician S7 dungeon screenshot + Ability panel
+├── screenshot-brew.png    # Brew screenshot (Stage 3: digestion 100%, ritual complete, DRINK button)
 └── scripts/
-    ├── data.gd            # GameData: data statis (item, resep, kontrak,
-    │                      #   ability, anchor, tier Madness, tipe musuh)
-    ├── state.gd           # GameState: state pemain + save/load JSON
-    ├── main.gd            # Mesin screen + combat dungeon
-    └── board.gd           # Rendering papan portrait (grid, unit, kabut)
+    ├── data.gd            # GameData: static data (items, recipes, contracts,
+    │                      #   abilities, anchors, Madness tiers, enemy types)
+    ├── state.gd           # GameState: player state + JSON save/load
+    ├── main.gd            # Screen + dungeon combat engine
+    └── board.gd           # Portrait board rendering (grid, units, fog)
 ```
 
-## Interface untuk Tahap 2 & 3 (baca ini dulu sebelum lanjut)
+## Interface for Stages 2 & 3 (read this first before continuing)
 
-**`GameData` (class_name, const saja):**
-- `ITEMS[id]` → `{name, desc, buy, sell}` — `buy = 0` = tidak dijual di toko.
+**`GameData` (class_name, consts only):**
+- `ITEMS[id]` → `{name, desc, buy, sell}` — `buy = 0` = not sold in the shop.
 - `RECIPES[id]` → `{name, sequence, result, ingredients, desc}`.
 - `CONTRACTS[id]` → `{name, desc, reward_gold, reward_items, dungeon, enemies}`.
-  `enemies` = daftar tipe dari `ENEMY_TYPES` (dipakai `start_game()`).
+  `enemies` = list of types from `ENEMY_TYPES` (used by `start_game()`).
 - `ABILITIES[id]` → `{name, sequence, cost_sp, range, cooldown, damage,
-  effect, limit, passive}` — angka dari §4 RENCANA-PROGRESI-LOTM.md.
-- `ANCHORS` → 3 anchor awal. `MADNESS_TIERS` → 5 tingkat (§6).
+  effect, limit, passive}` — numbers from §4 of RENCANA-PROGRESI-LOTM.md.
+- `ANCHORS` → 3 starting anchors. `MADNESS_TIERS` → 5 levels (§6).
 - `ENEMY_TYPES[id]` → `{name, hp, dmg, slow, drops, desc}`.
 
-**`GameState` (class_name, RefCounted, tanpa node):**
+**`GameState` (class_name, RefCounted, no nodes):**
 - `st.new_game() -> Dictionary`, `st.save() -> bool`, `st.load() -> bool`,
   `GameState.save_exists() -> bool`.
-- `st.add_gold(n) -> bool` (gagal kalau emas jadi negatif),
+- `st.add_gold(n) -> bool` (fails if gold would go negative),
   `st.add_item(id, n)`, `st.has_item(id, n) -> bool`,
   `st.take_item(id, n) -> bool`, `st.get_item_count(id) -> int`.
 - Field `st.data`: `hp, max_hp, sp, max_sp, madness, gold, sequence,
@@ -180,140 +250,160 @@ kabut-abu-abu/
 
 **`main.gd` (Main, Node2D):**
 - Screen: `var screen` (`title|village|dungeon|shop|brew|contracts|sefirah`),
-  `show_screen(name)` — satu screen aktif; refresh per screen
+  `show_screen(name)` — one screen active; refresh per screen
   (`_refresh_village/_refresh_shop/_refresh_contracts/_refresh_brew/
   _refresh_sefirah`).
-- Combat (interface board.gd): `TILE=56, GRID_W=12, GRID_H=8,
+- Combat (board.gd interface): `TILE=56, GRID_W=12, GRID_H=8,
   BOARD_ORIGIN=(24,210)`; `walls/player/enemies/phase/hover_tile/
   spirit_buff`; `is_wall/enemy_at/adjacent/chebyshev`.
-- `start_game()` — bangun combat dari `save_state.data` (kontrak aktif →
-  komposisi musuh). `_sync_combat_to_state()` — tulis balik hp/sp/madness.
-- Aksi yang dipakai Tahap 2/3: `_buy_item(id)`, `_sell_item(id)`,
+- `start_game()` — builds combat from `save_state.data` (active contract →
+  enemy composition). `_sync_combat_to_state()` — writes hp/sp/madness
+  back.
+- Actions used in Stages 2/3: `_buy_item(id)`, `_sell_item(id)`,
   `_take_contract(id)`, `_brew_recipe(id)`, `_on_rest_sefirah()`,
   `_on_visit_anchor(id)`, `_use_spirit_vision()`.
-- **Progresi Tahap 3:** `_add_digestion(amount, reason) -> int`,
+- **Stage 3 progression:** `_add_digestion(amount, reason) -> int`,
   `_on_divination_used() -> int` (Seer), `_on_clown_turn_ended() -> int`
-  (Clown, dipanggil `_end_player_turn`), `_mark_first_attack()` /
-  `_on_magician_first_attack()` (Magician, `prep_done` diset
+  (Clown, called from `_end_player_turn`), `_mark_first_attack()` /
+  `_on_magician_first_attack()` (Magician, `prep_done` set by
   `_execute_flame_controlling` / `_execute_illusion` /
   `_use_paper_figurine`), `_ritual_target_for(seq)` /
-  `_ritual_done_for(seq)` (ritual ditandai `_kill_enemy`),
+  `_ritual_done_for(seq)` (ritual marked in `_kill_enemy`),
   `_drink_potion(force_result := "")` (`"success"`/`"fail"`/`""` —
-  force hanya dipakai autotest), `_on_drink_button_pressed()`,
+  force only used by autotest), `_on_drink_button_pressed()`,
   `_show_popup(title, text, mode, primary, secondary := "")` +
   `_on_popup_primary()` / `_on_popup_secondary()` (mode:
   `confirm_drink|drink_success|drink_fail|lose_control`),
   `_lost_anchor_count()`, `_safe_madness_limit()`,
   `_anchor_status_text()`, `_acting_principle_text(seq)`.
-  `player` membawa `max_hp`/`max_sp` (naik tiap Sequence — dipakai
-  `_update_hud` dan `board.gd` untuk bar HP).
-- **Cara Tahap 2 menambah ability baru:** tambah entri ke
-  `GameData.ABILITIES`, lalu tambah tombol aksi di `_build_dungeon_hud()`
-  + fungsi `_use_<ability>()` mengikuti pola `_use_spirit_vision()`
-  (cek `phase == "player"`, cek SP, ubah state, `_update_hud()`,
-  `board.queue_redraw()`, `_check_end()`). Ability bertarget
-  (Paper Dagger, Air Bullet, Flaming Jump, Flame Controlling, Ilusi)
-  memakai `targeting` + `_handle_targeting_click()` + validator
+  `player` carries `max_hp`/`max_sp` (rising each Sequence — used by
+  `_update_hud` and `board.gd` for the HP bar).
+- **How Stage 2 adds a new ability:** add an entry to
+  `GameData.ABILITIES`, then add an action button in `_build_dungeon_hud()`
+  + a `_use_<ability>()` function following the `_use_spirit_vision()`
+  pattern (check `phase == "player"`, check SP, change state,
+  `_update_hud()`, `board.queue_redraw()`, `_check_end()`). Targeted
+  abilities (Paper Dagger, Air Bullet, Flaming Jump, Flame Controlling,
+  Illusion) use `targeting` + `_handle_targeting_click()` + validators
   (`_enemies_in_range()`, `_flaming_jump_targets()`,
   `_flame_tiles_in_range()`, `_illusion_targets()`).
-- **Cara Tahap 2 menambah musuh baru:** tambah entri ke
-  `GameData.ENEMY_TYPES`, tambah tipe ke `CONTRACTS[].enemies`, tambah
-  perilaku di `_enemy_act()` (pola `wraith`: `slow` + `skip`), tambah
-  gambar di `board.gd` `_draw_units()` (pola huruf + warna per tipe).
-- **Cara Tahap 2 menghubungkan kontrak ke dungeon:** `CONTRACTS[id].dungeon`
-  (tipe dungeon) + `CONTRACTS[id].enemies` (komposisi) dibaca
-  `start_game()`; `_generate_dungeon(tipe)` memilih 1 dari 3 template
-  "reruntuhan" (atau template terbuka "jalan_desa"), spawn musuh lewat
-  `_pick_spawn_tiles()` (hanya tile lantai terjangkau, BFS), 2 obor
-  lewat `_pick_torch_tiles()`.
+- **How Stage 2 adds a new enemy:** add an entry to
+  `GameData.ENEMY_TYPES`, add the type to `CONTRACTS[].enemies`, add
+  behaviour in `_enemy_act()` (the `wraith` pattern: `slow` + `skip`),
+  add the drawing in `board.gd` `_draw_units()` (letter + colour pattern
+  per type).
+- **How Stage 2 links a contract to a dungeon:** `CONTRACTS[id].dungeon`
+  (dungeon type) + `CONTRACTS[id].enemies` (composition) are read by
+  `start_game()`; `_generate_dungeon(type)` picks 1 of 3 "ruins" templates
+  (or the open "village road" template), spawns enemies via
+  `_pick_spawn_tiles()` (reachable floor tiles only, BFS), 2 torches via
+  `_pick_torch_tiles()`.
 
-- **Combat Tahap 2 (state di `main.gd`):** `torches` (2 tile obor),
-  `targeting` (ability menunggu tap), `cooldowns` / `once_used`
-  (per pertarungan), `damage_transfer_active` / `figurine_active`
-  (perisai), `flames` (tile -> sisa giliran api), `illusion_tile` /
-  `illusion_turns`, `moves_left` (2 dengan Kontrol Tubuh),
-  `hallucination` (musuh palsu), `danger_tiles` (cincin merah),
+- **Stage 2 combat (state in `main.gd`):** `torches` (2 torch tiles),
+  `targeting` (ability waiting for a tap), `cooldowns` / `once_used`
+  (per fight), `damage_transfer_active` / `figurine_active`
+  (shields), `flames` (tile -> remaining fire turns), `illusion_tile` /
+  `illusion_turns`, `moves_left` (2 with Body Control),
+  `hallucination` (fake enemy), `danger_tiles` (red ring),
   `loot_gold` / `loot_items` / `loot_characteristics` (+ `loot_applied`).
-  `player["sequence"]` dibaca dari save saat `start_game()`.
-  `GameState.data` + `divination_used` (1x per ekspedisi; reset saat
-  ambil kontrak baru / kontrak selesai).
+  `player["sequence"]` is read from the save when `start_game()` runs.
+  `GameState.data` + `divination_used` (1x per expedition; reset when a
+  new contract is taken / a contract is completed).
 
-## Penyederhanaan Tahap 2 vs RENCANA-PROGRESI-LOTM.md (§4/§6)
+## Stage 2 simplifications vs RENCANA-PROGRESI-LOTM.md (§4/§6)
 
-- **Divinasi tanpa biaya SP di desa** — SP hanya ada di combat; ramalan
-  gratis, 1x per ekspedisi. Isi ramalan: komposisi musuh + gambaran
-  ruangan + 2 obor. Kalau Madness ≥60, 1 nama musuh diganti tipe lain.
-- **Paper Dagger di Magician S7 tidak mengonsumsi kertas** (Kertas Jadi
-  Senjata); di Clown S8 tetap butuh 1 kertas per lemparan. (Data
-  `ABILITIES.paper_as_weapons.limit` masih menulis "Butuh kertas (item)"
-  — maksudnya: kertas tetap item yang relevan di S8.)
-- **Air Bullet: "letusan menarik musuh dekat" tidak diimplementasikan
-  khusus** — semua musuh memang sudah bergerak mendekati pemain tiap
-  giliran, jadi efeknya sudah tercakup perilaku dasar.
-- **Flame Controlling: damage api mulai giliran berikutnya** — api
-  3 damage/giliran × 2 giliran diterapkan di awal giliran pemain
-  (untuk penghuni tile api saat itu), bukan langsung saat dibakar.
-- **Damage Transfer / Paper Figurine hanya melawan serangan musuh**
-  (bukan damage api) — sesuai "serangan" di §4.
-- **Napas Air + Tulang Lunak tampil sebagai pasif terkunci** tanpa efek
-  combat di Fase 1 (situasional: air/celah sempit belum ada di dungeon).
-- **Bisikan (tier Gangguan) hanya mengganti aksi gerak/serang dasar**,
-  bukan pemakaian ability.
-- **Loot tetap milikmu walau kabur/kalah** — disinkronkan lewat
-  `_sync_combat_to_state()` yang dipanggil di semua jalan keluar dungeon.
-- **Pathfinding BFS** (`_step_toward`) menggantikan greedy Tahap 1 —
-  perlu karena template dinding baru bisa menjebak gerakan greedy.
+- **Divination costs no SP in the village** — SP only exists in combat;
+  the reading is free, 1x per expedition. A reading contains: enemy
+  composition + a picture of the rooms + 2 torches. If Madness ≥60,
+  1 enemy name is swapped for another type.
+- **Paper Dagger at Magician S7 consumes no paper** (Paper as Weapons);
+  at Clown S8 it still needs 1 paper per throw. (The data
+  `ABILITIES.paper_as_weapons.limit` still says "Needs paper (item)"
+  — meaning: paper remains a relevant item at S8.)
+- **Air Bullet: "blast pulls nearby enemies closer" not implemented
+  specifically** — every enemy already moves toward the player each
+  turn, so the effect is already covered by the base behaviour.
+- **Flame Controlling: fire damage starts the next turn** — fire
+  3 damage/turn × 2 turns is applied at the start of the player's turn
+  (to whoever occupies a fire tile at that moment), not immediately
+  when lit.
+- **Damage Transfer / Paper Figurine only counter enemy attacks**
+  (not fire damage) — per "attacks" in §4.
+- **Water Breath + Soft Bones shown as locked passives** with no combat
+  effect in Phase 1 (situational: water/narrow gaps don't exist in the
+  dungeon yet).
+- **Whispers (Disturbed tier) only replace basic move/attack actions**,
+  not ability use.
+- **Loot stays yours even if you flee/lose** — synced via
+  `_sync_combat_to_state()`, called on every dungeon exit path.
+- **BFS pathfinding** (`_step_toward`) replaces the Stage 1 greedy
+  movement — needed because the new wall templates could trap greedy
+  movement.
 
-## Penyederhanaan Tahap 3 vs RENCANA-PROGRESI-LOTM.md (§2/§5/§6)
+## Stage 3 simplifications vs RENCANA-PROGRESI-LOTM.md (§2/§5/§6)
 
-- **Acting Seer: dungeon selesai +10%.** Dokumen §4 hanya menyebut
-  pencernaan naik "tiap ramalan dipakai untuk keputusan yang benar" —
-  game menambahkan +10% tiap dungeon selesai sebagai Seer supaya progresi
-  tidak macet kalau pemain sudah memakai jatah 5 Divinasi.
-- **Acting Clown: +34%/giliran HP <25%.** Dokumen: "bertahan 3 giliran di
-  bawah 25% HP tanpa lari" — game menghitung tiap giliran yang berakhir
-  dalam kondisi itu (3 giliran ≈ 100%).
-- **Acting Magician: +34%/pertarungan.** "Serangan pertama" = serangan
-  melee / Paper Dagger / Air Bullet pertama di pertarungan itu; persiapan
-  = Flame Controlling, Ilusi, atau Paper Figurine Substitute yang sudah
-  dipakai sebelumnya di pertarungan yang sama.
-- **Ritual v1 sederhana** (bunuh 1 musuh elite) — tanpa saksi/penonton
-  seperti contoh di §5 ("di depan 5 penonton"); ritual berat baru di S5+.
-- **Minum gagal: Madness +30, potion hangus** (§5). "Minum sebelum
-  pencernaan 100% → 50% gagal" dipakai apa adanya; "gagal ritual →
-  Madness +30" diterapkan sebagai otomatis-gagal kalau ritual belum
-  selesai. **Karakteristik warisan** ("run baru dengan 1 karakteristik
-  warisan", §5) BELUM diimplementasikan — run baru mulai dari nol.
-- **Kehilangan Anchor: hanya saat kalah HP 0** (bukan saat kalah Madness),
-  peluang 25%, 1 anchor acak. Batas aman Madness hanya tampil sebagai
-  info + pemicu Madness +10 saat anchor hilang — efek tier Ambang TIDAK
-  dimajukan (sesuai penyederhanaan di brief Tahap 3). Anchor hilang tidak
-  bisa dikunjungi lagi di Sefirah.
-- **Resep S8/S7 masih sementara** (TODO verifikasi kanon, lihat
-  `scripts/data.gd`) — karakteristik Clown/Magician sebagai bahan utama.
-- **Sumber Karakteristik Beyonder Clown/Magician (Tahap 3).** Awalnya
-  tidak ada jalur permainan nyata untuk mendapatkannya (tidak dijual di
-  toko, tidak di-drop musuh) — progresi S9→S8→S7 mustahil tanpa setup
-  tes. Diperbaiki di Tahap 3: 2 musuh baru **Beyonder Liar S8 (Clown,
-  HP 16, dmg 4)** dan **Beyonder Liar S7 (Magician, HP 20, dmg 5)** yang
-  menjatuhkan Karakteristik Beyonder Clown/Magician, plus 2 kontrak baru
-  **Buru Beyonder Clown** (hadiah 80 emas + suplemen S8) dan **Buru
-  Beyonder Magician** (hadiah 100 emas + suplemen S7). Perilaku kedua
-  musuh sama seperti Beyonder Liar S9 (bergerak tiap giliran).
-  Karakteristik yang di-loot disimpan di `data["characteristics"]` dan
-  **bisa dipakai langsung sebagai bahan brew** (`_brew_recipe` /
-  `_refresh_brew` membaca karakteristik dari sana via
-  `_ingredient_count()` — sebelumnya brew hanya membaca inventory,
-  sehingga karakteristik loot tidak pernah bisa dipakai).
+- **Seer acting: dungeon completed +10%.** §4 of the document only says
+  digestion rises "each time a divination is used for a correct
+  decision" — the game adds +10% per dungeon completed as a Seer so
+  progression doesn't stall once the player has used the 5 Divinations.
+- **Clown acting: +34%/turn at HP <25%.** The document: "survive 3 turns
+  below 25% HP without fleeing" — the game counts each turn that ends
+  in that state (3 turns ≈ 100%).
+- **Magician acting: +34%/fight.** "First attack" = the first melee /
+  Paper Dagger / Air Bullet attack in that fight; preparation = Flame
+  Controlling, Illusion, or Paper Figurine Substitute already used
+  earlier in the same fight.
+- **Ritual v1 is simple** (kill 1 elite enemy) — no witnesses/audience
+  as in the §5 example ("in front of 5 spectators"); heavier rituals
+  only at S5+.
+- **Failed drinking: Madness +30, potion lost** (§5). "Drinking before
+  digestion is 100% → 50% failure" is used as written; "failed ritual →
+  Madness +30" is applied as automatic failure if the ritual is not
+  complete. **Inherited characteristics** ("new run with 1 inherited
+  characteristic", §5) were NOT implemented in Phase 1 — a new run
+  started from zero. **Implemented in Phase 2** (see "Phase 2 changes"):
+  losing control now grants 1 inherited Beyonder characteristic to the
+  next run.
+- **Losing an Anchor: only on losing by HP 0** (not on a Madness loss),
+  25% chance, 1 random anchor. The safe Madness limit only appears as
+  info + triggers Madness +10 when an anchor is lost — the Threshold
+  tier effect is NOT brought forward (per the Stage 3 brief's
+  simplification). A lost anchor can no longer be visited in Sefirah.
+- **S8/S7 recipes still PROVISIONAL** (canon TBD, see
+  `scripts/data.gd`) — Clown/Magician characteristics as the main
+  ingredient.
+- **Source of Clown/Magician Beyonder Characteristics (Stage 3).**
+  Initially there was no real gameplay path to obtain them (not sold in
+  the shop, not dropped by enemies) — S9→S8→S7 progression was
+  impossible without test setup. Fixed in Stage 3: 2 new enemies
+  **Wild Beyonder S8 (Clown, HP 16, dmg 4)** and **Wild Beyonder S7
+  (Magician, HP 20, dmg 5)** that drop the Clown/Magician Beyonder
+  Characteristic, plus 2 new contracts **Hunt a Wild Clown** (reward
+  80 gold + S8 supplements) and **Hunt a Wild Magician** (reward
+  100 gold + S7 supplements). Both enemies behave like Wild Beyonder S9
+  (move every turn). Looted characteristics are stored in
+  `data["characteristics"]` and **can be used directly as brew
+  ingredients** (`_brew_recipe` / `_refresh_brew` read characteristics
+  from there via `_ingredient_count()` — previously brew only read the
+  inventory, so looted characteristics could never be used).
 
-## Yang BELUM ada (di luar Fase 1)
+## What is still missing vs. Stoneshard
 
-- Suara/musik. Balance belum di-playtest manusia.
-- Karakteristik warisan saat run baru setelah kehilangan kendali.
-- Sistem luka (Fase 3), dunia/faksi lanjutan (Fase 2), dsb. — lihat §9/§10
-  dokumen.
+Stoneshard is a commercial game built by a team over years — hand-drawn
+art, dozens of systems (wounds, hunger, camping, skill trees, factions,
+a large world), full sound design, years of playtesting. Phase 2 closes
+the biggest gaps (sound, juice, run inheritance, data-driven balance),
+but Gray Fog remains a small-scope prototype: 1 pathway S9–S7, 2 dungeon
+types, 8 enemy types after Phase 2, no wound system, no world map, no
+NPC dialogue, code-drawn art (not sprites). Never claim full parity with
+Stoneshard.
 
-## Verifikasi
+Still missing beyond that: human playtesting of the balance (simulation
+results are in — see "Phase 2 balance changes" — but simulation is not
+a substitute for a human player), a wound system (Phase 3), further
+world/factions (Phase 2), and so on — see §9/§10 of the design document.
+
+## Verification
 
 ```bash
 cd kabut-abu-abu
@@ -332,21 +422,25 @@ $GODOT --headless --path . -- --autotest-madness-tier
 $GODOT --headless --path . -- --autotest-loot
 $GODOT --headless --path . -- --autotest-progression
 $GODOT --headless --path . -- --autotest-progression-fail
-# Screenshot (butuh display): xvfb-run $GODOT --path . -- --screenshot
+$GODOT --headless --path . -- --autotest-balance
+# Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-abilities
 #                             xvfb-run $GODOT --path . -- --screenshot-brew
 #                             xvfb-run $GODOT --path . -- --screenshot-shop
+#                             xvfb-run $GODOT --path . -- --screenshot-title
 ```
 
-Peringatan `ERROR: Condition "status < 0" ... ERR_CANT_OPEN` saat jalan
-di Xvfb/headless adalah peringatan audio (tidak ada perangkat audio)
-dan tidak memengaruhi permainan.
+`ERROR: Condition "status < 0" ... ERR_CANT_OPEN` warnings when running
+in Xvfb/headless are audio warnings (no audio device) and do not affect
+gameplay. Sound in the web export cannot be verified as audible via
+headless (the page loads, the AudioStreamPlayer is wired up, no errors
+while running) — it needs a real browser with audio to confirm by ear.
 
-## Catatan
+## Notes
 
-- Proyek ini murni eksperimen/prototipe. Lord of the Mysteries adalah IP
-  berlisensi — kalau suatu hari mau dikomersialkan, perlu lisensi.
-- Spesifikasi resmi: `~/workspace/game-dev/lotm-progression-plan/RENCANA-PROGRESI-LOTM.md`.
-- Godot 4.7.2 terpasang di `~/workspace/tools/godot/` beserta export
-  templates (`~/.local/share/godot/export_templates/4.7.2.stable/`).
+- This project is purely an experiment/prototype. Lord of the Mysteries
+  is a licensed IP — if it is ever commercialised, a licence is needed.
+- Official specification: `~/workspace/game-dev/lotm-progression-plan/RENCANA-PROGRESI-LOTM.md`.
+- Godot 4.7.2 is installed in `~/workspace/tools/godot/` together with
+  export templates (`~/.local/share/godot/export_templates/4.7.2.stable/`).

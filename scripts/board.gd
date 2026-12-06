@@ -9,9 +9,19 @@ extends Node2D
 var game: Node2D  # referensi ke Main (main.gd)
 var time := 0.0
 
+# Lapisan visual Fase 2 ("juice") — murni kosmetik, tidak menyentuh logika.
+var popups: Array = []       # {pos: Vector2, text: String, color: Color, t: float, ttl: float}
+var flashes: Dictionary = {} # tile Vector2i -> {color: Color, t: float}
+var particles: Array = []    # {pos: Vector2, vel: Vector2, t: float, ttl: float, col: Color, size: float}
+const FLASH_TTL := 0.25
+const PARTICLE_CAP := 100
+
 
 func _process(delta: float) -> void:
 	time += delta
+	_update_popups(delta)
+	_update_flashes(delta)
+	_update_particles(delta)
 	queue_redraw()
 
 
@@ -27,6 +37,8 @@ func _draw() -> void:
 	_draw_units()
 	_draw_hallucination()
 	_draw_fog()
+	_draw_particles()
+	_draw_popups()
 
 
 func _tile_rect(t: Vector2i) -> Rect2:
@@ -78,6 +90,7 @@ func _draw_units() -> void:
 	_draw_centered_text(font, pc + Vector2(0, 7), "S", 20, Color(0.08, 0.08, 0.14))
 	_draw_hp_bar(pc + Vector2(-18, -30), game.player["hp"],
 		int(game.player.get("max_hp", game.PLAYER_MAX_HP)))  # Tahap 3: max HP naik tiap Sequence
+	_draw_flash_at(game.player["pos"])
 	# Musuh.
 	for e in game.enemies:
 		var c: Vector2 = _tile_center(e["pos"])
@@ -98,10 +111,17 @@ func _draw_units() -> void:
 		elif e["type"] == "lavos_squid":
 			body = Color(0.15, 0.60, 0.65)
 			letter = "Q"
+		elif e["type"] == "rat":
+			body = Color(0.55, 0.38, 0.22)
+			letter = "R"
+		elif e["type"] == "stone_guardian":
+			body = Color(0.5, 0.5, 0.55)
+			letter = "G"
 		draw_circle(c, 19, body)
 		draw_arc(c, 19, 0, TAU, 32, Color(0.15, 0.08, 0.08), 2.0)
 		_draw_centered_text(font, c + Vector2(0, 7), letter, 20, Color(0.95, 0.95, 0.95))
 		_draw_hp_bar(c + Vector2(-18, -29), e["hp"], e["max_hp"])
+		_draw_flash_at(e["pos"])
 		# Spirit Vision aktif: cincin emas di semua musuh.
 		if game.spirit_buff:
 			draw_arc(c, 25, 0, TAU, 32, Color(0.95, 0.8, 0.3), 2.5)
@@ -186,12 +206,15 @@ func _draw_centered_text(font: Font, pos: Vector2, text: String, size: int, col:
 
 
 func _draw_fog() -> void:
-	# Tiga gumpalan kabut abu-abu yang bergerak pelan di atas papan.
+	# Lima gumpalan kabut abu-abu yang bergerak pelan di atas papan
+	# (tiga dari Fase 1 + dua tambahan Fase 2 supaya lebih padat).
 	# Koordinat disesuaikan ke area papan portrait (x 24..696, y 210..658).
 	var fogs := [
 		[Vector2(200.0 + 70.0 * sin(time * 0.21), 320.0 + 40.0 * cos(time * 0.17)), 130.0],
 		[Vector2(500.0 + 60.0 * cos(time * 0.15), 520.0 + 50.0 * sin(time * 0.19)), 150.0],
 		[Vector2(360.0 + 80.0 * sin(time * 0.11), 260.0 + 30.0 * cos(time * 0.13)), 110.0],
+		[Vector2(120.0 + 55.0 * cos(time * 0.13), 430.0 + 35.0 * sin(time * 0.16)), 120.0],
+		[Vector2(600.0 + 65.0 * sin(time * 0.17), 300.0 + 45.0 * cos(time * 0.12)), 135.0],
 	]
 	for f in fogs:
 		draw_circle(f[0], f[1], Color(0.62, 0.62, 0.68, 0.05))
@@ -205,3 +228,118 @@ func _draw_fog() -> void:
 			Color(0.68, 0.68, 0.74, 0.14))
 		draw_circle(Vector2(480.0 + 50.0 * cos(time * 0.11), 480.0), 210.0,
 			Color(0.68, 0.68, 0.74, 0.14))
+
+
+# ---------------------------------------------------------------------------
+# Lapisan visual Fase 2 ("juice"): damage numbers, hit flash, partikel.
+# Dipanggil dari main.gd; tidak menyentuh logika permainan.
+# ---------------------------------------------------------------------------
+
+func spawn_popup(tile: Vector2i, text: String, col: Color) -> void:
+	popups.append({
+		"pos": _tile_center(tile) + Vector2(0, -26),
+		"text": text,
+		"color": col,
+		"t": 0.0,
+		"ttl": 0.9,
+	})
+
+
+func _update_popups(delta: float) -> void:
+	for i in range(popups.size() - 1, -1, -1):
+		var p: Dictionary = popups[i]
+		p["t"] = float(p["t"]) + delta
+		if float(p["t"]) >= float(p["ttl"]):
+			popups.remove_at(i)
+
+
+func _draw_popups() -> void:
+	var font := ThemeDB.fallback_font
+	for p in popups:
+		var frac := clampf(1.0 - float(p["t"]) / float(p["ttl"]), 0.0, 1.0)
+		var col: Color = p["color"]
+		col.a = frac
+		# Naik ~42 px/dtk selama hidupnya, lalu memudar.
+		var pos: Vector2 = p["pos"] + Vector2(0, -42.0 * float(p["t"]))
+		_draw_centered_text(font, pos + Vector2(0, 6), p["text"], 18, col)
+
+
+func flash_tile(tile: Vector2i, col: Color) -> void:
+	flashes[tile] = {"color": col, "t": 0.0}
+
+
+func _update_flashes(delta: float) -> void:
+	var dead: Array = []
+	for t in flashes.keys():
+		var f: Dictionary = flashes[t]
+		f["t"] = float(f["t"]) + delta
+		if float(f["t"]) >= FLASH_TTL:
+			dead.append(t)
+	for t in dead:
+		flashes.erase(t)
+
+
+func _draw_flash_at(t: Vector2i) -> void:
+	if not flashes.has(t):
+		return
+	var f: Dictionary = flashes[t]
+	var frac := clampf(1.0 - float(f["t"]) / FLASH_TTL, 0.0, 1.0)
+	var col: Color = (f["color"] as Color).lerp(Color.WHITE, 0.7)
+	col.a = frac * 0.55
+	draw_circle(_tile_center(t), 20, col)
+
+
+func spawn_particles(tile: Vector2i, kind: String) -> void:
+	var count := 0
+	match kind:
+		"dust":
+			count = 4
+		"hit":
+			count = 6
+		"ember":
+			count = 10
+		_:
+			return
+	var c := _tile_center(tile)
+	for i in range(count):
+		if particles.size() >= PARTICLE_CAP:
+			return
+		var p := {"pos": c, "vel": Vector2.ZERO, "t": 0.0,
+			"ttl": 0.6, "col": Color.WHITE, "size": 3.0}
+		match kind:
+			"dust":
+				p["vel"] = Vector2(randf_range(-14.0, 14.0), randf_range(-26.0, -8.0))
+				p["ttl"] = randf_range(0.5, 0.8)
+				p["col"] = Color(0.7, 0.7, 0.75, 0.8)
+				p["size"] = randf_range(3.0, 6.0)
+			"hit":
+				var a := randf_range(0.0, TAU)
+				var sp := randf_range(60.0, 140.0)
+				p["vel"] = Vector2(cos(a), sin(a)) * sp
+				p["ttl"] = randf_range(0.25, 0.45)
+				p["col"] = Color(1.0, 0.85, 0.4)
+				p["size"] = randf_range(2.0, 4.0)
+			"ember":
+				p["vel"] = Vector2(randf_range(-10.0, 10.0), randf_range(-70.0, -35.0))
+				p["ttl"] = randf_range(0.6, 1.0)
+				p["col"] = Color(1.0, randf_range(0.45, 0.65), 0.15)
+				p["size"] = randf_range(2.0, 3.5)
+		particles.append(p)
+
+
+func _update_particles(delta: float) -> void:
+	for i in range(particles.size() - 1, -1, -1):
+		var p: Dictionary = particles[i]
+		p["t"] = float(p["t"]) + delta
+		if float(p["t"]) >= float(p["ttl"]):
+			particles.remove_at(i)
+			continue
+		p["pos"] = (p["pos"] as Vector2) + (p["vel"] as Vector2) * delta
+
+
+func _draw_particles() -> void:
+	for p in particles:
+		var frac := clampf(1.0 - float(p["t"]) / float(p["ttl"]), 0.0, 1.0)
+		var col: Color = p["col"]
+		col.a *= frac
+		draw_circle(p["pos"], float(p["size"]), col)

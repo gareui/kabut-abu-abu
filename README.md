@@ -1,7 +1,9 @@
 # GRAY FOG — Phase 2 COMPLETE
 
 A turn-based grid game in the style of Stoneshard, themed on **Lord of the Mysteries**.
-**Mobile-first: portrait 720×1280, every action via buttons / taps.**
+**Mobile-first: landscape 1280×720, every action via buttons / taps.**
+Base resolution is 1280×720 — best played in landscape; on a portrait
+phone the game letterboxes (stretch aspect "keep").
 Built from the prototype `~/workspace/game-dev/lotm-prototype/` (archive —
 do not modify) into this new project.
 
@@ -45,12 +47,12 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
 | Melee attack | Tap an adjacent enemy |
 | Spirit Vision | "Spirit Vision" button (or V) |
 | Ability (per Sequence) | Ability panel below the board — tap a button, then tap a target |
-| Wait one turn | "Tunggu" button (or Space) |
-| Flee the dungeon | "Kabur" button (no reward, contract stays active; loot stays yours) |
+| Wait one turn | "Wait" button (or Space) |
+| Flee the dungeon | "Flee" button (no reward, contract stays active; loot stays yours) |
 | Leave the dungeon (after clearing it) | "Leave Dungeon" button — replaces "Flee" once all enemies have fallen. The dungeon does NOT end by itself, so you can keep moving around first (e.g. to check a "?" figure — at Madness 30–59 that "?" is a hallucination, not loot). Tapping it shows VICTORY and pays the contract reward + collected loot. Dying after clearing is still a DEFEAT. |
 | Restart dungeon | "Restart" button (or R) |
-| Divination (before departing) | "Divinasi" button in the village (1x per expedition) — also +20% Seer digestion |
-| Drink potion / advance Sequence | Brew Workshop → "MINUM POTION ..." button (requirements shown in the panel) |
+| Divination (before departing) | "Divination" button in the village (1x per expedition) — also +20% Seer digestion |
+| Drink potion / advance Sequence | Brew Workshop → "DRINK POTION ..." button (requirements shown in the panel) |
 | Mute / unmute sound | "♪ ON/OFF" toggle on the title screen and in the dungeon HUD |
 | All village menus | Large buttons (min. height 56 px) |
 
@@ -209,7 +211,7 @@ still needed before any tuning.
 
 ```
 kabut-abu-abu/
-├── project.godot          # Portrait 720x1280, GL Compatibility
+├── project.godot          # Landscape 1280x720, GL Compatibility
 ├── main.tscn              # Main scene (Main + Board)
 ├── export_presets.cfg     # Web (single-threaded) + Linux
 ├── docs/                  # Web export (served at https://gareui.github.io/kabut-abu-abu/)

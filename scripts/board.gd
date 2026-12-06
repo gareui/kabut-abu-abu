@@ -1,9 +1,11 @@
 # BoardView — menggambar papan dungeon (grid, dinding, unit, kabut).
 # Semua visual digambar dari kode (tanpa aset eksternal): bentuk dasar +
 # huruf, di atas latar gelap ala LOTM dengan kabut abu-abu tipis.
-# Tahap 1 (Fase 1): papan portrait — konstanta (BOARD_ORIGIN / TILE /
-# GRID_W / GRID_H) dibaca dari main.gd, jadi board mengikuti layout
-# portrait otomatis. Logika gambar lain tidak berubah dari prototipe.
+# Layout landscape 1280x720 — konstanta (BOARD_ORIGIN / TILE /
+# GRID_W / GRID_H) dibaca dari main.gd, dan semua ukuran gambar
+# (radius unit, HP bar, teks, flash, popup) diskalakan ke TILE,
+# jadi board mengikuti layout otomatis. Logika gambar lain tidak
+# berubah dari prototipe.
 extends Node2D
 
 var game: Node2D  # referensi ke Main (main.gd)
@@ -83,12 +85,16 @@ func _draw_hover() -> void:
 
 func _draw_units() -> void:
 	var font := ThemeDB.fallback_font
+	var r: float = game.TILE * 0.36  # unit circle radius, scaled to TILE
+	var letter_size := int(game.TILE * 0.36)
+	var letter_dy: float = game.TILE * 0.125
+	var hp_dy: float = -game.TILE * 0.47
 	# Pemain: lingkaran cahaya bulan + cincin putih + huruf S (Seer).
 	var pc := _tile_center(game.player["pos"])
-	draw_circle(pc, 20, Color(0.62, 0.72, 0.92))
-	draw_arc(pc, 20, 0, TAU, 32, Color(0.95, 0.95, 1.0), 2.0)
-	_draw_centered_text(font, pc + Vector2(0, 7), "S", 20, Color(0.08, 0.08, 0.14))
-	_draw_hp_bar(pc + Vector2(-18, -30), game.player["hp"],
+	draw_circle(pc, r, Color(0.62, 0.72, 0.92))
+	draw_arc(pc, r, 0, TAU, 32, Color(0.95, 0.95, 1.0), 2.0)
+	_draw_centered_text(font, pc + Vector2(0, letter_dy), "S", letter_size, Color(0.08, 0.08, 0.14))
+	_draw_hp_bar(pc + Vector2(-game.TILE * 0.32, hp_dy), game.player["hp"],
 		int(game.player.get("max_hp", game.PLAYER_MAX_HP)))  # Tahap 3: max HP naik tiap Sequence
 	_draw_flash_at(game.player["pos"])
 	# Musuh.
@@ -117,26 +123,26 @@ func _draw_units() -> void:
 		elif e["type"] == "stone_guardian":
 			body = Color(0.5, 0.5, 0.55)
 			letter = "G"
-		draw_circle(c, 19, body)
-		draw_arc(c, 19, 0, TAU, 32, Color(0.15, 0.08, 0.08), 2.0)
-		_draw_centered_text(font, c + Vector2(0, 7), letter, 20, Color(0.95, 0.95, 0.95))
-		_draw_hp_bar(c + Vector2(-18, -29), e["hp"], e["max_hp"])
+		draw_circle(c, r, body)
+		draw_arc(c, r, 0, TAU, 32, Color(0.15, 0.08, 0.08), 2.0)
+		_draw_centered_text(font, c + Vector2(0, letter_dy), letter, letter_size, Color(0.95, 0.95, 0.95))
+		_draw_hp_bar(c + Vector2(-game.TILE * 0.32, hp_dy), e["hp"], e["max_hp"])
 		_draw_flash_at(e["pos"])
 		# Spirit Vision aktif: cincin emas di semua musuh.
 		if game.spirit_buff:
-			draw_arc(c, 25, 0, TAU, 32, Color(0.95, 0.8, 0.3), 2.5)
+			draw_arc(c, game.TILE * 0.39, 0, TAU, 32, Color(0.95, 0.8, 0.3), 2.5)
 		# Intuisi Bahaya: cincin MERAH di musuh yang akan menyerang.
 		if game.danger_tiles.has(e["pos"]):
-			draw_arc(c, 25, 0, TAU, 32, Color(0.95, 0.15, 0.1), 3.0)
+			draw_arc(c, game.TILE * 0.39, 0, TAU, 32, Color(0.95, 0.15, 0.1), 3.0)
 
 
 # Obor dungeon (Flaming Jump): tiang + api oranye.
 func _draw_torches() -> void:
 	for t in game.torches:
 		var c := _tile_center(t)
-		draw_line(c + Vector2(0, 4), c + Vector2(0, 14), Color(0.4, 0.28, 0.15), 3.0)
-		draw_circle(c + Vector2(0, -2), 9, Color(0.95, 0.55, 0.15))
-		draw_circle(c + Vector2(0, -2), 5, Color(1.0, 0.85, 0.3))
+		draw_line(c + Vector2(0, game.TILE * 0.06), c + Vector2(0, game.TILE * 0.22), Color(0.4, 0.28, 0.15), 3.0)
+		draw_circle(c + Vector2(0, -game.TILE * 0.03), game.TILE * 0.14, Color(0.95, 0.55, 0.15))
+		draw_circle(c + Vector2(0, -game.TILE * 0.03), game.TILE * 0.08, Color(1.0, 0.85, 0.3))
 
 
 # Api Flame Controlling: tile terbakar (3 damage/giliran).
@@ -144,8 +150,8 @@ func _draw_flames() -> void:
 	for t in game.flames.keys():
 		var r := _tile_rect(t)
 		draw_rect(r, Color(0.9, 0.4, 0.1, 0.35))
-		draw_circle(_tile_center(t), 12, Color(0.95, 0.55, 0.15, 0.8))
-		draw_circle(_tile_center(t), 6, Color(1.0, 0.85, 0.3, 0.9))
+		draw_circle(_tile_center(t), game.TILE * 0.19, Color(0.95, 0.55, 0.15, 0.8))
+		draw_circle(_tile_center(t), game.TILE * 0.09, Color(1.0, 0.85, 0.3, 0.9))
 
 
 # Ilusi Magician: bayangan tembus pandang berbentuk pemain (huruf I).
@@ -154,10 +160,11 @@ func _draw_illusion() -> void:
 	if t.x < 0:
 		return
 	var c := _tile_center(t)
-	draw_circle(c, 19, Color(0.62, 0.72, 0.92, 0.45))
-	draw_arc(c, 19, 0, TAU, 32, Color(0.85, 0.9, 1.0, 0.7), 2.0)
+	var r: float = game.TILE * 0.36
+	draw_circle(c, r, Color(0.62, 0.72, 0.92, 0.45))
+	draw_arc(c, r, 0, TAU, 32, Color(0.85, 0.9, 1.0, 0.7), 2.0)
 	var font := ThemeDB.fallback_font
-	_draw_centered_text(font, c + Vector2(0, 7), "I", 20, Color(0.9, 0.95, 1.0, 0.8))
+	_draw_centered_text(font, c + Vector2(0, game.TILE * 0.125), "I", int(game.TILE * 0.36), Color(0.9, 0.95, 1.0, 0.8))
 
 
 # Halusinasi (tier Gelisah): sosok palsu "?" — hilang saat diserang.
@@ -166,10 +173,11 @@ func _draw_hallucination() -> void:
 		return
 	var hp: Vector2i = game.hallucination["pos"]
 	var c := _tile_center(hp)
-	draw_circle(c, 19, Color(0.55, 0.45, 0.7, 0.55))
-	draw_arc(c, 19, 0, TAU, 32, Color(0.75, 0.65, 0.9, 0.6), 2.0)
+	var r: float = game.TILE * 0.36
+	draw_circle(c, r, Color(0.55, 0.45, 0.7, 0.55))
+	draw_arc(c, r, 0, TAU, 32, Color(0.75, 0.65, 0.9, 0.6), 2.0)
 	var font := ThemeDB.fallback_font
-	_draw_centered_text(font, c + Vector2(0, 7), "?", 20, Color(0.95, 0.95, 1.0))
+	_draw_centered_text(font, c + Vector2(0, game.TILE * 0.125), "?", int(game.TILE * 0.36), Color(0.95, 0.95, 1.0))
 
 
 # Sorotan target saat ability menunggu tap (tap target di papan).
@@ -180,7 +188,7 @@ func _draw_targeting() -> void:
 	if tid == "paper_dagger" or tid == "air_bullet":
 		for e in game.enemies:
 			if game.targeting_enemy_valid(e):
-				draw_arc(_tile_center(e["pos"]), 25, 0, TAU, 32, Color(0.95, 0.8, 0.3), 2.5)
+				draw_arc(_tile_center(e["pos"]), game.TILE * 0.39, 0, TAU, 32, Color(0.95, 0.8, 0.3), 2.5)
 	elif tid == "flaming_jump":
 		for t in game.flaming_jump_targets():
 			draw_rect(_tile_rect(t), Color(0.95, 0.6, 0.2), false, 2.0)
@@ -194,9 +202,10 @@ func _draw_targeting() -> void:
 
 func _draw_hp_bar(pos: Vector2, hp: int, max_hp: int) -> void:
 	var frac := clampf(float(maxi(hp, 0)) / float(max_hp), 0.0, 1.0)
-	draw_rect(Rect2(pos, Vector2(36, 5)), Color(0.05, 0.05, 0.07))
+	var w: float = game.TILE * 0.64
+	draw_rect(Rect2(pos, Vector2(w, 6)), Color(0.05, 0.05, 0.07))
 	var col := Color(0.85, 0.25, 0.2) if frac < 0.35 else Color(0.35, 0.8, 0.35)
-	draw_rect(Rect2(pos, Vector2(36 * frac, 5)), col)
+	draw_rect(Rect2(pos, Vector2(w * frac, 6)), col)
 
 
 func _draw_centered_text(font: Font, pos: Vector2, text: String, size: int, col: Color) -> void:
@@ -208,13 +217,19 @@ func _draw_centered_text(font: Font, pos: Vector2, text: String, size: int, col:
 func _draw_fog() -> void:
 	# Lima gumpalan kabut abu-abu yang bergerak pelan di atas papan
 	# (tiga dari Fase 1 + dua tambahan Fase 2 supaya lebih padat).
-	# Koordinat disesuaikan ke area papan portrait (x 24..696, y 210..658).
+	# Posisi dihitung dari BOARD_ORIGIN + GRID*TILE (fraksi area papan),
+	# jadi kabut mengikuti layout apa pun.
+	var ox: float = game.BOARD_ORIGIN.x
+	var oy: float = game.BOARD_ORIGIN.y
+	var bw := float(game.GRID_W * game.TILE)
+	var bh := float(game.GRID_H * game.TILE)
+	var t: float = game.TILE
 	var fogs := [
-		[Vector2(200.0 + 70.0 * sin(time * 0.21), 320.0 + 40.0 * cos(time * 0.17)), 130.0],
-		[Vector2(500.0 + 60.0 * cos(time * 0.15), 520.0 + 50.0 * sin(time * 0.19)), 150.0],
-		[Vector2(360.0 + 80.0 * sin(time * 0.11), 260.0 + 30.0 * cos(time * 0.13)), 110.0],
-		[Vector2(120.0 + 55.0 * cos(time * 0.13), 430.0 + 35.0 * sin(time * 0.16)), 120.0],
-		[Vector2(600.0 + 65.0 * sin(time * 0.17), 300.0 + 45.0 * cos(time * 0.12)), 135.0],
+		[Vector2(ox + bw * 0.28 + t * 1.1 * sin(time * 0.21), oy + bh * 0.24 + t * 0.6 * cos(time * 0.17)), t * 2.0],
+		[Vector2(ox + bw * 0.63 + t * 0.9 * cos(time * 0.15), oy + bh * 0.78 + t * 0.8 * sin(time * 0.19)), t * 2.3],
+		[Vector2(ox + bw * 0.45 + t * 1.25 * sin(time * 0.11), oy + bh * 0.13 + t * 0.5 * cos(time * 0.13)), t * 1.7],
+		[Vector2(ox + bw * 0.13 + t * 0.85 * cos(time * 0.13), oy + bh * 0.58 + t * 0.55 * sin(time * 0.16)), t * 1.9],
+		[Vector2(ox + bw * 0.76 + t * 1.0 * sin(time * 0.17), oy + bh * 0.28 + t * 0.7 * cos(time * 0.12)), t * 2.1],
 	]
 	for f in fogs:
 		draw_circle(f[0], f[1], Color(0.62, 0.62, 0.68, 0.05))
@@ -224,9 +239,9 @@ func _draw_fog() -> void:
 		draw_rect(Rect2(game.BOARD_ORIGIN,
 			Vector2(game.GRID_W * game.TILE, game.GRID_H * game.TILE)),
 			Color(0.62, 0.62, 0.68, 0.16))
-		draw_circle(Vector2(250.0 + 40.0 * sin(time * 0.13), 380.0), 190.0,
+		draw_circle(Vector2(ox + bw * 0.30 + t * 0.6 * sin(time * 0.13), oy + bh * 0.38), t * 3.0,
 			Color(0.68, 0.68, 0.74, 0.14))
-		draw_circle(Vector2(480.0 + 50.0 * cos(time * 0.11), 480.0), 210.0,
+		draw_circle(Vector2(ox + bw * 0.61 + t * 0.8 * cos(time * 0.11), oy + bh * 0.55), t * 3.3,
 			Color(0.68, 0.68, 0.74, 0.14))
 
 
@@ -237,7 +252,7 @@ func _draw_fog() -> void:
 
 func spawn_popup(tile: Vector2i, text: String, col: Color) -> void:
 	popups.append({
-		"pos": _tile_center(tile) + Vector2(0, -26),
+		"pos": _tile_center(tile) + Vector2(0, -game.TILE * 0.4),
 		"text": text,
 		"color": col,
 		"t": 0.0,
@@ -261,7 +276,7 @@ func _draw_popups() -> void:
 		col.a = frac
 		# Naik ~42 px/dtk selama hidupnya, lalu memudar.
 		var pos: Vector2 = p["pos"] + Vector2(0, -42.0 * float(p["t"]))
-		_draw_centered_text(font, pos + Vector2(0, 6), p["text"], 18, col)
+		_draw_centered_text(font, pos + Vector2(0, 6), p["text"], int(game.TILE * 0.31), col)
 
 
 func flash_tile(tile: Vector2i, col: Color) -> void:
@@ -286,7 +301,7 @@ func _draw_flash_at(t: Vector2i) -> void:
 	var frac := clampf(1.0 - float(f["t"]) / FLASH_TTL, 0.0, 1.0)
 	var col: Color = (f["color"] as Color).lerp(Color.WHITE, 0.7)
 	col.a = frac * 0.55
-	draw_circle(_tile_center(t), 20, col)
+	draw_circle(_tile_center(t), game.TILE * 0.31, col)
 
 
 func spawn_particles(tile: Vector2i, kind: String) -> void:

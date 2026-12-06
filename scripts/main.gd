@@ -1,7 +1,9 @@
 # Gray Fog — Phase 1, Stage 3 (progression: acting + ritual + drinking potions) — Godot 4.7, GDScript
 # ---------------------------------------------------------------------------
 # Turn-based grid game in the style of Stoneshard, Lord of the Mysteries theme.
-# Mobile-first: portrait 720x1280, ALL actions via buttons / taps.
+# Mobile-first: landscape 1280x720 (best played in landscape — on a portrait
+# phone the game letterboxes via stretch aspect "keep"). ALL actions via
+# buttons / taps.
 # Keyboard (V / Space / R) is only a bonus on the dungeon screen.
 #
 # Architecture (Phase 1):
@@ -84,18 +86,21 @@
 #   (under Xvfb) -- --screenshot-clear              -> cleared dungeon at
 #     Madness 35 (Uneasy "?" hallucination) + Leave Dungeon button
 #   (under Xvfb) -- --screenshot-victory            -> same, then Leave
-#     Dungeon: the VICTORY panel, centered in the 720 px viewport
+#     Dungeon: the VICTORY panel, centered in the 1280 px viewport
 #   (under Xvfb) -- --screenshot-popup              -> brew screen with the
 #     WARNING — DRINK POTION popup (digestion 50%, ritual incomplete)
 # ---------------------------------------------------------------------------
 
 extends Node2D
 
-# --- Board constants (portrait) --------------------------------------------
-const TILE := 56
+# --- Board constants (landscape 1280x720) ---------------------------------
+# Board: 12x8 tiles of 60 px = 720x480 at (16, 64), ends (736, 544).
+# Side panel right: x 752..1264. Ability strip bottom: y 552..712 (160 tall,
+# so the long S7 passive list + intent fit next to the ability grid).
+const TILE := 60
 const GRID_W := 12
 const GRID_H := 8
-const BOARD_ORIGIN := Vector2(24.0, 210.0)
+const BOARD_ORIGIN := Vector2(16.0, 64.0)
 
 # --- Player constants ------------------------------------------------------
 const PLAYER_MAX_HP := 20
@@ -205,7 +210,7 @@ var leave_button: Button
 var dungeon_info: Label
 var enemy_status: Label
 var mad_tier_label: Label
-var ability_panel: VBoxContainer
+var ability_panel: HBoxContainer
 var ability_grid: GridContainer
 var ability_buttons: Dictionary = {}  # ability_id -> Button
 var passive_label: Label
@@ -1968,7 +1973,21 @@ func _log(msg: String) -> void:
 	if log_lines.size() > 5:
 		log_lines.remove_at(0)
 	if log_label != null:
-		log_label.text = "\n".join(log_lines)
+		# Show only what fits the 100 px log box (4 visual lines at 15 px):
+		# an entry can wrap to 2 lines in the 512 px column, so trim by
+		# wrapped lines (newest last). The 5-entry history is kept; only
+		# the display is trimmed. (Without this, wrapped entries painted
+		# past the box and over the action buttons — Label clip_contents
+		# does not contain wrapped text.)
+		var shown: Array[String] = []
+		var lines := 0
+		for i in range(log_lines.size() - 1, -1, -1):
+			var entry_lines := maxi(1, int(ceil(float(log_lines[i].length()) / 65.0)))
+			if lines + entry_lines > 4 and not shown.is_empty():
+				break
+			shown.push_front(log_lines[i])
+			lines += entry_lines
+		log_label.text = "\n".join(shown)
 
 
 func _update_hud() -> void:
@@ -2123,8 +2142,13 @@ func _update_passive_labels() -> void:
 	if targeting != "":
 		targeting_label.visible = true
 		targeting_label.text = _targeting_hint(targeting) + " (Tap the button again to cancel.)"
+		# Landscape: the strip is only 160 px tall — hide the long passive
+		# list while a target is being picked so the intent + targeting
+		# hint (the lines that matter right now) always fit.
+		passive_label.visible = false
 	else:
 		targeting_label.visible = false
+		passive_label.visible = true
 
 
 func _make_bar(fill_color: Color) -> ProgressBar:
@@ -2149,8 +2173,8 @@ func _make_stat_label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	l.add_theme_font_size_override("font_size", 14)
-	l.add_theme_color_override("font_color", Color(0.75, 0.75, 0.82))
+	l.add_theme_font_size_override("font_size", 15)
+	l.add_theme_color_override("font_color", Color(0.82, 0.82, 0.88))
 	return l
 
 
@@ -2183,8 +2207,11 @@ func _make_label(text: String, size: int = 14,
 func _panel_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.04, 0.07, 1.0)
-	style.content_margin_left = 24
-	style.content_margin_right = 24
+	# Landscape: keep the content column centered at ~752 px wide
+	# ((1280 - 752) / 2 = 264 px side margins) so lines stay readable
+	# and buttons never stretch to 1200 px.
+	style.content_margin_left = 264
+	style.content_margin_right = 264
 	style.content_margin_top = 24
 	style.content_margin_bottom = 24
 	return style
@@ -2194,10 +2221,10 @@ func _panel_style() -> StyleBoxFlat:
 func _title_panel_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.04, 0.04, 0.07, 0.82)
-	style.content_margin_left = 24
-	style.content_margin_right = 24
-	style.content_margin_top = 24
-	style.content_margin_bottom = 24
+	style.content_margin_left = 264
+	style.content_margin_right = 264
+	style.content_margin_top = 12
+	style.content_margin_bottom = 12
 	return style
 
 
@@ -2214,15 +2241,22 @@ func _popup_style() -> StyleBoxFlat:
 	return style
 
 
-# A new screen: a full-screen PanelContainer + a VBox inside it.
+# A new screen: a full-screen PanelContainer + a vertical ScrollContainer +
+# a VBox inside it. The scroll wrapper guarantees nothing is ever clipped
+# on the 720 px-tall landscape viewport (long screens scroll instead).
 # Returns the VBox to fill with content.
 func _new_screen(sname: String) -> VBoxContainer:
 	var p := PanelContainer.new()
 	p.set_anchors_preset(Control.PRESET_FULL_RECT)
 	p.add_theme_stylebox_override("panel", _panel_style())
+	var scroll := ScrollContainer.new()
+	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	p.add_child(scroll)
 	var v := VBoxContainer.new()
+	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_theme_constant_override("separation", 12)
-	p.add_child(v)
+	scroll.add_child(v)
 	hud.add_child(p)
 	screens[sname] = p
 	p.visible = false
@@ -2244,11 +2278,14 @@ func _build_hud() -> void:
 	_build_popup_panel()
 
 
-# --- HUD dungeon (portrait) ------------------------------------------------
-# Title + turn (y=8) | 3 stat columns (y=40/60) | Madness tier (y=84)
-# contract info (y=116/150) | Board: BOARD_ORIGIN (24,210), 672x448, ends y=658.
-# Log (y=672) | action buttons (y=800) | enemy status (y=880) | footer (y=936)
-# Ability panel (y=968..1268): ability buttons + passive/intent/targeting labels.
+# --- HUD dungeon (landscape 1280x720) --------------------------------------
+# Top bar (y=8..56): title left, turn right.
+# Board: BOARD_ORIGIN (16,64), 720x480, ends (736,544).
+# Side panel (x=752..1264, y=64..544): 3 stat rows (label + bar each),
+# Madness tier, Spirit Vision buff, contract info, hint, log, action
+# buttons (GridContainer 3 cols x 2 rows, 48 px tall), enemy status, footer.
+# Ability strip (y=552..712, full width): header + ability grid (4 cols)
+# on the left, passive / intent / targeting labels in a 320 px column right.
 func _build_dungeon_hud() -> void:
 	dungeon_hud = Control.new()
 	dungeon_hud.name = "DungeonHUD"
@@ -2256,161 +2293,184 @@ func _build_dungeon_hud() -> void:
 	dungeon_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(dungeon_hud)
 
-	dungeon_title = _make_label("GRAY FOG", 20, Color(0.85, 0.85, 0.92))
-	dungeon_title.position = Vector2(16, 8)
-	dungeon_title.size = Vector2(520, 28)
+	dungeon_title = _make_label("GRAY FOG", 22, Color(0.88, 0.88, 0.94))
+	dungeon_title.position = Vector2(16, 10)
+	dungeon_title.size = Vector2(700, 32)
 	dungeon_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(dungeon_title)
 
-	turn_label = _make_label("Turn 1", 16, Color(0.75, 0.75, 0.82))
-	turn_label.position = Vector2(560, 12)
-	turn_label.size = Vector2(144, 24)
+	turn_label = _make_label("Turn 1", 16, Color(0.82, 0.82, 0.88))
+	turn_label.position = Vector2(1064, 12)
+	turn_label.size = Vector2(200, 28)
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dungeon_hud.add_child(turn_label)
 
-	# 3 stat columns: x = 16 / 252 / 488, width 220.
+	# Side panel: 3 stat rows (label over bar), x = 752, width 512.
 	var cols := [
-		["HP", 16, Color(0.75, 0.2, 0.2)],
-		["Spirituality", 252, Color(0.25, 0.45, 0.85)],
-		["Madness", 488, Color(0.6, 0.3, 0.75)],
+		["HP", Color(0.75, 0.2, 0.2)],
+		["Spirituality", Color(0.25, 0.45, 0.85)],
+		["Madness", Color(0.6, 0.3, 0.75)],
 	]
 	var bars: Array[ProgressBar] = []
+	var y := 64.0
 	for c in cols:
-		var b := _make_bar(c[2])
-		b.position = Vector2(int(c[1]), 60)
-		b.size = Vector2(220, 18)
+		var b := _make_bar(c[1])
+		b.position = Vector2(752, y + 20)
+		b.size = Vector2(512, 12)
 		dungeon_hud.add_child(b)
 		bars.append(b)
+		y += 34
 	# Stat labels (HP/SP/Madness values) — references kept for _update_hud.
 	# Explicit size: without a size, an autowrap label with no container wraps text
 	# per character (defect visible in the first dungeon screenshot).
 	hp_label = _make_stat_label("HP")
-	hp_label.position = Vector2(16, 40)
-	hp_label.size = Vector2(220, 24)
+	hp_label.position = Vector2(752, 64)
+	hp_label.size = Vector2(512, 20)
 	hp_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(hp_label)
 	sp_label = _make_stat_label("Spirituality")
-	sp_label.position = Vector2(252, 40)
-	sp_label.size = Vector2(220, 24)
+	sp_label.position = Vector2(752, 98)
+	sp_label.size = Vector2(512, 20)
 	sp_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(sp_label)
 	mad_label = _make_stat_label("Madness")
-	mad_label.position = Vector2(488, 40)
-	mad_label.size = Vector2(220, 24)
+	mad_label.position = Vector2(752, 132)
+	mad_label.size = Vector2(512, 20)
 	mad_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(mad_label)
 	hp_bar = bars[0]
 	sp_bar = bars[1]
 	mad_bar = bars[2]
 
+	# Madness tier below the Madness bar.
+	mad_tier_label = _make_label("", 14, Color(0.82, 0.68, 0.96))
+	mad_tier_label.position = Vector2(752, 166)
+	mad_tier_label.size = Vector2(512, 20)
+	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	dungeon_hud.add_child(mad_tier_label)
+
 	buff_label = _make_label("◉ Spirit Vision ACTIVE — next attack +3 damage",
-		14, Color(0.95, 0.8, 0.3))
-	buff_label.position = Vector2(16, 84)
-	buff_label.size = Vector2(460, 24)
+		15, Color(0.95, 0.8, 0.3))
+	buff_label.position = Vector2(752, 188)
+	buff_label.size = Vector2(512, 22)
 	buff_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	buff_label.visible = false
 	dungeon_hud.add_child(buff_label)
 
-	# Madness tier below the Madness bar (right column, aligned with the buff label).
-	mad_tier_label = _make_label("", 13, Color(0.78, 0.6, 0.95))
-	mad_tier_label.position = Vector2(488, 84)
-	mad_tier_label.size = Vector2(220, 24)
-	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dungeon_hud.add_child(mad_tier_label)
-
-	dungeon_info = _make_label("", 16, Color(0.75, 0.75, 0.82))
-	dungeon_info.position = Vector2(16, 116)
-	dungeon_info.size = Vector2(688, 28)
+	dungeon_info = _make_label("", 16, Color(0.82, 0.82, 0.88))
+	dungeon_info.position = Vector2(752, 214)
+	dungeon_info.size = Vector2(512, 40)
 	dungeon_hud.add_child(dungeon_info)
 
 	var hint := _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
-		14, Color(0.65, 0.65, 0.72))
-	hint.position = Vector2(16, 148)
-	hint.size = Vector2(688, 24)
+		15, Color(0.72, 0.72, 0.8))
+	hint.position = Vector2(752, 258)
+	hint.size = Vector2(512, 20)
 	dungeon_hud.add_child(hint)
 
-	log_label = _make_label("", 14, Color(0.65, 0.65, 0.72))
-	log_label.position = Vector2(16, 672)
-	log_label.size = Vector2(688, 108)
+	# Log: 100 px tall — at 15 px the line height is ~25 px, so 4 log lines
+	# fit with room to spare (an 80 px log clipped the 4th line into the
+	# action buttons when the hallucination line appeared).
+	log_label = _make_label("", 15, Color(0.72, 0.72, 0.8))
+	log_label.position = Vector2(752, 282)
+	log_label.size = Vector2(512, 100)
 	log_label.clip_contents = true  # never draw over the action row below
 	dungeon_hud.add_child(log_label)
 
-	# Action buttons (one row, 56 tall — touch-friendly).
-	var row := HBoxContainer.new()
-	row.position = Vector2(16, 800)
-	row.size = Vector2(688, 56)
-	row.add_theme_constant_override("separation", 12)
-	dungeon_hud.add_child(row)
+	# Action buttons (GridContainer 3 cols x 2 rows, 48 px tall).
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.position = Vector2(752, 390)
+	grid.size = Vector2(512, 104)
+	grid.add_theme_constant_override("h_separation", 8)
+	grid.add_theme_constant_override("v_separation", 8)
+	dungeon_hud.add_child(grid)
 
 	spirit_button = _make_button("Spirit Vision")
+	spirit_button.custom_minimum_size = Vector2(0, 48)
 	spirit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spirit_button.size_flags_stretch_ratio = 2.0
 	spirit_button.pressed.connect(_use_spirit_vision)
-	row.add_child(spirit_button)
+	grid.add_child(spirit_button)
 
 	wait_button = _make_button("Wait")
+	wait_button.custom_minimum_size = Vector2(0, 48)
 	wait_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	wait_button.pressed.connect(_player_wait)
-	row.add_child(wait_button)
+	grid.add_child(wait_button)
 
 	flee_button = _make_button("Flee")
+	flee_button.custom_minimum_size = Vector2(0, 48)
 	flee_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	flee_button.pressed.connect(_flee_dungeon)
-	row.add_child(flee_button)
+	grid.add_child(flee_button)
 
-	# Shown only once the dungeon is cleared (replaces Flee in the row —
+	# Shown only once the dungeon is cleared (replaces Flee in the grid —
 	# same visible count, so the layout does not shift).
 	leave_button = _make_button("Leave Dungeon")
+	leave_button.custom_minimum_size = Vector2(0, 48)
 	leave_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	leave_button.pressed.connect(_leave_dungeon)
 	leave_button.visible = false
-	row.add_child(leave_button)
+	grid.add_child(leave_button)
 
 	var restart_button := _make_button("Restart")
+	restart_button.custom_minimum_size = Vector2(0, 48)
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	restart_button.pressed.connect(start_game)
-	row.add_child(restart_button)
+	grid.add_child(restart_button)
 
 	mute_button_dungeon = _make_button("♪ ON")
+	mute_button_dungeon.custom_minimum_size = Vector2(0, 48)
 	mute_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mute_button_dungeon.pressed.connect(_on_toggle_mute)
-	row.add_child(mute_button_dungeon)
+	grid.add_child(mute_button_dungeon)
 
-	enemy_status = _make_label("Enemies: —", 14, Color(0.75, 0.75, 0.82))
-	enemy_status.position = Vector2(16, 880)
-	enemy_status.size = Vector2(688, 48)
+	enemy_status = _make_label("Enemies: —", 15, Color(0.82, 0.82, 0.88))
+	enemy_status.position = Vector2(752, 502)
+	enemy_status.size = Vector2(512, 24)
 	dungeon_hud.add_child(enemy_status)
 
 	var foot := _make_label("Spirit Vision: 3 Spirituality, +10 Madness, next attack +3 damage.",
-		13, Color(0.55, 0.55, 0.62))
-	foot.position = Vector2(16, 936)
-	foot.size = Vector2(688, 24)
+		13, Color(0.68, 0.68, 0.76))
+	foot.position = Vector2(752, 530)
+	foot.size = Vector2(512, 20)
 	dungeon_hud.add_child(foot)
 
-	# Ability panel (Stage 2): empty space below the footer (y=968..1268).
-	# Buttons min. 48 px tall, font 15 — only abilities matching the player's Sequence
-	# (and below) are built here.
-	ability_panel = VBoxContainer.new()
-	ability_panel.position = Vector2(16, 968)
-	ability_panel.size = Vector2(688, 300)
-	ability_panel.add_theme_constant_override("separation", 6)
+	# Ability strip (Stage 2): full-width strip below the board (y=552..712).
+	# Left: ABILITY header + grid (4 cols, 48 px buttons — all 7 S7 abilities
+	# fit in 2 rows). Right: passive / intent / targeting labels, 320 px.
+	ability_panel = HBoxContainer.new()
+	ability_panel.position = Vector2(16, 552)
+	ability_panel.size = Vector2(1248, 160)
+	ability_panel.add_theme_constant_override("separation", 16)
 	dungeon_hud.add_child(ability_panel)
 
-	ability_panel.add_child(_make_label("ABILITY", 13, Color(0.55, 0.55, 0.62)))
+	var left := VBoxContainer.new()
+	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left.add_theme_constant_override("separation", 4)
+	ability_panel.add_child(left)
+	left.add_child(_make_label("ABILITY", 14, Color(0.68, 0.68, 0.76)))
 	ability_grid = GridContainer.new()
-	ability_grid.columns = 3
+	ability_grid.columns = 4
 	ability_grid.add_theme_constant_override("h_separation", 8)
 	ability_grid.add_theme_constant_override("v_separation", 8)
-	ability_panel.add_child(ability_grid)
-	passive_label = _make_label("", 13, Color(0.68, 0.68, 0.76))
+	left.add_child(ability_grid)
+
+	var right := VBoxContainer.new()
+	right.custom_minimum_size = Vector2(320, 0)
+	right.add_theme_constant_override("separation", 2)
+	ability_panel.add_child(right)
+	passive_label = _make_label("", 13, Color(0.76, 0.76, 0.84))
 	passive_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	ability_panel.add_child(passive_label)
+	right.add_child(passive_label)
 	intent_label = _make_label("", 13, Color(0.95, 0.8, 0.3))
-	ability_panel.add_child(intent_label)
-	targeting_label = _make_label("", 14, Color(0.95, 0.8, 0.3))
+	intent_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(intent_label)
+	targeting_label = _make_label("", 13, Color(0.95, 0.8, 0.3))
+	targeting_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	targeting_label.visible = false
-	ability_panel.add_child(targeting_label)
+	right.add_child(targeting_label)
 
 
 # Rebuild the ability buttons for the player's current Sequence.
@@ -2428,7 +2488,7 @@ func _rebuild_ability_buttons() -> void:
 			continue  # the player's Sequence has not reached this ability yet
 		if bool(a.get("passive", false)):
 			continue
-		var b := _make_button("%s · %d SP" % [_ability_short_name(id), int(a["cost_sp"])], 15)
+		var b := _make_button("%s · %d SP" % [_ability_short_name(id), int(a["cost_sp"])], 14)
 		b.custom_minimum_size = Vector2(0, 48)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(_on_ability_button.bind(id))
@@ -2445,17 +2505,19 @@ func _build_title_screen() -> void:
 	var v := _new_screen("title")
 	# Semi-transparent panel so the title art shows through.
 	screens["title"].add_theme_stylebox_override("panel", _title_panel_style())
+	# Tighter spacing so all three buttons fit in the 720 px viewport.
+	v.add_theme_constant_override("separation", 4)
 
 	var t := _make_label("GRAY FOG", 36, Color(0.9, 0.9, 0.95), true)
 	v.add_child(t)
 	v.add_child(_make_label("Phase 2 — Seer, Sequence 9 · Fool Pathway",
-		16, Color(0.7, 0.7, 0.78), true))
+		16, Color(0.78, 0.78, 0.85), true))
 	v.add_child(_make_label(
 		"Tingen, Kingdom of Loen, 1349. You are a new member of the Nighthawks — a Sequence 9 Beyonder of the Seer Pathway.\n"
 		+ "Victims are found with their characteristics gone. Someone is harvesting Beyonders.\n\n"
 		+ "Take a contract, prepare supplies, enter the dungeon. Gather ingredients, brew potions, and advance in Sequence —\n"
 		+ "before the gray fog swallows your sanity.",
-		15, Color(0.82, 0.82, 0.88), true))
+		14, Color(0.88, 0.88, 0.93), true))
 	v.add_child(_make_label(
 		"HOW TO PLAY\n"
 		+ "• Tingen village: take a contract, buy supplies at the shop, brew potions.\n"
@@ -2465,7 +2527,9 @@ func _build_title_screen() -> void:
 		+ "• Divination in the village (1x per expedition) foretells the dungeon's contents before you depart.\n"
 		+ "• Win: defeat all enemies. Lose: HP runs out, or Madness hits 100 (losing control).\n"
 		+ "• Sefirah Castle: rest (Madness -30), visit an Anchor (-15), save the game.",
-		14, Color(0.68, 0.68, 0.76), true))
+		14, Color(0.76, 0.76, 0.84), true))
+	v.add_child(_make_label("Best played in landscape — rotate your phone for the full view.",
+		14, Color(0.82, 0.82, 0.88), true))
 
 	var start_button := _make_big_button("START")
 	start_button.pressed.connect(_on_new_game)
@@ -2479,7 +2543,7 @@ func _build_title_screen() -> void:
 	mute_button_title.pressed.connect(_on_toggle_mute)
 	v.add_child(mute_button_title)
 
-	title_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
+	title_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(title_msg)
 
 
@@ -2487,62 +2551,80 @@ func _build_title_screen() -> void:
 func _build_village_screen() -> void:
 	var v := _new_screen("village")
 
-	v.add_child(_make_label("TINGEN", 32, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("TINGEN", 34, Color(0.9, 0.9, 0.95), true))
 	v.add_child(_make_label("Village — Kingdom of Loen, 1349",
-		15, Color(0.7, 0.7, 0.78), true))
+		16, Color(0.78, 0.78, 0.85), true))
 
 	village_stats = _make_label("", 16)
 	v.add_child(village_stats)
 
+	# Two-column button grid (4 rows) so all seven actions fit in the
+	# 720 px viewport without scrolling the village hub.
+	var vgrid := GridContainer.new()
+	vgrid.columns = 2
+	vgrid.add_theme_constant_override("h_separation", 8)
+	vgrid.add_theme_constant_override("v_separation", 8)
+	v.add_child(vgrid)
+
 	var b_contracts := _make_big_button("Contract Board")
+	b_contracts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_contracts.pressed.connect(func() -> void: show_screen("contracts"))
-	v.add_child(b_contracts)
+	vgrid.add_child(b_contracts)
 
 	var b_shop := _make_big_button("Shop")
+	b_shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_shop.pressed.connect(func() -> void: show_screen("shop"))
-	v.add_child(b_shop)
+	vgrid.add_child(b_shop)
 
 	var b_brew := _make_big_button("Brew Workshop")
+	b_brew.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_brew.pressed.connect(func() -> void: show_screen("brew"))
-	v.add_child(b_brew)
+	vgrid.add_child(b_brew)
 
 	var b_inn := _make_big_button("Inn — Sleep (Restore HP/SP + Save)")
+	b_inn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_inn.pressed.connect(_on_sleep_inn)
-	v.add_child(b_inn)
+	vgrid.add_child(b_inn)
 
 	var b_sefirah := _make_big_button("Sefirah Castle")
+	b_sefirah.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_sefirah.pressed.connect(func() -> void: show_screen("sefirah"))
-	v.add_child(b_sefirah)
+	vgrid.add_child(b_sefirah)
 
 	var b_div := _make_big_button("Divination — Foretell the Expedition (1x)")
+	b_div.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_div.pressed.connect(_on_divination)
-	v.add_child(b_div)
+	vgrid.add_child(b_div)
 
 	var b_dungeon := _make_big_button("Depart: Dungeon")
+	b_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_dungeon.pressed.connect(_on_start_dungeon)
-	v.add_child(b_dungeon)
+	vgrid.add_child(b_dungeon)
 
-	village_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
+	village_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(village_msg)
 	v.add_child(_make_label("All actions via buttons / taps. Keyboard optional.",
-		13, Color(0.55, 0.55, 0.62), true))
+		14, Color(0.68, 0.68, 0.76), true))
 
 
 # --- Screen: Shop ----------------------------------------------------------
 func _build_shop_screen() -> void:
 	var v := _new_screen("shop")
-	v.add_child(_make_label("SHOP", 28, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("SHOP", 32, Color(0.9, 0.9, 0.95), true))
 	shop_gold = _make_label("", 16, Color(0.95, 0.8, 0.3), true)
 	v.add_child(shop_gold)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# Inside the outer screen ScrollContainer this one reports a 0 minimum
+	# height (it can always scroll), so pin a minimum or the rows collapse.
+	scroll.custom_minimum_size = Vector2(0, 220)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	shop_rows = VBoxContainer.new()
 	shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_rows.add_theme_constant_override("separation", 8)
 	scroll.add_child(shop_rows)
-	shop_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
+	shop_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(shop_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -2552,13 +2634,13 @@ func _build_shop_screen() -> void:
 # --- Screen: Contracts -----------------------------------------------------
 func _build_contracts_screen() -> void:
 	var v := _new_screen("contracts")
-	v.add_child(_make_label("CONTRACT BOARD", 28, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("CONTRACT BOARD", 32, Color(0.9, 0.9, 0.95), true))
 	v.add_child(_make_label("One active contract at a time. Taking a new contract replaces the old one.",
-		14, Color(0.7, 0.7, 0.78), true))
+		15, Color(0.78, 0.78, 0.85), true))
 	contracts_rows = VBoxContainer.new()
 	contracts_rows.add_theme_constant_override("separation", 16)
 	v.add_child(contracts_rows)
-	contracts_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
+	contracts_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(contracts_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -2568,17 +2650,19 @@ func _build_contracts_screen() -> void:
 # --- Screen: Brew ----------------------------------------------------------
 func _build_brew_screen() -> void:
 	var v := _new_screen("brew")
-	v.add_child(_make_label("BREW WORKSHOP", 28, Color(0.9, 0.9, 0.95), true))
+	# Tighter spacing so the DRINK + Back buttons fit in 720 px.
+	v.add_theme_constant_override("separation", 8)
+	v.add_child(_make_label("BREW WORKSHOP", 32, Color(0.9, 0.9, 0.95), true))
 	v.add_child(_make_label("Combine ingredients by recipe into a potion. Then drink the potion to advance in Sequence — once your digestion is 100% and your ritual is complete.",
-		14, Color(0.7, 0.7, 0.78), true))
-	brew_owned = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+		15, Color(0.78, 0.78, 0.85), true))
+	brew_owned = _make_label("", 16, Color(0.95, 0.8, 0.3), true)
 	v.add_child(brew_owned)
 	# Stage 3: progression panel — digestion + ritual + drinking a potion.
-	brew_digestion_label = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
+	brew_digestion_label = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
 	v.add_child(brew_digestion_label)
-	brew_ritual_label = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
+	brew_ritual_label = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
 	v.add_child(brew_ritual_label)
-	brew_drink_reqs = _make_label("", 14, Color(0.68, 0.68, 0.76), true)
+	brew_drink_reqs = _make_label("", 15, Color(0.76, 0.76, 0.84), true)
 	v.add_child(brew_drink_reqs)
 	brew_drink_button = _make_big_button("DRINK POTION")
 	brew_drink_button.pressed.connect(_on_drink_button_pressed)
@@ -2587,13 +2671,16 @@ func _build_brew_screen() -> void:
 	# so the DRINK + "Back to Village" buttons stay visible.
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	# See the shop screen: pin a minimum height or the rows collapse
+	# inside the outer screen ScrollContainer.
+	scroll.custom_minimum_size = Vector2(0, 150)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	v.add_child(scroll)
 	brew_rows = VBoxContainer.new()
 	brew_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brew_rows.add_theme_constant_override("separation", 16)
 	scroll.add_child(brew_rows)
-	brew_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
+	brew_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(brew_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -2603,11 +2690,11 @@ func _build_brew_screen() -> void:
 # --- Screen: Sefirah Castle -----------------------------------------------
 func _build_sefirah_screen() -> void:
 	var v := _new_screen("sefirah")
-	v.add_child(_make_label("SEFIRAH CASTLE", 28, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_label("SEFIRAH CASTLE", 32, Color(0.9, 0.9, 0.95), true))
 	v.add_child(_make_label(
 		"Above the gray fog, among the stars. An ancient castle only you can enter.\n"
 		+ "Here the fog cannot touch you — a place to rest and save.",
-		15, Color(0.82, 0.82, 0.88), true))
+		16, Color(0.82, 0.82, 0.88), true))
 	sefirah_stats = _make_label("", 16)
 	v.add_child(sefirah_stats)
 
@@ -2620,14 +2707,14 @@ func _build_sefirah_screen() -> void:
 	v.add_child(save_btn)
 
 	v.add_child(_make_label("Visit Anchor (Madness -15, choose one per visit):",
-		15, Color(0.82, 0.82, 0.88), true))
+		16, Color(0.82, 0.82, 0.88), true))
 	for a in GameData.ANCHORS:
 		var ab := _make_big_button("Visit: %s" % str(a["name"]))
 		ab.pressed.connect(_on_visit_anchor.bind(str(a["id"])))
 		sefirah_anchor_buttons.append(ab)
 		v.add_child(ab)
 
-	sefirah_msg = _make_label("", 14, Color(0.95, 0.8, 0.3), true)
+	sefirah_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(sefirah_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -2638,7 +2725,7 @@ func _build_sefirah_screen() -> void:
 func _build_end_panel() -> void:
 	# Centered via a full-rect CenterContainer: PRESET_CENTER on the panel
 	# itself mis-centers once the panel grows (its top-left lands at the
-	# viewport center and the right edge runs past 720 px). The container
+	# viewport center and the right edge runs past 1280 px). The container
 	# ignores mouse input, so taps still reach the board while hidden.
 	var end_center := CenterContainer.new()
 	end_center.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -2651,9 +2738,9 @@ func _build_end_panel() -> void:
 	vbox.add_theme_constant_override("separation", 10)
 	end_panel.add_child(vbox)
 
-	end_title = _make_label("", 32, Color(0.9, 0.9, 0.95), true)
+	end_title = _make_label("", 34, Color(0.9, 0.9, 0.95), true)
 	vbox.add_child(end_title)
-	end_text = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
+	end_text = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
 	vbox.add_child(end_text)
 	end_button = _make_big_button("Back to Village")
 	end_button.pressed.connect(_on_return_to_village)
@@ -2677,9 +2764,9 @@ func _build_popup_panel() -> void:
 	vbox.add_theme_constant_override("separation", 10)
 	popup_panel.add_child(vbox)
 
-	popup_title = _make_label("", 26, Color(0.9, 0.9, 0.95), true)
+	popup_title = _make_label("", 28, Color(0.9, 0.9, 0.95), true)
 	vbox.add_child(popup_title)
-	popup_text = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
+	popup_text = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
 	vbox.add_child(popup_text)
 	popup_primary = _make_big_button("CONTINUE")
 	popup_primary.pressed.connect(_on_popup_primary)
@@ -2884,11 +2971,11 @@ func _refresh_shop() -> void:
 		row.add_theme_constant_override("separation", 8)
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var nm := _make_label(str(it["name"]), 15)
+		var nm := _make_label(str(it["name"]), 16)
 		info.add_child(nm)
 		var pr := _make_label("Buy: %d gold  ·  Sell: %d gold  ·  Owned: %d" % [
 			int(it["buy"]), int(it["sell"]), save_state.get_item_count(id)],
-			13, Color(0.68, 0.68, 0.76))
+			14, Color(0.76, 0.76, 0.84))
 		info.add_child(pr)
 		row.add_child(info)
 		var buy_b := _make_button("BUY", 16)
@@ -2939,10 +3026,10 @@ func _refresh_contracts() -> void:
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 4)
 		box.add_child(_make_label(str(ct["name"]), 18, Color(0.9, 0.9, 0.95)))
-		box.add_child(_make_label(str(ct["desc"]), 14))
+		box.add_child(_make_label(str(ct["desc"]), 15))
 		box.add_child(_make_label("Reward: %d gold + %s" % [
 			int(ct["reward_gold"]), _items_text(ct["reward_items"])],
-			14, Color(0.95, 0.8, 0.3)))
+			15, Color(0.95, 0.8, 0.3)))
 		if id == active:
 			var on := _make_big_button("ACTIVE ✓ — You are running this contract")
 			on.disabled = true
@@ -3015,7 +3102,7 @@ func _refresh_brew() -> void:
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 4)
 		box.add_child(_make_label(str(r["name"]), 18, Color(0.9, 0.9, 0.95)))
-		box.add_child(_make_label(str(r["desc"]), 13, Color(0.68, 0.68, 0.76)))
+		box.add_child(_make_label(str(r["desc"]), 14, Color(0.76, 0.76, 0.84)))
 		var ings: Dictionary = r["ingredients"]
 		var lines: Array[String] = []
 		var complete := true
@@ -3026,7 +3113,7 @@ func _refresh_brew() -> void:
 				complete = false
 			var mark := "✓" if have >= need else "✗"
 			lines.append("%s %s %d/%d" % [mark, str(GameData.ITEMS[iid]["name"]), have, need])
-		box.add_child(_make_label("\n".join(lines), 14))
+		box.add_child(_make_label("\n".join(lines), 15))
 		var brew_b := _make_big_button("BREW")
 		brew_b.disabled = not complete
 		brew_b.pressed.connect(_brew_recipe.bind(rid))

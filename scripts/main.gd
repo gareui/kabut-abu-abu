@@ -77,6 +77,9 @@
 #   godot --headless --path . -- --autotest-manual-leave -> clear a dungeon,
 #     verify no auto-win (Leave Dungeon shown, player still moves), leave
 #     wins with exact reward + loot, second leave is a no-op
+#   godot --headless --path . -- --autotest-move-preview -> movement preview:
+#     S9 1-step ring, Body Control 2-step moves + exact move accounting,
+#     close on outside tap / tapping the player again
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
 #   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
 #   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
@@ -89,6 +92,8 @@
 #     Dungeon: the VICTORY panel, centered in the 1280 px viewport
 #   (under Xvfb) -- --screenshot-popup              -> brew screen with the
 #     WARNING — DRINK POTION popup (digestion 50%, ritual incomplete)
+#   (under Xvfb) -- --screenshot-move               -> S9 dungeon with the
+#     movement preview open (green tiles + step numbers)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -163,6 +168,8 @@ var flames: Dictionary = {}  # tile (Vector2i) -> remaining fire turns
 var illusion_tile := Vector2i(-1, -1)  # illusion tile (x < 0 = none)
 var illusion_turns := 0  # remaining illusion duration (turns)
 var moves_left := 1  # moves left this turn (2 with Body Control)
+var move_preview: Dictionary = {}  # tile (Vector2i) -> BFS distance (1 or 2 steps)
+var move_preview_on := false  # chess-like movement preview shown on the board
 var hallucination: Dictionary = {}  # {"pos": Vector2i} fake enemy (Uneasy tier)
 var danger_tiles: Array[Vector2i] = []  # positions of enemies about to attack (Danger Intuition)
 var loot_gold := 0  # gold looted in this dungeon (not yet synced)
@@ -208,6 +215,7 @@ var wait_button: Button
 var flee_button: Button
 var leave_button: Button
 var dungeon_info: Label
+var hint_label: Label  # side-panel hint; shows the preview instruction while the preview is on
 var enemy_status: Label
 var mad_tier_label: Label
 var ability_panel: HBoxContainer
@@ -273,7 +281,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -303,11 +311,11 @@ func _parse_args() -> void:
 				"autotest-abilities", "autotest-madness-tier", "autotest-loot",
 				"autotest-progression", "autotest-progression-fail",
 				"autotest-inheritance", "autotest-balance",
-				"autotest-manual-leave",
+				"autotest-manual-leave", "autotest-move-preview",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
-				"screenshot-popup"]:
+				"screenshot-popup", "screenshot-move"]:
 			autotest_mode = clean
 
 
@@ -503,6 +511,8 @@ func start_game() -> void:
 	flee_button.visible = true
 	# Reset Stage 2 combat state.
 	targeting = ""
+	move_preview = {}
+	move_preview_on = false
 	cooldowns = {}
 	once_used = {}
 	damage_transfer_active = false
@@ -636,6 +646,69 @@ func _step_toward(from: Vector2i, to: Vector2i) -> Vector2i:
 	return best
 
 
+# --- Movement preview (chess-like foreshadow) --------------------------------
+# BFS from the player, 8 directions, up to `moves_left` steps (1 normally,
+# 2 with Body Control). Walls, occupied tiles (enemies, the player) and the
+# hallucination "?" tile cannot be stepped on. Returns {tile: distance}.
+func _compute_move_preview() -> Dictionary:
+	var out := {}
+	var start: Vector2i = player["pos"]
+	var dist := {start: 0}
+	var queue: Array[Vector2i] = [start]
+	var i := 0
+	var max_steps := maxi(moves_left, 1)
+	var hallu := Vector2i(-1, -1)
+	if not hallucination.is_empty():
+		hallu = hallucination.get("pos", Vector2i(-1, -1))
+	while i < queue.size():
+		var cur: Vector2i = queue[i]
+		i += 1
+		var d := int(dist[cur])
+		if d >= max_steps:
+			continue
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				if dx == 0 and dy == 0:
+					continue
+				var nt := cur + Vector2i(dx, dy)
+				if not in_bounds(nt) or is_wall(nt) or dist.has(nt):
+					continue
+				if is_occupied(nt) or nt == hallu:
+					continue
+				dist[nt] = d + 1
+				out[nt] = d + 1
+				queue.append(nt)
+	return out
+
+
+# Open the preview (recomputed from the current position and moves left).
+func _open_move_preview() -> void:
+	move_preview = _compute_move_preview()
+	move_preview_on = true
+	_log("Move preview: up to %d tile%s — tap a highlighted tile to move. Tap your character again to close." % [maxi(moves_left, 1), "s" if moves_left > 1 else ""])
+	_update_hud()
+	board.queue_redraw()
+
+
+# Toggle the preview on/off. Tapping the player never costs a move.
+func _toggle_move_preview() -> void:
+	if move_preview_on:
+		_close_move_preview()
+	else:
+		_open_move_preview()
+
+
+# Close the preview (no-op when already closed). Called when the turn ends,
+# the player flees / wins / loses, a new dungeon starts, or an ability is used.
+func _close_move_preview() -> void:
+	if not move_preview_on:
+		return
+	move_preview = {}
+	move_preview_on = false
+	_update_hud()
+	board.queue_redraw()
+
+
 # --- Input -----------------------------------------------------------------
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -675,15 +748,36 @@ func _mouse_to_tile() -> Vector2i:
 
 
 func _on_board_click() -> void:
+	_handle_board_tap(_mouse_to_tile())
+
+
+# Board tap routing — also called directly by the move-preview autotest,
+# so tests exercise the exact path a real click takes: targeting first,
+# then the movement preview (toggle / preview move), then the usual
+# hallucination / attack / wall / move handling.
+func _handle_board_tap(t: Vector2i) -> void:
 	if screen != "dungeon" or phase != "player":
 		return
-	var t := _mouse_to_tile()
 	if t.x < 0:
 		return
 	# Ability waiting for a target: the tap is routed to that ability first.
 	if targeting != "":
 		_handle_targeting_click(t)
 		return
+	# Tap the player: toggle the chess-like movement preview (free action,
+	# costs no move and never ends the turn).
+	if t == player["pos"]:
+		_toggle_move_preview()
+		return
+	# Preview open: a highlighted tile is a move (exact move cost); any
+	# other tile closes the preview and is handled normally below.
+	if move_preview_on:
+		if move_preview.has(t):
+			var cost := int(move_preview[t])
+			_close_move_preview()
+			_player_move(t, cost)
+			return
+		_close_move_preview()
 	# Hallucination (Madness 30-59): a fake figure — vanishes when attacked.
 	if not hallucination.is_empty() and hallucination.get("pos") == t:
 		if adjacent(player["pos"], t):
@@ -716,7 +810,10 @@ func _on_board_click() -> void:
 # --- Player actions -----------------------------------------------------------
 # Body Control (Clown S8): the first move does not end the turn —
 # the player may move 2x per turn.
-func _player_move(t: Vector2i) -> void:
+# Move the player to `t`, spending `cost` moves (1 for a normal tap,
+# 1 or 2 for a preview-tap step). The turn ends once no moves remain;
+# with Body Control a move is left over, so the turn continues.
+func _player_move(t: Vector2i, cost: int = 1) -> void:
 	if phase != "player":
 		return
 	if _maybe_whisper_hijack():
@@ -725,9 +822,9 @@ func _player_move(t: Vector2i) -> void:
 	_fx_dust(t)
 	_sfx("step")
 	_log("You move.")
-	if _has_body_control() and moves_left > 1:
-		moves_left -= 1
-		_log("Body Control: you can still move 1 more tile.")
+	moves_left = maxi(moves_left - cost, 0)
+	if moves_left > 0 and _has_body_control():
+		_log("Body Control: you can still move %d more tile%s." % [moves_left, "s" if moves_left > 1 else ""])
 		_update_hud()
 		board.queue_redraw()
 		return
@@ -887,6 +984,7 @@ func _apply_ability_madness(base: int) -> int:
 func _on_ability_button(ability_id: String) -> void:
 	if phase != "player":
 		return
+	_close_move_preview()  # any ability press closes the preview
 	if targeting == ability_id:
 		targeting = ""
 		_log("Cancelled.")
@@ -1282,6 +1380,7 @@ func _player_wait() -> void:
 func _flee_dungeon() -> void:
 	if phase == "over":
 		return
+	_close_move_preview()
 	var lt := _loot_text()
 	_sync_combat_to_state()
 	save_state.save()
@@ -1296,6 +1395,7 @@ func _flee_dungeon() -> void:
 func _end_player_turn() -> void:
 	if phase != "player":
 		return
+	_close_move_preview()
 	# Stage 3 (Clown): turn ends with HP <25% without fleeing.
 	_on_clown_turn_ended()
 	_update_hud()
@@ -1377,6 +1477,7 @@ func _enemy_act(e: Dictionary) -> void:
 
 
 func _start_player_turn() -> void:
+	_close_move_preview()
 	turn += 1
 	player["sp"] = mini(player["sp"] + SP_REGEN, PLAYER_MAX_SP)
 	# Ability cooldowns decrease by 1 each turn.
@@ -1463,6 +1564,7 @@ func _leave_dungeon() -> void:
 
 
 func _win() -> void:
+	_close_move_preview()
 	phase = "over"
 	end_reason = "win"
 	leave_button.visible = false
@@ -1502,6 +1604,7 @@ func _win() -> void:
 
 
 func _lose(kind: String) -> void:
+	_close_move_preview()
 	phase = "over"
 	end_reason = kind
 	leave_button.visible = false
@@ -2008,6 +2111,16 @@ func _update_hud() -> void:
 		var tier_descs := ["no effect", "hallucinations appear", "whispers scramble actions",
 			"thick fog · abilities +5 Madness", "losing control"]
 		mad_tier_label.text = "%s — %s" % [_madness_tier_name(mad), tier_descs[_madness_tier_index(mad)]]
+	# Side-panel hint: while the movement preview is open it shows the
+	# preview instruction instead of the default move/attack hint.
+	if hint_label != null:
+		if move_preview_on:
+			hint_label.text = "Move preview: tap a highlighted tile (up to %d tile%s)." % [
+				maxi(moves_left, 1), "s" if moves_left > 1 else ""]
+			hint_label.add_theme_color_override("font_color", Color(0.55, 0.95, 0.6))
+		else:
+			hint_label.text = "Tap an adjacent tile to move, tap an enemy to attack."
+			hint_label.add_theme_color_override("font_color", Color(0.72, 0.72, 0.8))
 	if _has_body_control():
 		turn_label.text = "Turn %d · moves x%d" % [turn, moves_left]
 	else:
@@ -2363,11 +2476,12 @@ func _build_dungeon_hud() -> void:
 	dungeon_info.size = Vector2(512, 40)
 	dungeon_hud.add_child(dungeon_info)
 
-	var hint := _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
+	hint_label = _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
 		15, Color(0.72, 0.72, 0.8))
-	hint.position = Vector2(752, 258)
-	hint.size = Vector2(512, 20)
-	dungeon_hud.add_child(hint)
+	hint_label.position = Vector2(752, 258)
+	hint_label.size = Vector2(512, 20)
+	hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	dungeon_hud.add_child(hint_label)
 
 	# Log: 100 px tall — at 15 px the line height is ~25 px, so 4 log lines
 	# fit with room to spare (an 80 px log clipped the 4th line into the
@@ -3297,6 +3411,19 @@ func _take_screenshot() -> void:
 		_brew_recipe("potion_s8")
 		show_screen("brew")
 		_on_drink_button_pressed()
+	elif autotest_mode == "screenshot-move":
+		# S9 dungeon with the movement preview open (one enemy moved 2 tiles
+		# from the player for context, clear of the preview ring) — green
+		# tiles + step numbers on the board, preview hint in the side panel.
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		var foe = enemies[0]
+		var spot := _find_free_tile_near(2)
+		if spot.x >= 0:
+			foe["pos"] = spot
+		_open_move_preview()
+		_update_hud()
+		board.queue_redraw()
 	else:
 		if autotest_mode == "screenshot-abilities":
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
@@ -3338,6 +3465,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-victory.png"
 	elif autotest_mode == "screenshot-popup":
 		path = "/tmp/lotm-shot-popup.png"
+	elif autotest_mode == "screenshot-move":
+		path = "/tmp/lotm-shot-move.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -3362,6 +3491,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-manual-leave":
 		await _autotest_manual_leave()
+		return
+
+	if autotest_mode == "autotest-move-preview":
+		await _autotest_move_preview()
 		return
 
 	if autotest_mode == "autotest-shop":
@@ -4220,4 +4353,194 @@ func _autotest_manual_leave() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-manual-leave: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+# --- Movement-preview autotest ------------------------------------------------
+# (a) S9 (no Body Control): preview == exactly the 1-step ring (8 neighbours
+# minus walls / occupied / hallucination). (b) Tap a preview tile: the player
+# moves and the turn ends. (c) Body Control (S8): the preview reaches 2
+# steps; a 2-step tap spends both moves (turn ends), a 1-step tap leaves
+# 1 move and the turn continues. (d) A tap on the player toggles the preview
+# off, and a tap outside the preview closes it — neither moves the player
+# nor ends the turn. Every tap goes through _handle_board_tap — the same
+# function real clicks use.
+func _autotest_move_enemies_far() -> void:
+	# Park every enemy on the farthest reachable floor tiles so the enemy
+	# phase can never reach the player during this test.
+	var reach := _reachable_floor_tiles(player["pos"])
+	reach.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return chebyshev(player["pos"], a) > chebyshev(player["pos"], b))
+	var taken: Array[Vector2i] = [player["pos"]]
+	for e in enemies:
+		for t in reach:
+			if taken.has(t):
+				continue
+			e["pos"] = t
+			taken.append(t)
+			break
+
+
+func _autotest_move_preview() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0  # Calm tier: no whisper hijack can eat a move
+	_update_hud()
+	_autotest_move_enemies_far()
+
+	# --- (a) S9 preview == 1-step ring ---
+	_open_move_preview()
+	var p: Vector2i = player["pos"]
+	var expected1: Array[Vector2i] = []
+	for dx in [-1, 0, 1]:
+		for dy in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var t := p + Vector2i(dx, dy)
+			if not in_bounds(t) or is_wall(t) or is_occupied(t):
+				continue
+			if not hallucination.is_empty() and hallucination.get("pos") == t:
+				continue
+			expected1.append(t)
+	if move_preview.size() != expected1.size():
+		fails.append("(a) preview size=%d, expected 1-step ring size=%d" % [move_preview.size(), expected1.size()])
+	for t in expected1:
+		if not move_preview.has(t) or int(move_preview[t]) != 1:
+			fails.append("(a) preview missing/wrong distance for %s" % str(t))
+	for t in move_preview.keys():
+		if chebyshev(p, t) != 1:
+			fails.append("(a) preview tile %s is not at distance 1" % str(t))
+	if not move_preview_on:
+		fails.append("(a) preview flag off after opening")
+	if expected1.is_empty():
+		fails.append("(a) no free neighbour tile to test with")
+
+	# --- (b) tap a preview tile: move + turn ends ---
+	if not expected1.is_empty():
+		var dest: Vector2i = expected1[0]
+		var turn_before := turn
+		_handle_board_tap(dest)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if player["pos"] != dest:
+			fails.append("(b) player did not move to %s (at %s)" % [str(dest), str(player["pos"])])
+		if turn == turn_before:
+			fails.append("(b) turn did not end after a 1-step move (turn=%d)" % turn)
+		if phase != "player":
+			fails.append("(b) phase=%s after the move (expected player, new turn)" % phase)
+		if move_preview_on:
+			fails.append("(b) preview still open after moving")
+
+	# --- (c) Body Control (S8): 2-step preview + exact move accounting ---
+	save_state.data["sequence"] = 8
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	_open_move_preview()
+	p = player["pos"]
+	var has_d2 := false
+	var d2 := Vector2i(-1, -1)
+	for t in move_preview.keys():
+		var dd := int(move_preview[t])
+		if dd > 2:
+			fails.append("(c) preview tile %s at distance %d (max 2)" % [str(t), dd])
+		if dd == 2:
+			has_d2 = true
+			if d2.x < 0:
+				d2 = t
+	if not has_d2:
+		fails.append("(c) Body Control preview has no 2-step tile")
+	for dx in [-1, 0, 1]:
+		for dy in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var t := p + Vector2i(dx, dy)
+			if not in_bounds(t) or is_wall(t) or is_occupied(t):
+				continue
+			if not move_preview.has(t) or int(move_preview[t]) != 1:
+				fails.append("(c) 1-step tile %s missing/wrong in Body Control preview" % str(t))
+	if d2.x >= 0:
+		# 2-step tap: both moves spent, turn ends.
+		var turn_c1 := turn
+		_handle_board_tap(d2)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if player["pos"] != d2:
+			fails.append("(c) 2-step preview tap did not move the player to %s" % str(d2))
+		if turn == turn_c1:
+			fails.append("(c) turn did not end after spending 2 moves (turn=%d)" % turn)
+		if phase != "player":
+			fails.append("(c) phase=%s after a 2-step move (expected player, new turn)" % phase)
+		if move_preview_on:
+			fails.append("(c) preview still open after a 2-step move")
+		# Next turn: 1-step tap leaves 1 move, turn continues.
+		_open_move_preview()
+		var d1 := Vector2i(-1, -1)
+		for t in move_preview.keys():
+			if int(move_preview[t]) == 1:
+				d1 = t
+				break
+		if d1.x < 0:
+			fails.append("(c) no 1-step tile in the preview on the new turn")
+		else:
+			var turn_c2 := turn
+			_handle_board_tap(d1)
+			await get_tree().process_frame
+			if player["pos"] != d1:
+				fails.append("(c) 1-step preview tap did not move the player to %s" % str(d1))
+			if moves_left != 1:
+				fails.append("(c) moves_left=%d after a 1-step Body Control move (expected 1)" % moves_left)
+			if turn != turn_c2:
+				fails.append("(c) turn ended after a 1-step Body Control move (turn=%d)" % turn)
+			if phase != "player":
+				fails.append("(c) phase=%s after a 1-step Body Control move (expected player)" % phase)
+			if move_preview_on:
+				fails.append("(c) preview still open after a 1-step move")
+
+	# --- (d) toggle via taps on the player, and an outside tap, close it ---
+	# If the (c) 1-step move left us mid-turn, wait it out so these checks
+	# run on a clean turn.
+	if phase == "player" and moves_left > 0 and not move_preview_on:
+		_player_wait()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	player["madness"] = 0
+	_update_hud()
+	var pos_d: Vector2i = player["pos"]
+	var turn_d := turn
+	# Toggle on by tapping the player, off by tapping the player again.
+	_handle_board_tap(pos_d)
+	if not move_preview_on:
+		fails.append("(d) tapping the player did not open the preview")
+	_handle_board_tap(pos_d)
+	if move_preview_on:
+		fails.append("(d) tapping the player again did not close the preview")
+	if player["pos"] != pos_d or turn != turn_d:
+		fails.append("(d) toggling the preview moved the player or ended the turn")
+	# Re-open, then tap a floor tile outside the preview.
+	_open_move_preview()
+	var far := Vector2i(-1, -1)
+	for t in _reachable_floor_tiles(player["pos"]):
+		if t == player["pos"] or move_preview.has(t) or is_occupied(t):
+			continue
+		far = t
+		break
+	if far.x < 0:
+		fails.append("(d) no floor tile outside the preview to tap")
+	else:
+		_handle_board_tap(far)
+		if move_preview_on:
+			fails.append("(d) tap outside the preview did not close it")
+		if player["pos"] != pos_d:
+			fails.append("(d) tap outside the preview moved the player")
+		if turn != turn_d:
+			fails.append("(d) tap outside the preview ended the turn")
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-move-preview: PASS - S9 1-step ring exact; preview tap moves + ends turn; Body Control 2-step tap spends both moves, 1-step tap leaves 1 move; player tap toggles, outside tap closes.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-move-preview: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)

@@ -43,7 +43,8 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
 
 | Action | How |
 |---|---|
-| Move (1 tile, 8 directions) | Tap an empty tile next to the player |
+| Move (1 tile, 8 directions) | Tap an empty tile next to the player — or tap your character to preview every reachable tile, then tap a highlighted tile |
+| Movement preview (chess-like) | Tap your character: reachable tiles light up green with the step count (1, or up to 2 with Body Control at Clown S8+); tap a highlighted tile to move there (a 2-tile move spends both moves). Tap your character again — or any other tile — to close the preview. |
 | Melee attack | Tap an adjacent enemy |
 | Spirit Vision | "Spirit Vision" button (or V) |
 | Ability (per Sequence) | Ability panel below the board — tap a button, then tap a target |

@@ -31,6 +31,7 @@ func _draw() -> void:
 	if game == null:
 		return
 	_draw_floor_and_walls()
+	_draw_move_preview()
 	_draw_torches()
 	_draw_flames()
 	_draw_illusion()
@@ -65,6 +66,21 @@ func _draw_floor_and_walls() -> void:
 			else:
 				var shade := 0.11 if (x + y) % 2 == 0 else 0.095
 				draw_rect(r, Color(shade, shade, shade + 0.03))
+
+
+# Movement preview (chess-like foreshadow): green fill + border + step
+# number on every tile the player can reach this turn (from main.gd).
+func _draw_move_preview() -> void:
+	if game.phase != "player" or not game.move_preview_on:
+		return
+	var font := ThemeDB.fallback_font
+	var size := int(game.TILE * 0.35)
+	for t in game.move_preview.keys():
+		var r := _tile_rect(t)
+		draw_rect(r, Color(0.35, 0.85, 0.45, 0.25))
+		draw_rect(r, Color(0.55, 0.95, 0.6), false, 2.0)
+		_draw_centered_text(font, _tile_center(t) + Vector2(0, game.TILE * 0.12),
+			str(int(game.move_preview[t])), size, Color(0.9, 1.0, 0.9))
 
 
 func _draw_hover() -> void:

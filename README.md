@@ -616,6 +616,130 @@ Dokumen otoritas: `../redesign-manusia-biasa/DESIGN.md` §6, §8
   tanpa overlap/teks terpotong. Rasa boss di HP Klein TIDAK
   terverifikasi headless.
 
+## Ronde E — Hit-Pause + Gating Giliran (8 Dec 2026, tag `round-e`)
+
+Dokumen otoritas: `../redesign-manusia-biasa/DESIGN.md` §5.4, §8
+(Keputusan 15; ronde TERAKHIR paket A–E). Keluhan asal Klein:
+"saat musuh terkena serangan kan otomatis giliran saya habis untuk
+menyerang saya mau ada jeda dulu sampai musuh kena serang dan ada
+animasi impact sesuai serangannya, baru lanjut giliran selanjutnya,
+kan yang sekarang musuh kena serang tau tau langsung pindah tempat.
+Saya kira pake skill figurine." — investigasi §5.4.1 membuktikan
+BUKAN figurine: Paper Figurine tidak pernah memindahkan musuh, ia
+memindahkan PEMAIN saat diserang. Penyebab sebenarnya: (1) serangan
+pemain = damage instan + giliran berakhir sinkron, tebasan hanya
+visual yang tidak di-await; (2) musuh pindah instan tanpa animasi
+(hanya timer 0,3 dtk antar musuh di `_enemy_phase`).
+
+- **Gating giliran + hit-pause 0,10 dtk:** executor serangan
+  pemain/musuh menjadi async — damage diterapkan → proyektil/
+  tebasan berjalan (durasi yang sudah ada: Air Bullet 0,28 dtk /
+  Paper Dagger 0,32 dtk / Fireball 0,36 dtk / slash 0,30 dtk) →
+  IMPACT (flash + squash + partikel + popup, `_fx_hit` yang sudah
+  ada) → **hit-pause 0,10 dtk** (dunia membeku, HUD tetap responsif)
+  → BARU `_end_player_turn()` / giliran berikut. Total jeda per
+  jenis serangan ~0,38–0,46 dtk. Berlaku untuk SEMUA serangan
+  pemain yang memberi damage: melee senjata, Paper Dagger, Air
+  Bullet, Flame Controlling (bola api + hit-pause, tanpa damage
+  langsung), Thorn Snare (Benih Panen: hit-pause saja, tanpa
+  proyektil/tebasan). Serangan yang meleset / dodge / figurine =
+  TANPA hit-pause, langsung lanjut. Durasi 0,10 dtk titik awal —
+  hanya tuning playtest Klein yang boleh mengubahnya.
+- **Input diblokir selama rangkaian:** `_combat_input_blocked()`
+  = `_battle_walk_busy() or _combat_seq_busy` — 9 situs guard
+  dungeon dialihkan ke sana (tap papan, gerak, reload, Spirit
+  Vision, tombol ability/charm, wait, panel admin). Bandage/
+  sedative hanya diblokir saat `_combat_seq_busy` (perilaku saat
+  jalan kaki dipertahankan seperti sebelumnya).
+- **Gerakan musuh dianimasikan:** langkah 1 tile memakai animasi
+  jalan yang sama dengan pemain (0,17 dtk/tile, smoothstep, tanpa
+  dash — musuh tidak berlari). Posisi logika tetap pindah seketika
+  (aturan tidak berubah); yang dianimasikan hanya posisi render —
+  pola yang sama persis dengan battle walk pemain. Serangan musuh
+  juga memakai urutan yang sama (tebasan → impact → hit-pause
+  0,10 dtk) sebelum giliran pemain dimulai. Flag
+  `_enemy_hit_connected` hanya diset di jalur damage yang
+  benar-benar mengenai (figurine / Damage Transfer / parry-ke-nol /
+  debuff-ke-nol = tidak ada hit-pause).
+- **Lompatan figurine dianimasikan:** saat figurine menyelamatkan
+  pemain, perpindahan ke tile aman memakai **dash emas 0,09
+  dtk/tile** (jejak emas, sama seperti dash pemain, 1 partikel emas
+  per frame) + log yang sudah ada. Dash memakai mesin battle walk
+  dengan mode silent (tanpa log, tanpa `battle_walk_count`, tanpa
+  `_end_player_turn`). Tidak ada lagi token yang "menghilang lalu
+  muncul".
+- **Mode autotest (`fast`) melewati semua tunggu** (instan, seperti
+  battle walk) — hit-pause adalah feel, bukan logika. `_enemy_act`
+  tetap bisa dipanggil sinkron di fast mode (semua await baru di
+  dalam guard `if not fast:`), jadi semua pemanggil langsung di
+  autotest ronde C/D tidak berubah.
+- **TIDAK DIUBAH (konsisten dengan Ronde UI):** jalan kaki pemain
+  0,60–2,00 dtk dan idle statis. Tidak ada sprite baru — reuse
+  slash/proyektil/flash/squash/partikel yang sudah ada.
+- **Di luar cakupan, tetap instan (sengaja):** langkah
+  `_gunshot_noise`, langkah kabur ilusi Brigand, goat charge
+  (2 tile), shadow pounce — itu gerakan skill/reaksi, bukan langkah
+  1 tile fase musuh yang dicakup desain. Revolver tidak punya
+  proyektil di kode (hanya slash) — FX wait menutupi slash-nya,
+  ~0,40 dtk total sesuai tabel desain; tidak ada proyektil baru.
+- **Autotest baru `--autotest-hit-pause`** (8 seksi): (0) konstanta
+  0,10 / 0,17 / 0,09; (1) melee S9 5 dmg + giliran berakhir tepat
+  sekali, tanpa busy tersisa; (2) miss Buta ter-seed (seed 42,
+  roll pertama 0,1147 < 0,50) tanpa damage tapi giliran tetap
+  berakhir; (3) Air Bullet S7 8 dmg membunuh lewat UI asli; (4)
+  Paper Dagger S8 6 dmg lewat UI asli; (5) Flame Controlling
+  menyalakan tile; (6) jalan musuh force-animated — posisi logika
+  pindah seketika, render di antara tile di tengah jalan, frame
+  idle saat tiba; (7) dash emas figurine force-animated — pemain
+  pindah 1 tile seketika, dur 0,09, gold + silent, render di antara
+  tile di tengah dash, selesai tanpa giliran maju dan tanpa
+  `battle_walk_count`; (8) flag hit musuh hanya diset oleh hit
+  yang mengenai.
+- **Tindak lanjut flaky `autotest-sewer` langkah (6) (dari Ronde
+  D):** mekanisme paling mungkin: `_autotest_kill_target` memakai
+  Spirit Vision sebelum SETIAP serangan (+10 Madness tiap kali:
+  1 tikus + 2 squid + 3 wraith = +60 dari vision saja, ditambah
+  serangan jiwa Wraith); di atas Madness 60 helper menolak Spirit
+  Vision, Wraith tersembunyi di luar jendela reveal 1 gilirannya,
+  loop bunuh berputar 40 iterasi tanpa damage. Pengerasan (setup
+  tes SAJA — asersi TIDAK diubah): langkah (6) memberi 4 sedative
+  di samping 3 bandage yang sudah ada (cabang sedative sudah ada
+  di `_autotest_kill_target`; 4 sedative = −40 Madness, menjaga
+  Madness di bawah 60 sepanjang clear). Kini PASS 15/15 (sebelumnya
+  15/15 di base — flake-nya memang jarang).
+- **Flake lain yang ditemukan & diperbaiki ronde ini (setup tes
+  SAJA — asersi TIDAK diubah, TIDAK dilonggarkan):**
+  `autotest-status-effects` (c2) gagal 1× di sweep ("no free tile
+  adjacent to the burning enemy for the melee kill"): pencarian
+  cluster tile hanya memeriksa 5 offset skenario, bukan 6 tetangga
+  lain untuk pemain — d0 di sudut/saku tidak punya tempat berdiri
+  untuk melee kill. Perbaikan: cluster juga harus punya 1 tile
+  bebas di samping d0 untuk pemain. Kini PASS 10/10 (sebelum
+  perbaikan: 5/5 di ronde-e, 6/6 di base `aa802ae` — flake
+  intermiten, bukan regresi).
+- **Perbaikan selama ronde ini (bukan desain, tapi perlu dicatat):**
+  tiga parse error `var t := player["pos"] + ...` (type inference
+  gagal karena Dictionary = Variant) membuat `main.gd` gagal
+  dimuat — game duduk diam di title screen tanpa autotest jalan
+  (tertangkap lewat kepala log, bukan ekornya). Diperbaiki dengan
+  tipe eksplisit `Vector2i`. Lalu: screenshot (b)/(c) pertama
+  menangkap frac 0,99/1,00 — 1 frame Xvfb yang lambat sudah
+  menyelesaikan jalan 0,17 dtk / dash 0,09 dtk sebelum capture.
+  Perbaikan: `_process` membekukan update real-time saat hook
+  force-animated aktif di fast mode (animasi hanya maju lewat
+  stepping manual) — frac kini 0,47 / 0,44.
+- **Verification:** check-only 0 error semua script (main/board/
+  data/state/story/dialogue/ui_theme); **40/40 autotest PASS**
+  (sweep penuh, termasuk `--autotest-hit-pause` baru); screenshot
+  Xvfb 1280×720 dibaca langsung: `screenshot-round-e` (a) frame
+  impact — tebasan merah + popup "5" + Brigand HP 8→3; (b) tikus
+  di tengah jalan (frac 0,47, token di antara tile); (c) dash emas
+  figurine — pemain di antara tile + kotak emas + log "The paper
+  figurine takes your place! … you slip away." + popup "MISS" —
+  tanpa overlap/teks terpotong. Rasa hit-pause / gerak musuh di HP
+  Klein TIDAK terverifikasi headless — durasi 0,10 dtk hanya bisa
+  dinilai lewat playtest.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

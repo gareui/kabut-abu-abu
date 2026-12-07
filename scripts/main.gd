@@ -136,6 +136,12 @@
 #     exactly once after), 1-tile tap = walk (no trail/freeze, Body
 #     Control keeps the turn), input blocked mid-walk, wading = walk,
 #     Flaming Jump untouched
+#   godot --headless --path . -- --autotest-hit-pause    -> Ronde E
+#     (DESIGN §5.4): hit-pause 0,10 dtk + gating giliran (serangan
+#     menunggu impact lalu hit-pause; miss/dodge/figurine tanpa
+#     hit-pause, langsung lanjut), jalan musuh 0,17 dtk/tile, dash emas
+#     figurine 0,09 dtk/tile; fast = semua tunggu dilewati (logika
+#     tidak berubah); screenshot-round-e = 3 frame Xvfb-nya
 #   (under Xvfb) -- --screenshot-admin               -> admin panel on the
 #     title screen + S7 dungeon HUD after the switch (8 icons + TESTER badge)
 #   (under Xvfb) -- --screenshot-battle-dash         -> mid-walk frame in the
@@ -608,6 +614,35 @@ var battle_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
 var battle_walk_count := 0  # test hook: jalan battle yang selesai
 var battle_walk_end_turn := false  # jalan ini mengakhiri giliran saat tiba
 var battle_walk_force_animated := false  # test hook: animasikan walau fast
+var battle_walk_silent := false  # Ronde E: dash figurine — selesai tanpa log / giliran
+var battle_walk_gold := false  # Ronde E: dash figurine — jejak partikel emas
+# Ronde E (DESIGN §5.4 — hit-pause + gating giliran + animasi gerak musuh).
+# Hit-pause 0,10 dtk adalah TITIK AWAL — hanya tuning playtest Klein yang
+# boleh mengubahnya (0,08–0,12 dtk); JANGAN ubah angkanya sendiri.
+# Jalan musuh 0,17 dtk/tile (smoothstep, tanpa dash — musuh tidak berlari);
+# dash figurine 0,09 dtk/tile (jejak emas, sama seperti dash pemain).
+# Posisi logika tetap pindah seketika (aturan tidak berubah); yang
+# dianimasikan hanya posisi RENDER — pola yang sama persis dengan battle
+# walk pemain. Mode autotest (fast) melewati semua tunggu (instan).
+const HIT_PAUSE_SEC := 0.10  # hit-pause setelah impact (titik awal — tuning playtest)
+const ENEMY_WALK_PER_TILE := 0.17  # animasi jalan musuh per tile
+const FIGURINE_DASH_PER_TILE := 0.09  # dash emas figurine per tile
+var _combat_seq_busy := false  # input diblokir selama rangkaian serangan (pola _battle_walk_busy)
+var _enemy_hit_connected := false  # serangan musuh terakhir MENGENAI pemain (untuk hit-pause)
+var enemy_walk_force_animated := false  # test hook: animasikan jalan musuh walau fast
+var figurine_dash_force_animated := false  # test hook: animasikan dash figurine walau fast
+# Animasi jalan musuh (satu musuh dalam satu waktu — giliran musuh
+# berurutan, tidak pernah dua musuh berjalan bersamaan).
+var enemy_walk_active := false
+var enemy_walk_tile := Vector2i(-1, -1)  # tile logika (tujuan) musuh yang berjalan
+var enemy_walk_from_px := Vector2.ZERO
+var enemy_walk_to_px := Vector2.ZERO
+var enemy_walk_t := 0.0
+var enemy_walk_dur := ENEMY_WALK_PER_TILE
+var enemy_walk_anim_t := 0.0
+var enemy_walk_frame := 0  # 0 = idle, 1 = walk_1 (dibaca board.gd)
+var enemy_walk_render_center := Vector2.ZERO  # posisi render musuh saat ini
+var _enemy_walk_ref: Dictionary = {}  # ref dict musuh yang berjalan (debug/test)
 # Fase 4: story + endings + suspend-save (§1–§4 desain).
 var dungeon_type := "reruntuhan"  # tipe dungeon aktif (tint lantai board.gd)
 var story_label: Label  # Story line di village (§1.1)
@@ -721,7 +756,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -752,7 +787,17 @@ func _process(delta: float) -> void:
 	# Battle walk/dash (ronde ini): animasi gerak pemain di dungeon —
 	# di _process supaya token meluncur mulus + freeze 180 ms terbaca.
 	if screen == "dungeon":
-		_battle_update_walk(delta)
+		# Ronde E: hook force-animated membekukan update real-time —
+		# animasi hanya maju lewat stepping manual (pola yang sama
+		# dengan battle walk di autotest); kalau tidak, 1 frame Xvfb
+		# yang lambat sudah menyelesaikan jalan 0,17 dtk / dash 0,09 dtk
+		# sebelum screenshot diambil.
+		if not (fast and (battle_walk_force_animated or figurine_dash_force_animated)):
+			_battle_update_walk(delta)
+		# Ronde E: animasi jalan musuh (0,17 dtk/tile) + dash figurine
+		# (battle walk emas) — keduanya di _process supaya meluncur mulus.
+		if not (fast and enemy_walk_force_animated):
+			_enemy_update_walk(delta)
 	if board == null:
 		return
 	if shake_time > 0.0:
@@ -796,6 +841,7 @@ func _parse_args() -> void:
 				"autotest-status-effects",
 				"autotest-admin", "autotest-battle-walk",
 				"autotest-round-a", "autotest-round-b", "autotest-round-c", "autotest-round-d", "autotest-save-migration",
+				"autotest-hit-pause",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -816,7 +862,8 @@ func _parse_args() -> void:
 				"screenshot-battle-dash", "screenshot-creation",
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
-				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge"]:
+				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
+				"screenshot-round-e"]:
 			autotest_mode = clean
 
 
@@ -1765,7 +1812,8 @@ func _handle_board_tap(t: Vector2i) -> void:
 	if screen != "dungeon" or phase != "player":
 		return
 	# Battle walk/dash: input diblokir selama animasi gerak berjalan.
-	if _battle_walk_busy():
+	# Ronde E: juga diblokir selama rangkaian serangan (hit-pause).
+	if _combat_input_blocked():
 		return
 	if t.x < 0:
 		return
@@ -1847,7 +1895,7 @@ func _handle_board_tap(t: Vector2i) -> void:
 func _player_move(t: Vector2i, cost: int = 1) -> void:
 	if phase != "player":
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		return
 	# Ronde C: terakar / membatu = tidak bisa bergerak giliran ini
 	# (masih bisa menyerang / pakai ability — lihat _start_player_turn).
@@ -1996,18 +2044,21 @@ func _move_path_to(dest: Vector2i) -> Array:
 	return []
 
 
-func _battle_begin_walk(from_tile: Vector2i, path: Array, end_turn: bool) -> void:
+func _battle_begin_walk(from_tile: Vector2i, path: Array, end_turn: bool, dur_per_seg: float = -1.0, silent: bool = false, gold: bool = false) -> void:
 	if path.is_empty():
 		return
 	battle_walk_path = path.duplicate()
 	battle_walk_path_show = path.duplicate()  # recognize: highlight jalur di papan
 	battle_walk_seg = 0
 	battle_walk_end_turn = end_turn
+	battle_walk_silent = silent  # Ronde E: dash figurine — selesai tanpa log / giliran
+	battle_walk_gold = gold  # Ronde E: dash figurine — jejak partikel emas
 	battle_walk_from_px = _battle_tile_center(from_tile)
 	battle_walk_to_px = _battle_tile_center(path[0])
 	battle_walk_t = 0.0
 	# Total dibagi rata per segmen (1 tile = 0.60 dtk, 2 tile = 0.80 dtk).
-	battle_walk_dur = _walk_duration(path.size()) / float(path.size())
+	# Ronde E: dur_per_seg > 0 memaksa durasi segmen (dash figurine 0,09 dtk/tile).
+	battle_walk_dur = dur_per_seg if dur_per_seg > 0.0 else _walk_duration(path.size()) / float(path.size())
 	battle_walk_active = true
 	battle_walk_anim_t = 0.0
 	battle_walk_frame = 0
@@ -2025,6 +2076,10 @@ func _battle_update_walk(delta: float) -> void:
 	# semua jalan; tidak ada lagi ease-out dash.
 	var e := frac * frac * (3.0 - 2.0 * frac)
 	battle_walk_render_center = battle_walk_from_px.lerp(battle_walk_to_px, e)
+	# Ronde E: dash figurine — jejak partikel emas di posisi render
+	# (1 partikel per frame, ~5 partikel selama dash 0,09 dtk).
+	if battle_walk_gold and board != null:
+		board.spawn_gold_particle(battle_walk_render_center)
 	# Animasi jalan 2-frame (idle <-> walk_1, step 0.11 dtk).
 	battle_walk_anim_t += delta * battle_walk_speed_mult
 	if battle_walk_anim_t >= 0.11:
@@ -2049,11 +2104,19 @@ func _battle_update_walk(delta: float) -> void:
 # berlanjut: Body Control lanjut jalan, selebihnya _end_player_turn()
 # (giliran musuh jalan SETELAH animasi selesai, tidak pernah di tengah
 # jalan). Tidak ada lagi jalur lewat freeze — tiba langsung selesai.
+# Ronde E: dash figurine (silent) selesai TANPA log, TANPA
+# battle_walk_count, TANPA _end_player_turn — giliran musuh sedang
+# berjalan dan dilanjutkan _enemy_phase, bukan oleh jalan ini.
 func _battle_walk_finish() -> void:
 	battle_walk_active = false
 	battle_walk_path_show.clear()
 	battle_walk_frame = 0
 	battle_walk_render_center = _battle_tile_center(player["pos"])
+	var silent := battle_walk_silent
+	battle_walk_silent = false
+	battle_walk_gold = false
+	if silent:
+		return
 	battle_walk_count += 1
 	var end_turn := battle_walk_end_turn
 	battle_walk_end_turn = false
@@ -2071,6 +2134,8 @@ func _battle_cancel_walk() -> void:
 	battle_walk_active = false
 	battle_walk_path_show.clear()
 	battle_walk_end_turn = false
+	battle_walk_silent = false
+	battle_walk_gold = false
 	battle_walk_frame = 0
 	battle_walk_ghosts.clear()
 	if not player.is_empty():
@@ -2083,6 +2148,100 @@ func _battle_walk_frac() -> float:
 		return 1.0
 	var seg_frac := clampf(battle_walk_t / battle_walk_dur, 0.0, 1.0)
 	return clampf((float(battle_walk_seg) + seg_frac) / float(battle_walk_path.size()), 0.0, 1.0)
+
+
+# --- Ronde E: hit-pause + gating giliran + animasi jalan musuh (DESIGN §5.4) ---
+# Input diblokir selama rangkaian serangan ATAU jalan battle — pola yang
+# sama dengan _battle_walk_busy, dipakai semua guard input dungeon.
+func _combat_input_blocked() -> bool:
+	return _battle_walk_busy() or _combat_seq_busy
+
+
+# Tunggu impact selesai (proyektil/tebasan yang masih terbang) lalu
+# hit-pause HIT_PAUSE_SEC. HANYA dipanggil di luar mode fast (pemanggil
+# meng-guard) — di fast, rangkaian dilewati sepenuhnya (feel, bukan
+# logika). Hit-pause adalah timer (DESIGN §8: "freeze 0,10 dtk =
+# timer, bukan aset"): selama 0,10 dtk tidak ada yang beraksi — giliran
+# tidak berlanjut, musuh tidak bergerak — HUD tetap responsif.
+func _wait_impact_and_hit_pause() -> void:
+	var guard := 0
+	while guard < 240 and board != null \
+			and (board.projectile_progress() >= 0.0 or board.slash_progress() >= 0.0):
+		guard += 1
+		await get_tree().process_frame
+	await get_tree().create_timer(HIT_PAUSE_SEC).timeout
+
+
+# Akhiri giliran pemain SETELAH rangkaian serangan selesai: proyektil/
+# tebasan sampai (impact) → hit-pause 0,10 dtk → BARU _end_player_turn().
+# fast = instan: tanpa await, fungsi berjalan sinkron sampai selesai —
+# perilaku sama persis seperti sebelum Ronde E (autotest tidak melambat).
+# Layar bisa berubah selama tunggu (flee/leave) — jangan paksa
+# _end_player_turn bila giliran sudah bukan milik pemain.
+func _finish_player_attack() -> void:
+	if fast:
+		_combat_seq_busy = false
+		_end_player_turn()
+		return
+	_combat_seq_busy = true
+	await _wait_impact_and_hit_pause()
+	_combat_seq_busy = false
+	if phase != "player" or screen != "dungeon":
+		return
+	_end_player_turn()
+
+
+# Animasi jalan musuh: mulai 1 langkah (from_tile -> to_tile, posisi
+# logika SUDAH pindah seketika — yang dianimasikan hanya posisi render).
+func _enemy_begin_walk(e: Dictionary, from_tile: Vector2i, to_tile: Vector2i) -> void:
+	enemy_walk_tile = to_tile
+	enemy_walk_from_px = _battle_tile_center(from_tile)
+	enemy_walk_to_px = _battle_tile_center(to_tile)
+	enemy_walk_t = 0.0
+	enemy_walk_dur = ENEMY_WALK_PER_TILE
+	enemy_walk_active = true
+	enemy_walk_anim_t = 0.0
+	enemy_walk_frame = 0
+	enemy_walk_render_center = enemy_walk_from_px
+	# `e` hanya dipakai untuk kejelasan pemanggil (state disimpan di
+	# field enemy_walk_* — satu musuh berjalan dalam satu waktu).
+	_enemy_walk_ref = e
+
+
+# Tunggu jalan musuh selesai (dipakai _enemy_act di luar fast).
+func _wait_enemy_walk() -> void:
+	var guard := 0
+	while enemy_walk_active and guard < 120:
+		guard += 1
+		await get_tree().process_frame
+
+
+# Progress jalan musuh 0..1 — dipakai autotest/screenshot polling.
+func _enemy_walk_frac() -> float:
+	if not enemy_walk_active:
+		return 1.0
+	return clampf(enemy_walk_t / enemy_walk_dur, 0.0, 1.0)
+
+
+# Per-frame (dari _process saat screen dungeon): interpolasi smoothstep
+# + frame jalan 2-frame (0.11 dtk) — pola yang sama persis dengan
+# _battle_update_walk pemain, tanpa dash.
+func _enemy_update_walk(delta: float) -> void:
+	if not enemy_walk_active:
+		return
+	enemy_walk_t += delta
+	var frac := clampf(enemy_walk_t / enemy_walk_dur, 0.0, 1.0)
+	var e := frac * frac * (3.0 - 2.0 * frac)  # smoothstep sepanjang gerakan
+	enemy_walk_render_center = enemy_walk_from_px.lerp(enemy_walk_to_px, e)
+	enemy_walk_anim_t += delta
+	if enemy_walk_anim_t >= 0.11:
+		enemy_walk_anim_t = 0.0
+		enemy_walk_frame = 1 - enemy_walk_frame
+	if frac >= 1.0:
+		enemy_walk_active = false
+		enemy_walk_frame = 0
+		enemy_walk_tile = Vector2i(-1, -1)
+		_enemy_walk_ref = {}
 
 
 # --- Ronde C: meleset & menghindar (Lempar Pasir / awan tinta / Akrobat) --
@@ -2223,7 +2382,9 @@ func _player_attack(e: Dictionary) -> void:
 		_gunshot_noise(int(w.get("noise_radius", 0)))
 	_update_hud()
 	board.queue_redraw()
-	_end_player_turn()
+	# Ronde E: tebasan selesai (impact) + hit-pause 0,10 dtk — BARU
+	# giliran berakhir. (Meleset/dodge di atas: tanpa hit-pause.)
+	_finish_player_attack()
 
 
 # Ronde A — tembakan BISING: musuh dalam radius suara melangkah 1 tile
@@ -2248,7 +2409,7 @@ func _gunshot_noise(radius: int) -> void:
 func _reload_weapon() -> void:
 	if phase != "player":
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		return
 	var w: Dictionary = _weapon()
 	var mag := int(w.get("mag", 0))
@@ -2530,7 +2691,7 @@ func _loot_text() -> String:
 func _use_spirit_vision() -> void:
 	if phase != "player":
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		return
 	if spirit_buff:
 		_log("Spirit Vision is already active.")
@@ -2879,6 +3040,10 @@ func _worst_wound_part() -> String:
 # cures infection on that part. In combat it ends the turn; in the
 # village it is free. Returns false when it cannot be used.
 func _use_bandage() -> bool:
+	# Ronde E: diblokir selama rangkaian serangan (bukan selama jalan —
+	# perilaku walk tidak diubah).
+	if _combat_seq_busy:
+		return false
 	if not save_state.has_item("bandage", 1):
 		_log("No bandage to use (buy one at the shop, 8 gold).")
 		return false
@@ -2916,6 +3081,9 @@ func _use_bandage() -> bool:
 
 # Sedative: Madness -10. Free action, anywhere (village or dungeon).
 func _use_sedative() -> bool:
+	# Ronde E: diblokir selama rangkaian serangan (bukan selama jalan).
+	if _combat_seq_busy:
+		return false
 	if not save_state.has_item("sedative", 1):
 		_log("No sedative to use (buy one at the shop, 15 gold).")
 		return false
@@ -2994,7 +3162,7 @@ func _wound_summary_text() -> String:
 func _on_ability_button(ability_id: String) -> void:
 	if phase != "player":
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		return
 	_close_move_preview()  # any ability press closes the preview
 	if targeting == ability_id:
@@ -3023,7 +3191,7 @@ func _on_ability_button(ability_id: String) -> void:
 func _on_charm_button(charm_id: String) -> void:
 	if phase != "player":
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		return
 	_close_move_preview()
 	var key := "charm_" + charm_id
@@ -3296,7 +3464,8 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
-	_end_player_turn()
+	# Ronde E: belati sampai (impact) + hit-pause 0,10 dtk — BARU giliran berakhir.
+	_finish_player_attack()
 
 
 # Air Bullet (Magician S7): 3 SP, range 4, 8 damage, 2-turn cooldown.
@@ -3345,7 +3514,8 @@ func _execute_air_bullet(e: Dictionary) -> void:
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
-	_end_player_turn()
+	# Ronde E: pusaran sampai (impact) + hit-pause 0,10 dtk — BARU giliran berakhir.
+	_finish_player_attack()
 
 
 # Damage Transfer (Magician S7): 5 SP, 1x per battle, free action.
@@ -3458,7 +3628,8 @@ func _execute_flame_controlling(t: Vector2i) -> void:
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
-	_end_player_turn()
+	# Ronde E: fireball sampai (impact) + hit-pause 0,10 dtk — BARU giliran berakhir.
+	_finish_player_attack()
 
 
 # Illusion (Magician S7): 3 SP, 2-turn duration. Create an illusion on 1 tile
@@ -3585,7 +3756,7 @@ func _do_whisper_hijack() -> void:
 func _player_wait() -> void:
 	if phase != "player":
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		return
 	_log("You wait, holding your breath...")
 	_end_player_turn()
@@ -3653,7 +3824,20 @@ func _enemy_phase() -> void:
 			await get_tree().create_timer(0.3).timeout
 		if phase == "over":
 			return
-		_enemy_act(e)
+		# Ronde E: tiap musuh beraksi sebagai rangkaian — gerakannya
+		# dianimasikan di _enemy_act (await di sana), serangannya yang
+		# mengenai menunggu impact + hit-pause DI SINI.
+		_enemy_hit_connected = false
+		await _enemy_act(e)
+		if not fast and _enemy_hit_connected:
+			await _wait_impact_and_hit_pause()
+		# Ronde E: dash figurine (battle walk emas) harus selesai
+		# sebelum musuh berikut beraksi / giliran pemain dimulai.
+		if not fast:
+			var wguard := 0
+			while battle_walk_active and wguard < 120:
+				wguard += 1
+				await get_tree().process_frame
 		_update_hud()
 		board.queue_redraw()
 		if _check_end():
@@ -3746,7 +3930,14 @@ func _enemy_hit_player(e: Dictionary, dmg: int, melee: bool, soul: bool = false)
 		figurine_active = false
 		var dest := _random_safe_tile_around(p)
 		if dest.x >= 0:
+			# Ronde E: lompatan figurine = DASH EMAS 0,09 dtk/tile ke
+			# tile aman (bukan hilang-muncul). Posisi logika pindah
+			# seketika (seperti dulu); yang dianimasikan hanya posisi
+			# render — battle walk silent (tanpa log, tanpa giliran).
+			# fast = instan seperti dulu (kecuali hook test).
 			player["pos"] = dest
+			if not fast or figurine_dash_force_animated:
+				_battle_begin_walk(p, [dest], false, FIGURINE_DASH_PER_TILE, true, true)
 		_log("The paper figurine takes your place! %s strikes the figurine — you slip away." % e["name"])
 		_fx_miss(p)
 		_sfx("miss")
@@ -3783,6 +3974,10 @@ func _enemy_hit_player(e: Dictionary, dmg: int, melee: bool, soul: bool = false)
 	player["hp"] -= incoming
 	var hit_mad := _gain_madness(HIT_MADNESS)
 	_log("%s hits you: -%d HP. (+%d %s)" % [e["name"], incoming, hit_mad, _sanity_word()])
+	# Ronde E: serangan musuh MENGENAI — giliran musuh menunggu impact +
+	# hit-pause 0,10 dtk (lihat _enemy_phase). Meleset / dodge /
+	# figurine / Damage Transfer TIDAK menandai (tanpa hit-pause).
+	_enemy_hit_connected = true
 	_fx_hit(p, incoming)
 	if board != null:
 		board.spawn_slash(p, str(e.get("type", "")))
@@ -4247,7 +4442,16 @@ func _enemy_act(e: Dictionary) -> void:
 	# Ronde C: Wraith TAK BERWUJUD — bergerak melewati dinding/objek.
 	var step := _wraith_step(e["pos"], target) if etype == "wraith" else _step_toward(e["pos"], target)
 	if step != Vector2i.ZERO:
+		var from_tile: Vector2i = e["pos"]
 		e["pos"] = e["pos"] + step
+		# Ronde E: langkah 1 tile dianimasikan — jalan 0,17 dtk/tile
+		# (smoothstep, tanpa dash). Posisi logika sudah pindah (aturan
+		# tidak berubah); yang dianimasikan hanya posisi render.
+		# fast = instan seperti dulu (kecuali hook test).
+		if not fast or enemy_walk_force_animated:
+			_enemy_begin_walk(e, from_tile, e["pos"])
+			if not fast:
+				await _wait_enemy_walk()
 
 
 func _start_player_turn() -> void:
@@ -6756,7 +6960,7 @@ func _refresh_admin_panel() -> void:
 		admin_suspend_label.text = "Suspended expedition exists — Resume or Abandon it first. Switching is blocked while it waits."
 	elif screen == "dungeon" and phase != "player":
 		admin_suspend_label.text = "Wait until your turn — switching is blocked during the enemies' turn."
-	elif _battle_walk_busy():
+	elif _combat_input_blocked():
 		admin_suspend_label.text = "Wait for the move animation to finish."
 	else:
 		admin_suspend_label.text = ""
@@ -6813,7 +7017,7 @@ func _admin_switch_sequence(target: int) -> void:
 			_set_admin_msg("Blocked: an expedition is suspended. Resume it or Abandon it first — switching now would resume that fight at the wrong Sequence.")
 		_refresh_admin_panel()
 		return
-	if _battle_walk_busy():
+	if _combat_input_blocked():
 		if admin_msg != null:
 			_set_admin_msg("Wait for the move animation to finish, then switch.")
 		return
@@ -10556,7 +10760,9 @@ func _execute_thorn_snare(e: Dictionary) -> void:
 	targeting = ""
 	_update_hud()
 	board.queue_redraw()
-	_end_player_turn()
+	# Ronde E: Thorn Snare tidak punya proyektil/tebasan — yang ditunggu
+	# hanya hit-pause 0,10 dtk (impact = flash + partikel di atas).
+	_finish_player_attack()
 
 
 # --- Screen: Forge "Segel Artifact" (Ronde B, §3.2) ------------------------
@@ -11712,6 +11918,121 @@ func _take_screenshot() -> void:
 		chd2["characteristic_harvest_priest"] = 1
 		save_state.data["characteristics"] = chd2
 		show_screen("forge")
+	elif autotest_mode == "screenshot-round-e":
+		# Ronde E: 3 frame — (a) impact melee (slash + flash + popup
+		# damage), (b) musuh di tengah jalan (render di antara tile),
+		# (c) dash emas figurine (token di antara tile + partikel emas).
+		# (b)/(c) di-step MANUAL (hook force-animated) lalu 1 frame
+		# render — jendela real-time 0,17/0,09 dtk terlalu sempit
+		# untuk polling.
+		# (a) impact melee — pola screenshot-slash (fx_slowmo).
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		var foe_re = enemies[0]
+		var spot_re := _find_free_tile_near(1)
+		if spot_re.x >= 0:
+			foe_re["pos"] = spot_re
+		board.fx_slowmo = true
+		_handle_board_tap(foe_re["pos"])
+		if not await _screenshot_wait_slash(0.3):
+			print("SCREENSHOT screenshot-round-e: missed the impact window.")
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_re := get_viewport().get_texture().get_image()
+		img_re.save_png("/tmp/lotm-shot-round-e-impact.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-round-e-impact.png")
+		# (b) musuh di tengah jalan.
+		save_state.new_game()
+		save_state.data["active_contract"] = "clear_sewers"  # tikus (tanpa skill) ada di sini
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		enemy_walk_force_animated = true
+		var rat_re = null
+		for e in enemies:
+			if str(e.get("type", "")) == "rat":
+				rat_re = e
+				break
+		if rat_re == null:
+			print("SCREENSHOT screenshot-round-e: no rat (setup broken).")
+			get_tree().quit(1)
+			return
+		var spot_re2 := Vector2i(-1, -1)
+		for dx in range(-2, 3):
+			for dy in range(-2, 3):
+				var t: Vector2i = player["pos"] + Vector2i(dx, dy)
+				if chebyshev(player["pos"], t) != 2:
+					continue
+				if not in_bounds(t) or is_wall(t) or is_water(t) or is_occupied(t):
+					continue
+				if _step_toward(t, player["pos"]) != Vector2i.ZERO:
+					spot_re2 = t
+					break
+			if spot_re2.x >= 0:
+				break
+		if spot_re2.x < 0:
+			print("SCREENSHOT screenshot-round-e: no 2-away tile for the enemy walk.")
+			get_tree().quit(1)
+			return
+		rat_re["pos"] = spot_re2
+		_enemy_act(rat_re)
+		var guard_re := 0
+		while guard_re < 40 and _enemy_walk_frac() < 0.4:
+			guard_re += 1
+			_enemy_update_walk(0.02)
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_re2 := get_viewport().get_texture().get_image()
+		img_re2.save_png("/tmp/lotm-shot-round-e-enemy-walk.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-round-e-enemy-walk.png (walk frac %.2f)" % _enemy_walk_frac())
+		enemy_walk_force_animated = false
+		# (c) dash emas figurine.
+		save_state.new_game()
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.data["active_contract"] = "clear_sewers"  # tikus (tanpa skill) ada di sini
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		figurine_dash_force_animated = true
+		figurine_active = true
+		var rat_re3 = null
+		for e in enemies:
+			if str(e.get("type", "")) == "rat":
+				rat_re3 = e
+				break
+		if rat_re3 == null:
+			print("SCREENSHOT screenshot-round-e: no rat for the figurine dash.")
+			get_tree().quit(1)
+			return
+		var spot_re3 := _find_free_tile_near(1)
+		if spot_re3.x < 0:
+			print("SCREENSHOT screenshot-round-e: no adjacent tile for the figurine dash.")
+			get_tree().quit(1)
+			return
+		rat_re3["pos"] = spot_re3
+		_enemy_act(rat_re3)
+		var guard_re3 := 0
+		while guard_re3 < 40 and _battle_walk_frac() < 0.4:
+			guard_re3 += 1
+			_battle_update_walk(0.02)
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_re3 := get_viewport().get_texture().get_image()
+		img_re3.save_png("/tmp/lotm-shot-round-e-figurine-dash.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-round-e-figurine-dash.png (walk frac %.2f)" % _battle_walk_frac())
+		figurine_dash_force_animated = false
+		figurine_active = false
+		get_tree().quit(0)
+		return
 	elif autotest_mode == "screenshot-wounds":
 		# Fase 3: dungeon with wounds live — Leg Wounded (bleeding),
 		# Torso Severe, Arm Wounded; bandages + sedative in the ITEMS row.
@@ -14987,6 +15308,10 @@ func _run_autotest() -> void:
 		await _autotest_save_migration()
 		return
 
+	if autotest_mode == "autotest-hit-pause":
+		await _autotest_hit_pause()
+		return
+
 	if autotest_mode == "autotest-progression":
 		await _autotest_progression()
 		return
@@ -17072,6 +17397,19 @@ func _autotest_status_effects() -> void:
 			if not in_bounds(nt2) or is_wall(nt2) or is_water(nt2) or is_occupied(nt2) or torches.has(nt2):
 				ok2 = false
 				break
+		# Ronde E: cluster juga harus punya 1 tile bebas di samping d0
+		# untuk pemain (melee kill) — offset skenario menempati (0,1)
+		# dan (1,0); 6 tetangga lainnya harus ada yang bebas, kalau
+		# tidak d0 di sudut/saku gagal di "(c2) no free tile adjacent".
+		if ok2:
+			var padj_free := false
+			for o2 in [Vector2i(-1, -1), Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, -1), Vector2i(1, -1), Vector2i(1, 1)]:
+				var nt2b: Vector2i = t + o2
+				if in_bounds(nt2b) and not is_wall(nt2b) and not is_water(nt2b) and not is_occupied(nt2b) and not torches.has(nt2b):
+					padj_free = true
+					break
+			if not padj_free:
+				ok2 = false
 		if ok2:
 			d0 = t
 			break
@@ -17746,6 +18084,394 @@ func _autotest_battle_walk() -> void:
 		get_tree().quit(1)
 
 
+# --autotest-hit-pause (Ronde E, DESIGN §5.4 + §8).
+# Mode fast = semua tunggu dilewati (instan) — yang diverifikasi di sini
+# adalah LOGIKA tidak berubah + animasi (di-step manual lewat hook,
+# seperti _autotest_battle_walk): (1) melee hit: 5 dmg, giliran
+# berakhir tepat sekali, tidak ada busy tersisa; (2) miss (Buta,
+# RNG di-seed supaya deterministik): tanpa damage, giliran tetap
+# berakhir, tanpa busy; (3) Air Bullet 8 dmg + (4) Paper Dagger 6 dmg
+# lewat UI asli; (5) Flame Controlling menyalakan tile; (6) jalan
+# musuh 0,17 dtk/tile — posisi logika pindah seketika, render di
+# antara tile di tengah jalan, selesai di tujuan; (7) dash emas
+# figurine 0,09 dtk/tile — pemain pindah 1 tile seketika, jejak emas,
+# silent (tanpa giliran, tanpa battle_walk_count); (8) konstanta
+# HIT_PAUSE_SEC / ENEMY_WALK_PER_TILE / FIGURINE_DASH_PER_TILE +
+# flag _enemy_hit_connected (mengenai = true, figurine/langkah = false).
+# Durasi NYATA hit-pause (0,10 dtk) tidak bisa dibuktikan headless —
+# itu rasa, dinilai playtest Klein (lihat README Ronde E).
+func _autotest_hit_pause() -> void:
+	var fails: Array[String] = []
+	if absf(HIT_PAUSE_SEC - 0.10) > 0.0001:
+		fails.append("(0) HIT_PAUSE_SEC=%.3f (expected 0.10 — only Klein's playtest may retune it)" % HIT_PAUSE_SEC)
+	if absf(ENEMY_WALK_PER_TILE - 0.17) > 0.0001:
+		fails.append("(0) ENEMY_WALK_PER_TILE=%.3f (expected 0.17)" % ENEMY_WALK_PER_TILE)
+	if absf(FIGURINE_DASH_PER_TILE - 0.09) > 0.0001:
+		fails.append("(0) FIGURINE_DASH_PER_TILE=%.3f (expected 0.09)" % FIGURINE_DASH_PER_TILE)
+
+	# --- (1) Melee hit (S9, Belati Tua 5 dmg): damage + giliran --------
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0  # Calm tier: no whisper hijack can eat the attack
+	_autotest_move_enemies_far()
+	var foe1 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "brigand":
+			foe1 = e
+			break
+	if foe1 == null:
+		fails.append("(1) no brigand in clear_ruins (setup broken)")
+	else:
+		var spot1 := _find_free_tile_near(1)
+		if spot1.x < 0:
+			fails.append("(1) no free adjacent tile (setup broken)")
+		else:
+			foe1["pos"] = spot1
+			var turn1 := turn
+			var hp1 := int(foe1["hp"])
+			_player_attack(foe1)
+			if int(foe1["hp"]) != hp1 - 5:
+				fails.append("(1) melee dmg: foe hp %d -> %d (expected -5)" % [hp1, int(foe1["hp"])])
+			if _combat_seq_busy:
+				fails.append("(1) combat seq still busy after a fast attack")
+			if turn != turn1 + 1:
+				fails.append("(1) turn=%d after the attack (expected %d — enemy phase exactly once)" % [turn, turn1 + 1])
+			if phase != "player":
+				fails.append("(1) phase=%s after the attack (expected player)" % phase)
+
+	# --- (2) Miss (Buta): tanpa damage, giliran tetap berakhir ----------
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var foe2 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "brigand":
+			foe2 = e
+			break
+	if foe2 == null:
+		fails.append("(2) no brigand in clear_ruins (setup broken)")
+	else:
+		var spot2 := _find_free_tile_near(1)
+		if spot2.x < 0:
+			fails.append("(2) no free adjacent tile (setup broken)")
+		else:
+			foe2["pos"] = spot2
+			player["blind_attacks"] = 1
+			# RNG di-seed: randf pertama = 0.1147 < 0.50 (BLIND_MISS_CHANCE)
+			# -> meleset deterministik. Bila seed ini berhenti meleset
+			# (perubahan RNG engine), asersi log di bawah yang menangkapnya.
+			seed(42)
+			var turn2 := turn
+			var hp2 := int(foe2["hp"])
+			_player_attack(foe2)
+			if int(foe2["hp"]) != hp2:
+				fails.append("(2) missed attack damaged the foe (%d -> %d)" % [hp2, int(foe2["hp"])])
+			if not _status_log_has("blinds you"):
+				fails.append("(2) no blind-miss log (seed did not force the miss?)")
+			if int(player.get("blind_attacks", -1)) != 0:
+				fails.append("(2) blind flag not consumed (blind_attacks=%s)" % str(player.get("blind_attacks")))
+			if turn != turn2 + 1:
+				fails.append("(2) turn=%d after a miss (expected %d — miss ends the turn at once, no hit-pause)" % [turn, turn2 + 1])
+			if _combat_seq_busy:
+				fails.append("(2) combat seq busy after a miss")
+
+	# --- (3) Air Bullet (S7, 8 dmg) lewat UI asli -----------------------
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var foe3 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "brigand":
+			foe3 = e
+			break
+	if foe3 == null:
+		fails.append("(3) no brigand in clear_ruins (setup broken)")
+	else:
+		var spot3 := _find_free_tile_near(3)
+		if spot3.x < 0:
+			fails.append("(3) no free tile within 3 (setup broken)")
+		else:
+			foe3["pos"] = spot3
+			var turn3 := turn
+			_on_ability_button("air_bullet")
+			_handle_board_tap(foe3["pos"])
+			if enemies.has(foe3):
+				fails.append("(3) Air Bullet did not kill the 8 HP brigand (hp=%d, expected dead)" % int(foe3["hp"]))
+			if turn != turn3 + 1:
+				fails.append("(3) turn=%d after Air Bullet (expected %d)" % [turn, turn3 + 1])
+			if _combat_seq_busy:
+				fails.append("(3) combat seq busy after Air Bullet")
+
+	# --- (4) Paper Dagger (S8, 6 dmg) lewat UI asli ---------------------
+	save_state.new_game()
+	save_state.data["sequence"] = 8
+	save_state.data["max_hp"] = 25
+	save_state.data["hp"] = 25
+	save_state.data["max_sp"] = 12
+	save_state.data["sp"] = 12
+	save_state.add_item("paper", 3)
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var foe4 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "brigand":
+			foe4 = e
+			break
+	if foe4 == null:
+		fails.append("(4) no brigand in clear_ruins (setup broken)")
+	else:
+		var spot4 := _find_free_tile_near(3)
+		if spot4.x < 0:
+			fails.append("(4) no free tile within 3 (setup broken)")
+		else:
+			foe4["pos"] = spot4
+			var hp4 := int(foe4["hp"])
+			var turn4 := turn
+			_on_ability_button("paper_dagger")
+			_handle_board_tap(foe4["pos"])
+			if int(foe4["hp"]) != hp4 - 6:
+				fails.append("(4) Paper Dagger dmg: foe hp %d -> %d (expected -6)" % [hp4, int(foe4["hp"])])
+			if turn != turn4 + 1:
+				fails.append("(4) turn=%d after Paper Dagger (expected %d)" % [turn, turn4 + 1])
+			if _combat_seq_busy:
+				fails.append("(4) combat seq busy after Paper Dagger")
+
+	# --- (5) Flame Controlling menyalakan tile, giliran berakhir --------
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var fire_tile := Vector2i(-1, -1)
+	for f in _flame_tiles_in_range():
+		if f == player["pos"] or is_occupied(f) or torches.has(f):
+			continue
+		fire_tile = f
+		break
+	if fire_tile.x < 0:
+		fails.append("(5) no free flame tile in range (setup broken)")
+	else:
+		var turn5 := turn
+		_on_ability_button("flame_controlling")
+		_handle_board_tap(fire_tile)
+		if not flames.has(fire_tile):
+			fails.append("(5) flame tile %s not lit" % str(fire_tile))
+		if turn != turn5 + 1:
+			fails.append("(5) turn=%d after Flame Controlling (expected %d)" % [turn, turn5 + 1])
+		if _combat_seq_busy:
+			fails.append("(5) combat seq busy after Flame Controlling")
+
+	# --- (6) Jalan musuh (tikus, tanpa skill -> pasti melangkah) ---------
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_sewers"  # tikus (tanpa skill) ada di sini, bukan di clear_ruins
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	enemy_walk_force_animated = true
+	var rat6 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "rat":
+			rat6 = e
+			break
+	if rat6 == null:
+		fails.append("(6) no rat in clear_sewers (setup broken)")
+	else:
+		# Cari tile tepat 2 dari pemain yang BISA dilangkahi musuh.
+		var spot6 := Vector2i(-1, -1)
+		var step6 := Vector2i.ZERO
+		for dx in range(-2, 3):
+			for dy in range(-2, 3):
+				var t: Vector2i = player["pos"] + Vector2i(dx, dy)
+				if chebyshev(player["pos"], t) != 2:
+					continue
+				if not in_bounds(t) or is_wall(t) or is_water(t) or is_occupied(t):
+					continue
+				var st := _step_toward(t, player["pos"])
+				if st != Vector2i.ZERO:
+					spot6 = t
+					step6 = st
+					break
+			if spot6.x >= 0:
+				break
+		if spot6.x < 0:
+			fails.append("(6) no free tile exactly 2 away with a step toward the player (setup broken)")
+		else:
+			rat6["pos"] = spot6
+			var dest6: Vector2i = spot6 + step6
+			_enemy_act(rat6)
+			if Vector2i(rat6["pos"]) != dest6:
+				fails.append("(6) logical position did not move at once (pos=%s dest=%s)" % [str(rat6["pos"]), str(dest6)])
+			elif not enemy_walk_active:
+				fails.append("(6) enemy step did not start a walk animation")
+			elif absf(enemy_walk_dur - ENEMY_WALK_PER_TILE) > 0.001:
+				fails.append("(6) walk duration %.3fs (expected %.2f)" % [enemy_walk_dur, ENEMY_WALK_PER_TILE])
+			elif enemy_walk_tile != dest6:
+				fails.append("(6) walk target tile %s (expected %s)" % [str(enemy_walk_tile), str(dest6)])
+			elif enemy_walk_render_center == _battle_tile_center(dest6):
+				fails.append("(6) render position already at the destination at walk start")
+			else:
+				# Setengah jalan: render di ANTARA tile.
+				var guard6 := 0
+				while guard6 < 40 and _enemy_walk_frac() < 0.4:
+					guard6 += 1
+					_enemy_update_walk(0.02)
+				if enemy_walk_render_center == _battle_tile_center(spot6) or enemy_walk_render_center == _battle_tile_center(dest6):
+					fails.append("(6) render position not between tiles mid-walk (at %s)" % str(enemy_walk_render_center))
+				# Tiba: animasi selesai, frame kembali idle.
+				guard6 = 0
+				while guard6 < 200 and enemy_walk_active:
+					guard6 += 1
+					_enemy_update_walk(0.02)
+				if enemy_walk_active:
+					fails.append("(6) enemy walk did not finish")
+				if enemy_walk_frame != 0:
+					fails.append("(6) frame after arrival is %d (expected 0 = idle)" % enemy_walk_frame)
+	enemy_walk_force_animated = false
+
+	# --- (7) Dash emas figurine (tikus menyerang, figurine menahan) -----
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["active_contract"] = "clear_sewers"  # tikus (tanpa skill) ada di sini
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	figurine_dash_force_animated = true
+	figurine_active = true
+	var rat7 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "rat":
+			rat7 = e
+			break
+	if rat7 == null:
+		fails.append("(7) no rat in clear_sewers (setup broken)")
+	else:
+		var spot7 := _find_free_tile_near(1)
+		if spot7.x < 0:
+			fails.append("(7) no free adjacent tile (setup broken)")
+		else:
+			rat7["pos"] = spot7
+			var p_before: Vector2i = player["pos"]
+			var walks7 := battle_walk_count
+			var turn7 := turn
+			_enemy_act(rat7)
+			if Vector2i(player["pos"]) == p_before:
+				fails.append("(7) figurine did not move the player")
+			elif chebyshev(p_before, player["pos"]) != 1:
+				fails.append("(7) figurine moved the player %d tiles (expected 1 adjacent tile)" % chebyshev(p_before, player["pos"]))
+			elif not battle_walk_active:
+				fails.append("(7) figurine dash did not start a battle walk")
+			elif absf(battle_walk_dur - FIGURINE_DASH_PER_TILE) > 0.001:
+				fails.append("(7) dash duration %.3fs (expected %.2f)" % [battle_walk_dur, FIGURINE_DASH_PER_TILE])
+			elif not battle_walk_gold:
+				fails.append("(7) figurine dash has no gold trail")
+			elif not battle_walk_silent:
+				fails.append("(7) figurine dash is not silent (would end the turn / log)")
+			elif _combat_seq_busy:
+				fails.append("(7) figurine set combat busy (figurine = no hit-pause)")
+			elif figurine_active:
+				fails.append("(7) figurine still active after blocking the hit")
+			else:
+				# Setengah dash: render di ANTARA tile.
+				var guard7 := 0
+				while guard7 < 40 and _battle_walk_frac() < 0.4:
+					guard7 += 1
+					_battle_update_walk(0.02)
+				if battle_walk_render_center == _battle_tile_center(p_before) or battle_walk_render_center == _battle_tile_center(player["pos"]):
+					fails.append("(7) render position not between tiles mid-dash (at %s)" % str(battle_walk_render_center))
+				# Tiba: silent — tanpa giliran, tanpa battle_walk_count.
+				guard7 = 0
+				while guard7 < 200 and battle_walk_active:
+					guard7 += 1
+					_battle_update_walk(0.02)
+				if battle_walk_active:
+					fails.append("(7) figurine dash did not finish")
+				if battle_walk_count != walks7:
+					fails.append("(7) figurine dash counted as a battle walk (%d -> %d)" % [walks7, battle_walk_count])
+				if turn != turn7:
+					fails.append("(7) turn advanced during a figurine dash (turn %d -> %d)" % [turn7, turn])
+				if phase != "player":
+					fails.append("(7) phase=%s after the figurine dash (expected player — enemy act was direct, no phase change)" % phase)
+	figurine_dash_force_animated = false
+	figurine_active = false
+
+	# --- (8) Flag hit musuh: mengenai = true, langkah/figurine = false --
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_sewers"  # tikus (tanpa skill) ada di sini
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var rat8 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "rat":
+			rat8 = e
+			break
+	if rat8 == null:
+		fails.append("(8) no rat in clear_sewers (setup broken)")
+	else:
+		var spot8 := _find_free_tile_near(1)
+		if spot8.x < 0:
+			fails.append("(8) no free adjacent tile (setup broken)")
+		else:
+			rat8["pos"] = spot8
+			var hp8 := int(player.get("hp", 0))
+			_enemy_hit_connected = false
+			_enemy_act(rat8)
+			if not _enemy_hit_connected:
+				fails.append("(8) enemy melee hit did not set the hit flag")
+			if int(player.get("hp", 0)) != hp8 - 1:
+				fails.append("(8) rat hit: player hp %d -> %d (expected -1)" % [hp8, int(player.get("hp", 0))])
+			# Langkah tanpa serangan tidak menandai.
+			_enemy_hit_connected = false
+			var far8 := Vector2i(-1, -1)
+			for dx8 in range(-2, 3):
+				for dy8 in range(-2, 3):
+					var t8: Vector2i = player["pos"] + Vector2i(dx8, dy8)
+					if chebyshev(player["pos"], t8) != 2:
+						continue
+					if not in_bounds(t8) or is_wall(t8) or is_water(t8) or is_occupied(t8):
+						continue
+					if _step_toward(t8, player["pos"]) != Vector2i.ZERO:
+						far8 = t8
+						break
+				if far8.x >= 0:
+					break
+			if far8.x < 0:
+				fails.append("(8) no free tile exactly 2 away for the step check (setup broken)")
+			else:
+				rat8["pos"] = far8
+				_enemy_act(rat8)
+				if _enemy_hit_connected:
+					fails.append("(8) enemy step (no attack) set the hit flag")
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-hit-pause: PASS - constants HIT_PAUSE 0.10 / enemy walk 0.17 / figurine dash 0.09; melee hit 5 dmg + turn ends exactly once, no busy left; blind miss (seeded) deals no damage but still ends the turn, no busy; Air Bullet 8 dmg kills via real UI; Paper Dagger 6 dmg via real UI; Flame Controlling lights the tile; enemy walk: logical pos moves at once, render between tiles mid-walk (0.17s), idle frame at arrival; figurine dash: player 1 tile at once, gold trail, silent (no turn, no walk count), render between tiles mid-dash; enemy hit flag set only by a connecting hit.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-hit-pause: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
 # Flaming Jump through controlled fire (Klein 7 Des 2026: "flame
 # controllingnya gabisa berfungsi sebagai arah flaming jump" — fire lit by
 # Flame Controlling never counted as a jump source, only torches did).
@@ -18385,6 +19111,20 @@ func _autotest_sewer() -> void:
 	# is the last kill and the player arrives hurt; _autotest_kill_target
 	# dresses wounds mid-fight when the player carries them.
 	save_state.add_item("bandage", 3)
+	# Ronde E (test-only): sedatives for the same scripted clear — the
+	# helper uses Spirit Vision before EVERY attack (+10 Madness each:
+	# 1 rat + 2 squid + 3 wraith = +60 dari vision saja, ditambah
+	# serangan jiwa Wraith +3 / Jeritan +4 / Rasuki +5). Di Madness
+	# > 60 helper MENOLAK Spirit Vision, Wraith jadi tak terlihat di
+	# luar jendela reveal 1 gilirannya, dan kill loop berputar 40x
+	# tanpa damage sampai guard6 habis — itulah flake "(6) did not
+	# clear" yang sesekali muncul (Ronde D). Sedative adalah aksi
+	# gratis (Madness −10) dan cabang pemakainya SUDAH ADA di helper
+	# ("balance trace does [grant sedatives]") — step ini hanya belum
+	# pernah memberikannya. 4 sedative = −40, menjaga Madness di
+	# bawah 60 sepanjang clear. Aserti TIDAK dilonggarkan (gold,
+	# star crystal, clear, win tetap sama).
+	save_state.add_item("sedative", 4)
 	var gold6 := int(save_state.data["gold"])
 	start_game()
 	var guard6 := 0

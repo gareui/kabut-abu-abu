@@ -530,6 +530,14 @@ func _draw_units() -> void:
 			continue
 		var e: Dictionary = u["e"]
 		var etype := str(e.get("type", ""))
+		# Ronde E: musuh yang sedang berjalan digambar di posisi RENDER
+		# (interpolasi pixel) + frame jalan — pola yang sama dengan
+		# battle walk pemain. Tile logika (pos) sudah di tujuan; musuh
+		# yang diam memakai perilaku lama (tile + walk_frame global).
+		var ewf := walk_frame
+		if game.enemy_walk_active and game.enemy_walk_tile == pos:
+			c = game.enemy_walk_render_center
+			ewf = int(game.enemy_walk_frame)
 		# Ronde C: musuh tersembunyi (§4.2). Wraith = "titik dingin":
 		# lingkaran biru pucat berdenyut + kepingan salju code-drawn
 		# (3 garis bersilangan) — tanpa sprite, tanpa HP bar. Dark
@@ -545,11 +553,11 @@ func _draw_units() -> void:
 					draw_line(c - d, c + d, Color(0.85, 0.92, 1.0, 0.8 * pulse), 2.0)
 			continue
 		var ekey: String = ENEMY_SPRITE_KEYS.get(etype, "")
-		var etex: Texture2D = _sprite_for(ekey, walk_frame) if ekey != "" else null
+		var etex: Texture2D = _sprite_for(ekey, ewf) if ekey != "" else null
 		var ebob := 0.0
 		if etex != null and not sprites.has(ekey + "_walk_1"):
 			# Hantu/cumi/penjaga melayang, bukan berjalan: bob 2 px.
-			ebob = -2.0 if walk_frame == 1 and etype in ["wraith", "lavos_squid", "stone_guardian"] else (1.0 if walk_frame == 1 else 0.0)
+			ebob = -2.0 if ewf == 1 and etype in ["wraith", "lavos_squid", "stone_guardian"] else (1.0 if ewf == 1 else 0.0)
 		var flip := int(e["pos"].x) > int(game.player["pos"].x)
 		# Game-feel: kilat + squash saat kena hit (dari _fx_hit).
 		var efx := _unit_fx(pos)
@@ -1061,6 +1069,13 @@ func _spawn_particle_at(pos: Vector2, vel: Vector2, col: Color, size: float, ttl
 	if particles.size() >= PARTICLE_CAP:
 		return
 	particles.append({"pos": pos, "vel": vel, "t": 0.0, "ttl": ttl, "col": col, "size": size, "grav": 0.0})
+
+
+# Ronde E: partikel emas di satu titik pixel (jejak dash figurine —
+# dipanggil tiap frame _battle_update_walk selama dash emas).
+func spawn_gold_particle(pos: Vector2) -> void:
+	_spawn_particle_at(pos, Vector2(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0)),
+		Color(1.0, 0.85, 0.3, 0.9), randf_range(2.0, 3.5), 0.35)
 
 
 # Terbang dari tile penyerang ke tile target. Damage SUDAH diterapkan

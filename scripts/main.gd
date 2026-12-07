@@ -119,11 +119,12 @@
 #     clicks arm + cancel targeting and fire Spirit Vision
 #   godot --headless --path . -- --autotest-status-effects -> Status
 #     Effects Langkah 1 (api): tile api ignites (burning 2), burn tick
-#     3 dmg x 2 turns then dies out, burning death spreads to the 3
+#     2 dmg x 2 turns then dies out, burning death spreads to the 3
 #     closest enemies within Chebyshev 3 (not the 4th / outside radius),
-#     torch does not burn, player on a fire tile takes 3 dmg with no
-#     status, spread chains, illusion never ignites, suspend round-trips
-#     `burning` (old snapshots backfill to 0). Langkah 2 (bleed + poison)
+#     each ignited enemy takes 5 ignite damage at once, torch does not
+#     burn, player on a fire tile takes 3 dmg with no status, spread
+#     chains, illusion never ignites, suspend round-trips `burning`
+#     (old snapshots backfill to 0). Langkah 2 (bleed + poison)
 #     extends this same mode.
 #   godot --headless --path . -- --autotest-admin        -> Mode Admin/
 #     Tester: switch S9<->S8<->S7 (stats, hotbar, portrait, moves follow;
@@ -216,14 +217,17 @@ const FLAME_TURNS := 2         # Flame Controlling: fire duration (turns)
 const ILLUSION_TURNS := 2      # Illusion: duration (turns)
 
 # --- Status Effects, Langkah 1: api (CapyEmber — fire spreads) ------------
-# burning: sisa giliran (0-2) di dict musuh. Tick 3 dmg (= FLAME_DMG) di
-# awal giliran pemain, sebelum tick api tile (jadi musuh yang baru kena
-# api tile TIDAK langsung kena tick burn di giliran yang sama). Mati
-# terbakar -> 3 musuh hidup terdekat dalam radius Chebyshev 3 ikut
-# terbakar (2 giliran). Obor TIDAK membakar; pemain TIDAK punya status
-# burn. Bleed + racun = Langkah 2 (mode autotest yang sama diperluas).
+# burning: sisa giliran (0-2) di dict musuh. Tick 2 dmg (Revisi §1:
+# 3 -> 2 — damage digeser dari tick ke sebar) di awal giliran pemain,
+# sebelum tick api tile (jadi musuh yang baru kena api tile TIDAK
+# langsung kena tick burn di giliran yang sama). Mati terbakar -> 3
+# musuh hidup terdekat dalam radius Chebyshev 3 ikut terbakar
+# (2 giliran) + langsung kena 5 damage (ignite, Revisi §1 — BARU).
+# Obor TIDAK membakar; pemain TIDAK punya status burn. Bleed + racun =
+# Langkah 2 (mode autotest yang sama diperluas). Tile api tetap 3 dmg.
 const BURN_TURNS := 2          # burning: durasi (giliran) — = FLAME_TURNS
-const BURN_DMG := 3            # burning: damage per tick — = FLAME_DMG
+const BURN_DMG := 2            # burning: damage per tick (Revisi §1: 3 -> 2)
+const BURN_IGNITE_DMG := 5     # ignite: damage langsung saat tersulut sebar (Revisi §1 — BARU)
 const BURN_SPREAD_COUNT := 3   # mati terbakar -> sulut N musuh terdekat
 const BURN_SPREAD_RADIUS := 3  # radius sebar (Chebyshev); tuas pertama bila gerombolan lenyap terlalu cepat: 3 -> 2, bukan damage
 
@@ -1708,7 +1712,7 @@ func _player_attack(e: Dictionary) -> void:
 # SEBELUM tick api tile, supaya musuh yang baru kena api tile tidak
 # langsung kena tick burn di giliran yang sama. Log hanya untuk payoff
 # (sebar + status hilang — §4.2 desain); tick-nya sendiri hanya popup
-# damage (-3), seperti _fx_burn pada api tile. Tick api TIDAK pernah
+# damage (-2), seperti _fx_burn pada api tile. Tick api TIDAK pernah
 # menyebabkan wound (aturan Fase 3 — tick burn juga tidak).
 func _burn_tick() -> void:
 	# Target di-snapshot dulu: musuh yang tersulut OLEH sebar di tick
@@ -1736,9 +1740,12 @@ func _burn_tick() -> void:
 # Urutan: jarak Chebyshev naik, seri -> HP terendah dulu, lalu urutan
 # scan (indeks di `enemies`). Hanya musuh hidup di `enemies` yang bisa
 # tersulut — ilusi dan halusinasi TIDAK PERNAH (mereka bukan musuh, dan
-# tidak ada di daftar ini). Rantai: musuh tersulut yang mati terbakar
-# memanggil _spread_burn lagi lewat _kill_enemy (tiap musuh hanya mati
-# sekali, jadi rantai berhenti sendiri).
+# tidak ada di daftar ini). Revisi §1: tiap yang tersulut langsung kena
+# 5 damage (ignite). Rantai: musuh tersulut yang mati (termasuk oleh
+# ignite) memanggil _spread_burn lagi lewat _kill_enemy (tiap musuh
+# hanya mati sekali, jadi rantai berhenti sendiri; musuh yang masuk
+# 3 terdekat dari DUA kematian berbeda kena ignite dua kali — itu
+# model rantai Revisi §1.3, bukan bug).
 func _spread_burn(dead: Dictionary) -> void:
 	var dead_pos: Vector2i = dead["pos"]
 	var dead_name := str(dead.get("name", ""))
@@ -1761,8 +1768,11 @@ func _spread_burn(dead: Dictionary) -> void:
 			break
 		var e: Dictionary = s["e"]
 		e["burning"] = BURN_TURNS
+		e["hp"] -= BURN_IGNITE_DMG
 		lit += 1
-		_log("The burning %s bursts into flame — the %s catches fire!" % [dead_name, str(e.get("name", ""))])
+		_log("The burning %s bursts into flame — the %s catches fire! (-%d HP)" % [dead_name, str(e.get("name", "")), BURN_IGNITE_DMG])
+		if int(e["hp"]) <= 0:
+			_kill_enemy(e)
 
 
 # Enemy falls: remove from the board + grant loot (see _grant_loot).
@@ -9323,6 +9333,48 @@ func _autotest_balance() -> void:
 			fails.append("%s: 0/10 wins — the finale mix is unwinnable by the scripted S7 player" % mix[0])
 		lines.append("  %-62s win %2d/10  avg turns %5.1f  avg HP left %5.1f" % [
 			mix[0], wins7, float(turns7) / 10.0, float(hp7) / 10.0])
+	# --- STATUS ARENA (fire-only release) ----------------------------------
+	# Api revisi (tick 2 + ignite 5) vs base, wounds off, 10 run/sel.
+	# (a) gerombolan Clear the Ruins — api harus paling sedikit giliran
+	# (revisi: 5,0 vs base 7,0); (b) Hunt the Dying Magician — api
+	# revisi 8,0 = base (memburuk dari api lama 6,0 — tradeoff yang
+	# diketahui Klein saat memilih fire-only); (c) Stone Guardian —
+	# api 6,0 = base. Racun dan bleed TIDAK ada di build ini (Langkah
+	# 2 tidak dirilis): policy "poison"/"bleed" jatuh ke rotasi base,
+	# jadi kolomnya harus = base di ketiga pertarungan.
+	lines.append("STATUS ARENA — fire-only (tick 2 + ignite 5), wounds off, 10 runs/cell (avg turns; lost/stuck = 300):")
+	var arena_fights: Array = [
+		["(a) horde Clear the Ruins (Brigand 8 + Brigand 8 + Wraith 18)", ["brigand", "brigand", "wraith"], "clear_ruins"],
+		["(b) boss Hunt the Dying Magician (Dying Magician 24 + Wraith 18)", ["beyonder_magician", "wraith"], "hunt_magician"],
+		["(c) single Stone Guardian 30", ["stone_guardian"], "rat_infestation"],
+	]
+	var arena_policies: Array = ["base", "fire", "poison", "bleed"]
+	var arena_expected_fire := [5.0, 8.0, 6.0]  # angka api dari arena revisi (Klein sudah tahu tradeoff (b))
+	for fi in range(arena_fights.size()):
+		var f: Array = arena_fights[fi]
+		var avgs := {}
+		var wins_map := {}
+		for pol in arena_policies:
+			var agg: Dictionary = await _status_arena_fight(f[1], f[2], pol)
+			avgs[pol] = float(agg.get("turns_sum", 0)) / float(STATUS_ARENA_RUNS)
+			wins_map[pol] = int(agg.get("wins", 0))
+		lines.append("  %s" % f[0])
+		for pol in arena_policies:
+			lines.append("    %-7s win %2d/%d  avg turns %5.1f" % [pol, int(wins_map[pol]), STATUS_ARENA_RUNS, float(avgs[pol])])
+		for pol in arena_policies:
+			if int(wins_map[pol]) < STATUS_ARENA_RUNS:
+				fails.append("status arena %s: %s won only %d/%d (must win every run)" % [f[0], pol, int(wins_map[pol]), STATUS_ARENA_RUNS])
+		if fi == 0:
+			for pol in arena_policies:
+				if pol == "fire":
+					continue
+				if float(avgs["fire"]) >= float(avgs[pol]):
+					fails.append("status arena %s: fire avg %.1f not strictly fewer than %s avg %.1f" % [f[0], float(avgs["fire"]), pol, float(avgs[pol])])
+		if absf(float(avgs["fire"]) - float(arena_expected_fire[fi])) > 0.05:
+			fails.append("status arena %s: fire avg %.1f (expected %.1f from the revision arena)" % [f[0], float(avgs["fire"]), float(arena_expected_fire[fi])])
+		for pol in ["poison", "bleed"]:
+			if absf(float(avgs[pol]) - float(avgs["base"])) > 0.05:
+				fails.append("status arena %s: %s avg %.1f != base avg %.1f (no bleed/poison in this build — column must equal base)" % [f[0], pol, float(avgs[pol]), float(avgs["base"])])
 	# --- Economy trace: real gameplay path, gold over time ---
 	lines.append("ECONOMY — gold over time (real path: contract wins + shop buys):")
 	save_state.new_game()
@@ -9368,7 +9420,7 @@ func _autotest_balance() -> void:
 	for l in lines:
 		print(l)
 	if fails.is_empty():
-		print("AUTOTEST autotest-balance: PASS - all 10 enemy types fought 20x each + economy trace completed (see BALANCE/ECONOMY lines above).")
+		print("AUTOTEST autotest-balance: PASS - all 10 enemy types fought 20x each + S7 arena mixes winnable + status arena fire-only (fire 5.0/8.0/6.0, poison/bleed = base) + economy trace completed (see BALANCE/ECONOMY/STATUS ARENA lines above).")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-balance: FAIL - " + "; ".join(fails))
@@ -10136,8 +10188,8 @@ func _status_log_has(sub: String) -> bool:
 # Struktur siap diperluas Langkah 2: tambah seksi (bleed) + (racun) di
 # bawah, dengan pola yang sama (setup -> aksi -> asersi -> fails).
 # (a) musuh di tile api mendapat burning 2 giliran (tick api tile).
-# (b) tick burn 3 dmg x 2 giliran lalu hilang (+ log "dies out");
-#     tick burn TIDAK melukai pemain.
+# (b) tick burn 2 dmg x 2 giliran lalu hilang (+ log "dies out");
+#     tick burn TIDAK melukai pemain. (Revisi §1: 3 -> 2.)
 # (c) musuh burning yang mati menyulut 3 terdekat dalam radius 3 — dan
 #     TIDAK menyulut yang ke-4 atau yang di luar radius (langsung via
 #     _kill_enemy, lalu end-to-end via melee _player_attack).
@@ -10169,7 +10221,7 @@ func _autotest_status_effects() -> void:
 		if int(flames.get(ft, -1)) != FLAME_TURNS - 1:
 			fails.append("(a) fire turns=%s after one tick (expected %d)" % [str(flames.get(ft, "")), FLAME_TURNS - 1])
 
-	# --- (b) tick burn 3 dmg x 2 giliran, lalu hilang -----------------------
+	# --- (b) tick burn 2 dmg x 2 giliran, lalu hilang (Revisi §1: 3 -> 2) ---
 	_status_setup_s7()
 	var eb = enemies[0]
 	eb["hp"] = 18
@@ -10177,10 +10229,10 @@ func _autotest_status_effects() -> void:
 	eb["burning"] = BURN_TURNS
 	_start_player_turn()
 	if int(eb["hp"]) != 18 - BURN_DMG or int(eb.get("burning", -1)) != 1:
-		fails.append("(b) after burn tick 1: hp=%d burning=%s (expected 15 / 1)" % [int(eb["hp"]), str(eb.get("burning", ""))])
+		fails.append("(b) after burn tick 1: hp=%d burning=%s (expected %d / 1)" % [int(eb["hp"]), str(eb.get("burning", "")), 18 - BURN_DMG])
 	_start_player_turn()
 	if int(eb["hp"]) != 18 - 2 * BURN_DMG or int(eb.get("burning", -1)) != 0:
-		fails.append("(b) after burn tick 2: hp=%d burning=%s (expected 12 / 0)" % [int(eb["hp"]), str(eb.get("burning", ""))])
+		fails.append("(b) after burn tick 2: hp=%d burning=%s (expected %d / 0)" % [int(eb["hp"]), str(eb.get("burning", "")), 18 - 2 * BURN_DMG])
 	if not _status_log_has("dies out"):
 		fails.append("(b) no 'dies out' log line when burning ended (log=%s)" % str(log_lines))
 	if _has_any_wound():
@@ -10223,8 +10275,11 @@ func _autotest_status_effects() -> void:
 		eb2["hp"] = 8
 		eb2["max_hp"] = 8
 		eb2["burning"] = 0
+		# Revisi §1 (ignite 5): ec hp 6 — ignite 5 -> 1, hidup (bila hp 4,
+		# ignite membunuhnya dan rantai langsung jalan, ed ikut tersulut).
+		# Tie-break HP tetap teruji (6 < 8).
 		var ec := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(0, 3),
-			"hp": 4, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+			"hp": 6, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
 		var ed := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(3, 0),
 			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
 		var ee := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(4, 0),
@@ -10238,15 +10293,16 @@ func _autotest_status_effects() -> void:
 		if int(eb2.get("burning", -1)) != BURN_TURNS:
 			fails.append("(c1) 2nd nearest (d1) not ignited (burning=%s)" % str(eb2.get("burning", "")))
 		if int(ec.get("burning", -1)) != BURN_TURNS:
-			fails.append("(c1) 3rd nearest (d3, hp 4) not ignited (burning=%s)" % str(ec.get("burning", "")))
+			fails.append("(c1) 3rd nearest (d3, hp 6) not ignited (burning=%s)" % str(ec.get("burning", "")))
 		if int(ed.get("burning", -1)) != 0:
 			fails.append("(c1) 4th nearest (d3, hp 8) ignited — tie-break must prefer lower HP (burning=%s)" % str(ed.get("burning", "")))
 		if int(ee.get("burning", -1)) != 0:
 			fails.append("(c1) enemy outside radius (d4) ignited (burning=%s)" % str(ee.get("burning", "")))
 		if not _status_log_has("bursts into flame") or not _status_log_has("catches fire"):
 			fails.append("(c1) no spread log line (log=%s)" % str(log_lines))
-	# (c2) end-to-end via melee: bunuh burning -> sebar -> giliran sudah
-	# men-tick sekali (burning 2 -> 1, -3 HP pada yang tersulut).
+	# (c2) end-to-end via melee: bunuh burning -> sebar (ignite 5) ->
+	# giliran sudah men-tick sekali (burning 2 -> 1, tick 2): yang
+	# tersulut 8 -> 3 (ignite) -> 1 (tick).
 	_status_setup_s7()
 	p = player["pos"]
 	d0 = Vector2i(-1, -1)
@@ -10279,8 +10335,10 @@ func _autotest_status_effects() -> void:
 		eb3["hp"] = 8
 		eb3["max_hp"] = 8
 		eb3["burning"] = 0
+		# Revisi §1: ec2 hp 8 — ignite 5 + tick 2 = 1 (bila hp 6, tick
+		# membunuhnya; tie-break di sini urutan scan, ec2 sebelum ed2).
 		var ec2 := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(0, 3),
-			"hp": 4, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
 		var ed2 := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(3, 0),
 			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
 		var ee2 := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(4, 0),
@@ -10308,10 +10366,10 @@ func _autotest_status_effects() -> void:
 			await get_tree().process_frame
 			if enemies.has(dead2):
 				fails.append("(c2) melee did not kill the burning enemy (hp=%d)" % int(dead2["hp"]))
-			if int(ea2.get("burning", -1)) != 1 or int(ea2["hp"]) != 5:
-				fails.append("(c2) nearest after melee+tick: burning=%s hp=%d (expected 1 / 5)" % [str(ea2.get("burning", "")), int(ea2["hp"])])
-			if int(eb3.get("burning", -1)) != 1 or int(eb3["hp"]) != 5:
-				fails.append("(c2) 2nd nearest after melee+tick: burning=%s hp=%d (expected 1 / 5)" % [str(eb3.get("burning", "")), int(eb3["hp"])])
+			if int(ea2.get("burning", -1)) != 1 or int(ea2["hp"]) != 1:
+				fails.append("(c2) nearest after melee+tick: burning=%s hp=%d (expected 1 / 1)" % [str(ea2.get("burning", "")), int(ea2["hp"])])
+			if int(eb3.get("burning", -1)) != 1 or int(eb3["hp"]) != 1:
+				fails.append("(c2) 2nd nearest after melee+tick: burning=%s hp=%d (expected 1 / 1)" % [str(eb3.get("burning", "")), int(eb3["hp"])])
 			if int(ec2.get("burning", -1)) != 1 or int(ec2["hp"]) != 1:
 				fails.append("(c2) 3rd nearest after melee+tick: burning=%s hp=%d (expected 1 / 1)" % [str(ec2.get("burning", "")), int(ec2["hp"])])
 			if int(ed2.get("burning", -1)) != 0 or int(ed2["hp"]) != 8:
@@ -10385,7 +10443,9 @@ func _autotest_status_effects() -> void:
 		ca["burning"] = BURN_TURNS
 		var cb = enemies[1]
 		cb["pos"] = chain0 + Vector2i(3, 0)
-		cb["hp"] = 5
+		# Revisi §1 (ignite 5): cb hp 8 — ignite 5 -> 3, hidup (bila hp 5,
+		# ignite membunuhnya dan rantai langsung jalan, cc tersulut dini).
+		cb["hp"] = 8
 		cb["burning"] = 0
 		var cc = enemies[2]
 		cc["pos"] = chain0 + Vector2i(6, 0)
@@ -10527,7 +10587,7 @@ func _autotest_status_effects() -> void:
 		fails.append("(i) Flame Controlling cost changed (sp=%s, must stay 2)" % str(fc["cost_sp"]))
 
 	if fails.is_empty():
-		print("AUTOTEST autotest-status-effects: PASS - fire tile ignites (burning 2); burn tick 3 dmg x 2 turns then dies out, never wounds/hits the player; burning death spreads to the 3 closest within Chebyshev 3 (tie-break lowest HP, not the 4th / outside radius) via direct kill and via melee; torch never ignites; player on fire takes 3 dmg with no status; spread chains; suspend round-trips burning + old snapshots backfill to 0; illusion never ignites and still lures burning enemies; Flaming Jump adds no burn; FOES shows 'Burning 2t', tooltip + status_burn.png present, Air Bullet still 8/3/4/2.")
+		print("AUTOTEST autotest-status-effects: PASS - fire tile ignites (burning 2); burn tick 2 dmg x 2 turns then dies out, never wounds/hits the player; burning death spreads to the 3 closest within Chebyshev 3 (tie-break lowest HP, not the 4th / outside radius) via direct kill and via melee, ignite 5 damage on spread; torch never ignites; player on fire takes 3 dmg with no status; spread chains; suspend round-trips burning + old snapshots backfill to 0; illusion never ignites and still lures burning enemies; Flaming Jump adds no burn; FOES shows 'Burning 2t', tooltip + status_burn.png present, Air Bullet still 8/3/4/2.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-status-effects: FAIL - " + "; ".join(fails))
@@ -12858,6 +12918,120 @@ func _balance_s7_fight(types: Array, contract_id: String) -> Dictionary:
 	var res: Dictionary = await _s7_play_current_dungeon()
 	return {"win": bool(res.get("won", false)), "turns": turn,
 		"hp": maxi(int(player.get("hp", 0)), 0), "stuck": bool(res.get("stuck", false))}
+
+
+# --- Status Effects, fire-only release: arena api vs base (§6.3 desain) ---
+# Satu policy per giliran; `policy` = "base" | "fire" | "poison" | "bleed".
+# Semua policy berbagi: focus-fire (musuh pertama di daftar sampai mati),
+# gerak mendekat, dan rotasi dasar Air Bullet + melee. Yang membedakan
+# hanya api — policy "poison"/"bleed" JATUH KE rotasi base karena racun
+# dan bleed TIDAK ada di build ini (Langkah 2 tidak dirilis), jadi
+# kolomnya harus = base. Tanpa shield / Illusion / Spirit Vision (itu
+# variabel lain, bukan efek). Wounds OFF di arena (lihat
+# _status_arena_fight): perbandingan efek-vs-efek, bukan luck luka.
+func _status_arena_act(policy: String) -> void:
+	if phase != "player":
+		return
+	var focus = null
+	for e in enemies:
+		focus = e
+		break
+	if focus == null:
+		_player_wait()
+		return
+	var d := chebyshev(player["pos"], focus["pos"])
+	# Api: nyalakan api DI BAWAH musuh fokus bila bersebelahan (musuh
+	# bersebelahan menyerang, tidak bergerak — api mengenainya di tick
+	# berikut); bila tidak bersebelahan, potong jalannya: nyalakan api di
+	# tile yang AKAN diinjak musuh giliran ini (musuh bergerak lewat
+	# _step_toward yang sama — prediksi ini eksak; api bertahan 2 giliran,
+	# jadi musuh slow yang skip giliran ini pun masih bisa kena).
+	if policy == "fire" and int(focus.get("burning", 0)) <= 0 and int(player.get("sp", 0)) >= 2:
+		var ftile := Vector2i(-1, -1)
+		if adjacent(player["pos"], focus["pos"]) and not flames.has(focus["pos"]):
+			ftile = focus["pos"]
+		else:
+			var estep := _step_toward(focus["pos"], player["pos"])
+			if estep != Vector2i.ZERO:
+				var dest: Vector2i = focus["pos"] + estep
+				if chebyshev(player["pos"], dest) <= 3 and not is_wall(dest) and not is_water(dest) and not flames.has(dest):
+					ftile = dest
+		if ftile.x >= 0:
+			_execute_flame_controlling(ftile)
+			return
+	# Dasar (semua policy): Air Bullet bila siap + dalam jangkauan.
+	if int(cooldowns.get("air_bullet", 0)) <= 0 and int(player.get("sp", 0)) >= 3 and d <= 4:
+		_execute_air_bullet(focus)
+		return
+	if adjacent(player["pos"], focus["pos"]):
+		_player_attack(focus)
+		return
+	var step := _step_toward(player["pos"], focus["pos"])
+	if step != Vector2i.ZERO:
+		_player_move(player["pos"] + step)
+	else:
+		_player_wait()
+
+
+const STATUS_ARENA_RUNS := 10  # run per sel arena api-vs-base
+
+
+# Satu arena S7 vs komposisi `types` di dungeon kontrak `contract_id`,
+# dimainkan dengan `_status_arena_act(policy)`. Wounds OFF: luka (RNG)
+# tidak boleh mengacaukan perbandingan efek-vs-efek. Mengembalikan
+# {wins, turns_sum, hp_sum, stuck} — run yang kalah/stuck dihitung 300
+# giliran (penalti berat) supaya kekalahan tidak menyamar sebagai
+# kemenangan cepat.
+func _status_arena_fight(types: Array, contract_id: String, policy: String) -> Dictionary:
+	var wins := 0
+	var turns_sum := 0
+	var hp_sum := 0
+	var stuck := 0
+	for r in range(STATUS_ARENA_RUNS):
+		save_state.new_game()
+		wounds_enabled = false
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.data["madness"] = 0
+		save_state.add_item("paper", 10)
+		save_state.data["active_contract"] = contract_id
+		start_game()
+		enemies = []
+		for i in range(types.size()):
+			var lt: Dictionary = GameData.ENEMY_TYPES[types[i]]
+			var spot := _find_free_tile_near(2 + i)
+			if spot.x < 0:
+				spot = _find_free_tile_near(5)
+			if spot.x >= 0:
+				enemies.append({"type": types[i], "name": lt["name"], "pos": spot,
+					"hp": int(lt["hp"]), "max_hp": int(lt["hp"]),
+					"dmg": int(lt["dmg"]), "slow": bool(lt["slow"]), "skip": false,
+					"burning": 0})
+		phase = "player"
+		_update_hud()
+		board.queue_redraw()
+		var guard := 0
+		while phase != "over" and not dungeon_cleared and guard < 300:
+			guard += 1
+			if phase == "player":
+				_status_arena_act(policy)
+			await get_tree().process_frame
+			await get_tree().process_frame
+		var won := dungeon_cleared or end_reason == "win"
+		var is_stuck := phase != "over" and not dungeon_cleared
+		if is_stuck:
+			stuck += 1
+		if won:
+			wins += 1
+			turns_sum += turn
+			hp_sum += maxi(int(player.get("hp", 0)), 0)
+		else:
+			turns_sum += 300
+	wounds_enabled = true  # pulihkan default game
+	return {"wins": wins, "turns_sum": turns_sum, "hp_sum": hp_sum, "stuck": stuck}
 
 
 # --- --autotest-story (§6.3) --------------------------------------------------

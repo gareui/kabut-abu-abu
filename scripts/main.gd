@@ -96,6 +96,8 @@
 #     invalid again once the fire burns out, torch adjacency still works
 #   godot --headless --path . -- --autotest-fullscreen   -> fullscreen
 #     buttons exist on title + dungeon HUD; toggle twice must not crash
+#   godot --headless --path . -- --autotest-title-menu  -> main menu ala
+#     Minecraft: title + buttons only, HOW TO PLAY popup + CLOSE
 #   godot --headless --path . -- --autotest-scroll      -> drag-scroll: with
 #     the handler OFF a touch drag must NOT move the board (the bug Klein
 #     reported), with it ON the drag scrolls board + popup; tap still opens
@@ -129,6 +131,8 @@
 #     buffed late-game foes (Magician 24 HP, Guardian 30 HP, Wraith 18 HP)
 #   (under Xvfb) -- --screenshot-fullscreen         -> title screen with
 #     the Fullscreen button (dungeon HUD shot: plain --screenshot)
+#   (under Xvfb) -- --screenshot-how-to             -> title screen with
+#     the HOW TO PLAY popup open (main menu ala Minecraft)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -313,6 +317,7 @@ var end_button: Button
 
 # --- Other screen references -------------------------------------------------
 var continue_button: Button
+var how_to_play_button: Button  # main menu ala Minecraft (Tugas 1): opens the how-to popup
 var title_msg: Label
 var village_msg: Label
 var shop_gold: Label
@@ -448,7 +453,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -495,6 +500,7 @@ func _parse_args() -> void:
 				"autotest-illusion", "autotest-flaming-jump", "autotest-lore",
 				"autotest-wounds", "autotest-sewer", "autotest-sprites",
 				"autotest-audio", "autotest-dialogue", "autotest-fullscreen",
+				"autotest-title-menu",
 				"autotest-story", "autotest-ending", "autotest-suspend",
 				"autotest-scroll", "autotest-village-board",
 				"screenshot", "screenshot-village", "screenshot-abilities",
@@ -509,7 +515,8 @@ func _parse_args() -> void:
 				"screenshot-suspend", "screenshot-harvester",
 				"screenshot-quest", "screenshot-scroll",
 				"screenshot-village-walk", "screenshot-village-dash",
-				"screenshot-sefirah", "screenshot-village-inn"]:
+				"screenshot-sefirah", "screenshot-village-inn",
+				"screenshot-how-to"]:
 			autotest_mode = clean
 
 
@@ -4579,63 +4586,66 @@ func _build_title_screen() -> void:
 	hud.add_child(title_art)
 	var v := _new_screen("title")
 	# Semi-transparent panel so the title art shows through.
-	# Tugas 2: margin panel dipangkas (12 -> 8) supaya judul + tagline baru
-	# tetap muat di 720 px tanpa scroll.
 	var tp := _title_panel_style()
 	tp.content_margin_top = 8
 	tp.content_margin_bottom = 8
 	screens["title"].add_theme_stylebox_override("panel", tp)
-	# Tighter spacing so all three buttons fit in the 720 px viewport.
-	# Tugas 2: 4 -> 2, supaya judul + tagline baru + label Endings tetap
-	# muat tanpa scroll.
-	v.add_theme_constant_override("separation", 2)
+	# Main menu ala Minecraft (Tugas 1, 7 Des 2026): logo besar di atas,
+	# satu kolom tombol sempit di tengah, TANPA paragraf di layar utama.
+	# Intro cerita + how-to-play + catatan landscape pindah ke popup
+	# HOW TO PLAY (teks sama persis, lihat _how_to_play_text).
+	v.add_theme_constant_override("separation", 8)
 
-	# Tugas 2: menu lebih profesional — judul Cinzel emas lebih besar,
-	# tagline fan-game di bawahnya, TitleArt (bulan/bintang/kabut) tetap
-	# jadi latar hidup di balik panel semi-transparan.
-	var t := _make_title_label("GRAY FOG", 36, UITheme.GOLD, true)
+	var top_spacer := Control.new()
+	top_spacer.custom_minimum_size = Vector2(0, 44)
+	v.add_child(top_spacer)
+
+	# Logo besar ala Minecraft (dulu 36) + tagline fan-game di bawahnya.
+	var t := _make_title_label("GRAY FOG", 64, UITheme.GOLD, true)
 	v.add_child(t)
 	v.add_child(_make_label("A LORD OF THE MYSTERIES FAN GAME",
 		14, UITheme.GOLD, true))
 	v.add_child(UITheme.make_divider())
-	v.add_child(_make_label("Phase 4 — Seer, Sequence 9 · Fool Pathway",
-		16, UITheme.TEXT_MUTED, true))
-	v.add_child(_make_label(
-		"Tingen, Kingdom of Loen, 1349. You are a new member of the Nighthawks — a Sequence 9 Beyonder of the Seer Pathway.\n"
-		+ "Victims are found with their characteristics gone. Someone is harvesting Beyonders.\n\n"
-		+ "Take a contract, prepare supplies, enter the dungeon. Gather ingredients, brew potions, and advance in Sequence —\n"
-		+ "before the gray fog swallows your sanity.",
-		13, UITheme.PARCHMENT, true))
-	v.add_child(_make_label(
-		"HOW TO PLAY\n"
-		+ "• Tingen village: take a contract, buy supplies at the shop, brew potions.\n"
-		+ "• Dungeon: tap an adjacent tile to move, tap an enemy to attack.\n"
-		+ "• Spirit Vision (button): 3 Spirituality, +10 Madness, next attack +3 damage.\n"
-		+ "• New abilities unlock as your Sequence rises (Clown S8, Magician S7) — Ability panel in the dungeon.\n"
-		+ "• Divination in the village (1x per expedition) foretells the dungeon's contents before you depart.\n"
-		+ "• Win: defeat all enemies. Lose: HP runs out, or Madness hits 100 (losing control).\n"
-		+ "• Sefirah Castle: rest (Madness -30), visit an Anchor (-15), save the game.",
-		13, UITheme.TEXT_MUTED, true))
-	v.add_child(_make_label("Best played in landscape — rotate your phone for the full view.",
-		14, UITheme.PARCHMENT, true))
-	v.add_child(UITheme.make_divider())
+
+	var mid_spacer := Control.new()
+	mid_spacer.custom_minimum_size = Vector2(0, 28)
+	v.add_child(mid_spacer)
+
+	# Kolom tombol terpusat, lebar tetap 360 px — satu kolom sempit di
+	# tengah seperti Minecraft / Stardew, bukan tombol selebar layar.
+	var btn_center := CenterContainer.new()
+	btn_center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(btn_center)
+	var btn_col := VBoxContainer.new()
+	btn_col.custom_minimum_size = Vector2(360, 0)
+	btn_col.add_theme_constant_override("separation", 8)
+	btn_center.add_child(btn_col)
 
 	var start_button := _make_primary_button("START")
-	start_button.custom_minimum_size = Vector2(0, 44)
+	start_button.custom_minimum_size = Vector2(0, 48)
 	start_button.pressed.connect(_on_new_game)
-	v.add_child(start_button)
+	btn_col.add_child(start_button)
 
 	continue_button = _make_big_button("CONTINUE")
-	continue_button.custom_minimum_size = Vector2(0, 44)
+	continue_button.custom_minimum_size = Vector2(0, 48)
 	continue_button.pressed.connect(_on_continue)
-	v.add_child(continue_button)
+	btn_col.add_child(continue_button)
 
-	# Mute + Fullscreen share one row, so the title screen still fits the
-	# 720 px viewport without scrolling (it was already exactly at
-	# capacity before the Fullscreen button existed).
+	how_to_play_button = _make_big_button("HOW TO PLAY")
+	how_to_play_button.custom_minimum_size = Vector2(0, 48)
+	how_to_play_button.pressed.connect(_show_how_to_play)
+	btn_col.add_child(how_to_play_button)
+
+	var settings_button := _make_big_button("SETTINGS")
+	settings_button.custom_minimum_size = Vector2(0, 48)
+	settings_button.pressed.connect(_show_settings_popup)
+	btn_col.add_child(settings_button)
+
+	# Mute + Fullscreen: baris kecil di bawah tumpukan tombol, supaya
+	# layar utama tetap muat di 720 px tanpa scroll.
 	var sound_row := HBoxContainer.new()
 	sound_row.add_theme_constant_override("separation", 8)
-	v.add_child(sound_row)
+	btn_col.add_child(sound_row)
 	mute_button_title = _make_big_button("♪ ON")
 	mute_button_title.custom_minimum_size = Vector2(0, 44)
 	mute_button_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -4649,18 +4659,42 @@ func _build_title_screen() -> void:
 	fullscreen_button_title.pressed.connect(_toggle_fullscreen)
 	sound_row.add_child(fullscreen_button_title)
 
-	# Fase 3: Settings (volume sliders) on the title screen.
-	var settings_button := _make_big_button("SETTINGS")
-	settings_button.custom_minimum_size = Vector2(0, 44)
-	settings_button.pressed.connect(_show_settings_popup)
-	v.add_child(settings_button)
+	var bottom_spacer := Control.new()
+	bottom_spacer.custom_minimum_size = Vector2(0, 20)
+	v.add_child(bottom_spacer)
 
 	title_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(title_msg)
 
-	# Fase 4 (§1.1): ending yang sudah ditemukan di run sebelumnya.
+	# Fase 4 (§1.1): ending yang sudah ditemukan di run sebelumnya —
+	# footer kecil di bawah tombol, bukan blok teks.
 	title_endings_label = _make_label("", 14, UITheme.TEXT_MUTED, true)
 	v.add_child(title_endings_label)
+
+
+# Main menu ala Minecraft (Tugas 1): intro + how-to-play pindah dari layar
+# utama ke popup ini. Teks SAMA PERSIS dengan yang dulu di layar utama —
+# hanya pindah tempat, tidak ada kata yang diubah atau dihapus.
+func _show_how_to_play() -> void:
+	_sfx("click")
+	_show_popup("HOW TO PLAY", _how_to_play_text(), "how_to_play", "CLOSE")
+
+
+func _how_to_play_text() -> String:
+	return "Phase 4 — Seer, Sequence 9 · Fool Pathway\n\n" \
+		+ "Tingen, Kingdom of Loen, 1349. You are a new member of the Nighthawks — a Sequence 9 Beyonder of the Seer Pathway.\n" \
+		+ "Victims are found with their characteristics gone. Someone is harvesting Beyonders.\n\n" \
+		+ "Take a contract, prepare supplies, enter the dungeon. Gather ingredients, brew potions, and advance in Sequence —\n" \
+		+ "before the gray fog swallows your sanity.\n\n" \
+		+ "HOW TO PLAY\n" \
+		+ "• Tingen village: take a contract, buy supplies at the shop, brew potions.\n" \
+		+ "• Dungeon: tap an adjacent tile to move, tap an enemy to attack.\n" \
+		+ "• Spirit Vision (button): 3 Spirituality, +10 Madness, next attack +3 damage.\n" \
+		+ "• New abilities unlock as your Sequence rises (Clown S8, Magician S7) — Ability panel in the dungeon.\n" \
+		+ "• Divination in the village (1x per expedition) foretells the dungeon's contents before you depart.\n" \
+		+ "• Win: defeat all enemies. Lose: HP runs out, or Madness hits 100 (losing control).\n" \
+		+ "• Sefirah Castle: rest (Madness -30), visit an Anchor (-15), save the game.\n\n" \
+		+ "Best played in landscape — rotate your phone for the full view."
 
 
 # --- Screen: Village (Tingen) ----------------------------------------------
@@ -6098,6 +6132,27 @@ func _take_screenshot() -> void:
 	save_state.new_game()
 	if autotest_mode == "screenshot-title":
 		show_screen("title")
+	elif autotest_mode == "screenshot-how-to":
+		# Main menu ala Minecraft (Tugas 1): popup HOW TO PLAY di atas
+		# title screen baru — teks panjang, harus terbaca + bisa scroll.
+		# Dua frame: atas (intro) + bawah (daftar bullet + penutup).
+		show_screen("title")
+		_show_how_to_play()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().create_timer(0.5).timeout
+		var img_h := get_viewport().get_texture().get_image()
+		img_h.save_png("/tmp/lotm-shot-how-to.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-how-to.png")
+		if popup_scroll != null:
+			popup_scroll.scroll_vertical = 100000
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var img_hb := get_viewport().get_texture().get_image()
+		img_hb.save_png("/tmp/lotm-shot-how-to-bottom.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-how-to-bottom.png")
+		get_tree().quit(0)
+		return
 	elif autotest_mode == "screenshot-fullscreen":
 		# Title screen with the Fullscreen button (the dungeon HUD button
 		# is verified by the plain --screenshot dungeon frame).
@@ -6618,6 +6673,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-sefirah.png"
 	elif autotest_mode == "screenshot-village-inn":
 		path = "/tmp/lotm-shot-village-inn.png"
+	elif autotest_mode == "screenshot-how-to":
+		path = "/tmp/lotm-shot-how-to.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -6702,6 +6759,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-fullscreen":
 		await _autotest_fullscreen()
+		return
+
+	if autotest_mode == "autotest-title-menu":
+		await _autotest_title_menu()
 		return
 
 	if autotest_mode == "autotest-shop":
@@ -9207,6 +9268,70 @@ func _autotest_fullscreen() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-fullscreen: FAIL - %s" % ", ".join(fails))
+		get_tree().quit(1)
+
+
+# --- Autotest: main menu ala Minecraft (Tugas 1, 7 Des 2026) ---------------
+# Layar utama hanya nama + tombol: tidak ada label panjang di sana.
+# HOW TO PLAY membuka popup berisi teks lama yang sama persis (intro +
+# how-to + landscape), CLOSE menutupnya. Semua fungsi lama tetap
+# terjangkau (START / CONTINUE / SETTINGS / mute / Fullscreen).
+func _autotest_title_menu() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	show_screen("title")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# 1. Semua label di layar utama pendek (nama + tagline + footer saja).
+	var all: Array = []
+	_collect_card_descendants(screens["title"], all)
+	var btn_texts: Array[String] = []
+	for c in all:
+		if c is Label:
+			var lab := c as Label
+			if lab.text.length() > 60:
+				fails.append("long label on title: '%s...'" % lab.text.left(40))
+		if c is Button:
+			btn_texts.append((c as Button).text)
+	# 2. Tumpukan tombol lengkap, label tepat.
+	for w in ["START", "CONTINUE", "HOW TO PLAY", "SETTINGS", "⛶ Fullscreen"]:
+		if not btn_texts.has(w):
+			fails.append("missing button '%s' (got: %s)" % [w, ", ".join(btn_texts)])
+	var mute_found := false
+	for g in btn_texts:
+		if g.begins_with("♪"):
+			mute_found = true
+	if not mute_found:
+		fails.append("missing mute button (got: %s)" % ", ".join(btn_texts))
+	if continue_button != null and continue_button.visible != GameState.save_exists():
+		fails.append("CONTINUE visibility mismatch with save_exists()")
+	# 3. HOW TO PLAY -> popup berisi teks lama, CLOSE menutupnya.
+	if how_to_play_button == null:
+		fails.append("how_to_play_button missing")
+	else:
+		_show_how_to_play()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if popup_panel == null or not popup_panel.visible:
+			fails.append("how-to popup did not open")
+		else:
+			if popup_title.text != "HOW TO PLAY":
+				fails.append("popup title=%s" % popup_title.text)
+			for needle in ["Nighthawks", "Spirit Vision", "Sefirah Castle",
+					"Best played in landscape", "Fool Pathway"]:
+				if needle not in popup_text.text:
+					fails.append("popup text missing '%s'" % needle)
+			if popup_primary.text != "CLOSE":
+				fails.append("popup primary=%s" % popup_primary.text)
+			_on_popup_primary()
+			await get_tree().process_frame
+			if popup_panel.visible:
+				fails.append("how-to popup did not close")
+	if fails.is_empty():
+		print("AUTOTEST autotest-title-menu: PASS - title has name + buttons only (no long labels), HOW TO PLAY opens the popup with the full old text, CLOSE closes it, START/CONTINUE/SETTINGS/mute/Fullscreen all present.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-title-menu: FAIL - %s" % ", ".join(fails))
 		get_tree().quit(1)
 
 

@@ -427,11 +427,17 @@ yang di-tap, dan gerak > 1 tile = DASH.
   the Harvester sprite. NPCs reuse the existing portraits; the player
   token reuses the idle/walk_1 sprites.
 - **Main menu** — gold Cinzel title + new tagline "A LORD OF THE
-  MYSTERIES FAN GAME" over the living TitleArt (moon/stars/fog); the
-  info block is 13 px Spectral (the one exception to the 14 px rule —
-  the only way to keep the whole menu + the "Endings found" line on a
-  single 720 px screen without scrolling) and the title buttons are
-  44 px (the 44 px minimum, not 48).
+  MYSTERIES FAN GAME" over the living TitleArt (moon/stars/fog). Since
+  7 Dec 2026 15:08 WIB (Klein: "gaperlu banyak tulisan"): Minecraft-style
+  — logo besar (64 px) + satu kolom tombol sempit 360 px di tengah
+  (START / CONTINUE / HOW TO PLAY / SETTINGS + baris kecil mute +
+  Fullscreen), "Endings found" jadi footer kecil; intro cerita +
+  how-to-play + catatan landscape PINDAH ke popup HOW TO PLAY (teks
+  sama persis, bisa scroll, tombol CLOSE) — layar utama bersih, tanpa
+  blok teks. Refs: `../ui-polish/main-menu-refs.md` (Minecraft / Slay
+  the Spire / Hades / Stardew Valley). No mechanic, balance, number,
+  content, viewport, font, palette, save/load, or Fullscreen/auto-lock
+  behaviour changed.
 - **Dressing referensi kedua Klein (Bullet Hell Zombies, @kclustudios) —
   dalam scope, tanpa ubah mekanik** — palet papan digeser hangat-gelap
   (interior kayu gelap), karpet merah redup di jalur bawah, meja + bangku

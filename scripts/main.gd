@@ -16,7 +16,7 @@
 # Stage 2 adds (in this file): dungeon generator (3 hand-made ruin layouts
 # + 1 village road template, random enemy spawns on reachable tiles, 2 torches),
 # all S9–S7 abilities from GameData.ABILITIES (Ability panel in the dungeon HUD),
-# new enemies Beyonder Liar + Lavos Squid, Madness tier effects (§6 of the doc),
+# new enemies Rogue Seer + Lavos Squid, Madness tier effects (§6 of the doc),
 # enemy loot (gold / materials / characteristics), and Divination in the village.
 # Simplifications vs RENCANA-PROGRESI-LOTM.md §4/§6 — see README.
 #
@@ -24,15 +24,15 @@
 # (Seer: Divination +20% max 5x & completed dungeon +10%; Clown: end a turn
 # with HP <25% without fleeing +34%; Magician: start a battle prepared
 # before the first attack +34%), a simple ritual (S9→S8: kill
-# 1 Wraith; S8→S7: kill 1 Beyonder Liar), drinking a potion → Sequence up
+# 1 Wraith; S8→S7: kill 1 Rogue Clown), drinking a potion → Sequence up
 # (requires: own the potion, digestion 100%, ritual complete; failure = potion
 # lost + Madness +30; Madness 100 while drinking = losing control, run
 # over), losing an Anchor when defeated at HP 0 (25%: 1 anchor lost,
 # Madness +10 immediately, safe limit −10/anchor), a generic popup panel
 # (drink confirmation / result / losing control), and a progression autotest.
-# Stage 3 also fixes 2 progression blockers: (a) new enemies Beyonder
-# Liar S8/S7 + Hunt Beyonder Clown/Magician contracts as sources of
-# Clown/Magician Beyonder Characteristics; (b) brewing can now use
+# Stage 3 also fixes 2 progression blockers: (a) new enemies Rogue
+# Clown S8 / Rogue Magician S7 + Hunt the Wounded Clown / Hunt the Dying
+# Magician contracts as sources of Clown/Magician Beyonder Characteristics; (b) brewing can now use
 # characteristics from data["characteristics"] (via _ingredient_count),
 # not just inventory. The recipe list on the brew screen now sits inside
 # a ScrollContainer so the DRINK + "Back to Village" buttons stay visible
@@ -63,7 +63,7 @@
 #   godot --headless --path . -- --autotest-brew       -> brew an S9 potion, check inventory
 #   godot --headless --path . -- --autotest-abilities  -> Paper Dagger (S8) + Air Bullet (S7)
 #   godot --headless --path . -- --autotest-madness-tier -> Uneasy/Disturbed tiers + whispers
-#   godot --headless --path . -- --autotest-loot       -> kill a Beyonder Liar, check characteristics
+#   godot --headless --path . -- --autotest-loot       -> kill a Rogue Seer, check characteristics
 #   godot --headless --path . -- --autotest-progression -> full S9->S8->S7 flow (brew, acting,
 #     ritual, drinking potions) + Magician acting; PASS only if every step verifies
 #   godot --headless --path . -- --autotest-progression-fail -> failed drink (force fail):
@@ -289,7 +289,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game", "screenshot-rogue"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -320,12 +320,12 @@ func _parse_args() -> void:
 				"autotest-progression", "autotest-progression-fail",
 				"autotest-inheritance", "autotest-balance",
 				"autotest-manual-leave", "autotest-move-preview",
-				"autotest-illusion",
+				"autotest-illusion", "autotest-lore",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
 				"screenshot-popup", "screenshot-move", "screenshot-illusion",
-				"screenshot-late-game"]:
+				"screenshot-late-game", "screenshot-rogue"]:
 			autotest_mode = clean
 
 
@@ -482,6 +482,36 @@ func _setup_default_board_state() -> void:
 # Start a dungeon from the active contract. HP/SP/Madness come from save_state.
 # The dungeon is generated from CONTRACTS[].dungeon; enemy composition from
 # CONTRACTS[].enemies; random spawns on reachable floor tiles.
+# --- Lore consistency: rogue Beyonders scale with the player --------------
+# A low-Sequence Beyonder can never beat a higher one in a fair duel, so a
+# rogue Beyonder is ALWAYS the player's own Sequence: a Sequence 9 rogue is
+# a Rogue Seer, Sequence 8 a Rogue Clown, Sequence 7 a Rogue Magician.
+# Higher-Sequence characteristics only ever come from wounded/dying
+# Beyonders (Wounded Clown / Dying Magician), never from a fair duel.
+func _scaled_liar_type(seq: int) -> String:
+	match seq:
+		8:
+			return "beyonder_liar_s8"
+		7:
+			return "beyonder_liar_s7"
+	return "beyonder_liar"
+
+
+# Hunt the Wraith pays a Beyonder Characteristic of the player's own
+# Sequence (the rogue that condenses there is the player's Sequence).
+# Other contracts pay fixed rewards.
+func _scaled_contract_reward_items(cid: String) -> Dictionary:
+	if cid != "hunt_wraith":
+		return GameData.CONTRACTS[cid]["reward_items"]
+	var seq := int(save_state.data.get("sequence", 9))
+	var ch := "characteristic_seer"
+	if seq == 8:
+		ch = "characteristic_clown"
+	elif seq <= 7:
+		ch = "characteristic_magician"
+	return {ch: 1}
+
+
 func start_game() -> void:
 	var d: Dictionary = save_state.data
 	player = {"pos": Vector2i(1, 6),
@@ -501,9 +531,13 @@ func start_game() -> void:
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		comp = GameData.CONTRACTS[cid]["enemies"]
 	var spawns := _pick_spawn_tiles(comp.size(), 3)
+	var seq_n := int(d.get("sequence", 9))
 	enemies = []
 	for i in range(comp.size()):
 		var etype: String = str(comp[i])
+		# Lore rule: a rogue Beyonder is always the player's own Sequence.
+		if etype == "beyonder_liar":
+			etype = _scaled_liar_type(seq_n)
 		var t: Dictionary = GameData.ENEMY_TYPES[etype]
 		var pos := Vector2i(10, 1)
 		if i < spawns.size():
@@ -544,7 +578,6 @@ func start_game() -> void:
 	var cname := "Ruins"
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		cname = GameData.CONTRACTS[cid]["name"]
-	var seq_n := int(d.get("sequence", 9))
 	dungeon_title.text = "GRAY FOG  ·  %s  ·  %s S%d" % [cname, _sequence_name(seq_n), seq_n]
 	dungeon_info.text = "Contract: %s — defeat all enemies." % cname
 	_rebuild_ability_buttons()
@@ -863,7 +896,7 @@ func _player_attack(e: Dictionary) -> void:
 
 
 # Enemy falls: remove from the board + grant loot (see _grant_loot).
-# Stage 3: killing the ritual enemy (Wraith at S9, Beyonder Liar at S8)
+# Stage 3: killing the ritual enemy (Wraith at S9, Rogue Clown at S8)
 # marks that Sequence's ritual complete (once per advancement).
 func _kill_enemy(e: Dictionary) -> void:
 	enemies.erase(e)
@@ -884,8 +917,10 @@ func _kill_enemy(e: Dictionary) -> void:
 
 # Loot when an enemy falls (numbers from §4/§2 of the doc + ENEMY_TYPES data).
 # Brigand -> gold 5-10; Wraith -> gold 10-15 + 50% Star Crystal;
-# Beyonder Liar -> 1 Seer Beyonder Characteristic; Lavos Squid -> 1 Lavos Squid Blood.
-# Beyonder Clown/Magician (Stage 3) -> 1 Clown/Magician Beyonder Characteristic.
+# Rogue Seer -> 1 Seer Beyonder Characteristic; Lavos Squid -> 1 Lavos Squid Blood.
+# Rogue Clown / Rogue Magician (lore scaling) -> 1 Clown/Magician Beyonder
+# Characteristic. Wounded Clown / Dying Magician (Stage 3) -> 1 Clown/Magician
+# Beyonder Characteristic.
 # Rat / Stone Guardian (Phase 2) -> gold 2-4 / 15-20.
 func _grant_loot(e: Dictionary) -> void:
 	var etype := str(e.get("type", ""))
@@ -904,6 +939,12 @@ func _grant_loot(e: Dictionary) -> void:
 		"beyonder_liar":
 			loot_characteristics.append("characteristic_seer")
 			_log("Loot: Seer Beyonder Characteristic settles!")
+		"beyonder_liar_s8":
+			loot_characteristics.append("characteristic_clown")
+			_log("Loot: Clown Beyonder Characteristic settles!")
+		"beyonder_liar_s7":
+			loot_characteristics.append("characteristic_magician")
+			_log("Loot: Magician Beyonder Characteristic settles!")
 		"beyonder_clown":
 			loot_characteristics.append("characteristic_clown")
 			_log("Loot: Clown Beyonder Characteristic settles!")
@@ -1617,9 +1658,19 @@ func _win() -> void:
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		var c: Dictionary = GameData.CONTRACTS[cid]
 		save_state.add_gold(int(c["reward_gold"]))
-		var items: Dictionary = c["reward_items"]
+		# Lore rule: Hunt the Wraith pays the characteristic of the
+		# player's own Sequence (see _scaled_contract_reward_items).
+		var items: Dictionary = _scaled_contract_reward_items(cid)
 		for id in items.keys():
-			save_state.add_item(id, int(items[id]))
+			# Beyonder Characteristics belong in data["characteristics"]
+			# (the brew-usable store, like dungeon loot) — not the
+			# inventory, where _ingredient_count never looks.
+			if str(id).begins_with("characteristic_"):
+				var ch: Dictionary = save_state.data.get("characteristics", {})
+				ch[id] = int(ch.get(id, 0)) + int(items[id])
+				save_state.data["characteristics"] = ch
+			else:
+				save_state.add_item(id, int(items[id]))
 		var done: Array = save_state.data.get("contracts_done", [])
 		done.append(cid)
 		save_state.data["contracts_done"] = done
@@ -1788,13 +1839,14 @@ func _on_magician_first_attack() -> void:
 
 
 # Simple ritual (§5 of the doc, v1): S9→S8 kill 1 Wraith, S8→S7 kill
-# 1 Beyonder Liar — each within one dungeon, once per advancement.
+# 1 Rogue Clown (the rogue of the player's own Sequence) — each within
+# one dungeon, once per advancement.
 func _ritual_target_for(seq: int) -> String:
 	match seq:
 		9:
 			return "wraith"
 		8:
-			return "beyonder_liar"
+			return "beyonder_liar_s8"
 	return ""
 
 
@@ -2247,12 +2299,16 @@ func _update_ability_buttons() -> void:
 
 
 # Short enemy name for one-line HUD labels (enemy status + intent): the
-# full names ("Wild Beyonder S7", "Stone Guardian") are too long — with
-# 3 enemies the status line wrapped onto the footer label below it, and a
-# long intent line was clipped by the viewport bottom. Log lines and the
-# board keep the full names.
+# full names ("Wounded Clown Beyonder", "Dying Magician Beyonder",
+# "Stone Guardian") are too long — with 3 enemies the status line wrapped
+# onto the footer label below it, and a long intent line was clipped by
+# the viewport bottom. Log lines and the board keep the full names.
+# "Rogue Seer" / "Rogue Clown" are already short; both Magician names
+# shorten to "Mage" — "Dying Magician" (14 chars) wrapped the S7 intent
+# line ("...will move closer.") onto a second line clipped by the
+# viewport bottom, while the 11-char "Beyonder S7" it replaced fit.
 func _short_enemy_name(full: String) -> String:
-	return full.replace("Wild Beyonder", "Beyonder").replace("Stone Guardian", "Guardian")
+	return full.replace("Wounded Clown Beyonder", "Wounded Clown").replace("Dying Magician Beyonder", "Dying Mage").replace("Rogue Magician", "Rogue Mage").replace("Stone Guardian", "Guardian")
 
 
 func _ability_short_name(ability_id: String) -> String:
@@ -3199,14 +3255,18 @@ func _refresh_contracts() -> void:
 		contracts_rows.remove_child(c)
 		c.queue_free()
 	var active: String = str(save_state.data.get("active_contract", ""))
+	var seq := int(save_state.data.get("sequence", 9))
 	for id in GameData.CONTRACTS.keys():
 		var ct: Dictionary = GameData.CONTRACTS[id]
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 4)
 		box.add_child(_make_label(str(ct["name"]), 18, Color(0.9, 0.9, 0.95)))
 		box.add_child(_make_label(str(ct["desc"]), 15))
+		# Hunt the Wraith pays the characteristic of the player's own
+		# Sequence — show the scaled reward, not the static data value,
+		# so what is shown is what the win grants.
 		box.add_child(_make_label("Reward: %d gold + %s" % [
-			int(ct["reward_gold"]), _items_text(ct["reward_items"])],
+			int(ct["reward_gold"]), _items_text(_scaled_contract_reward_items(id))],
 			15, Color(0.95, 0.8, 0.3)))
 		if id == active:
 			var on := _make_big_button("ACTIVE ✓ — You are running this contract")
@@ -3214,6 +3274,11 @@ func _refresh_contracts() -> void:
 			box.add_child(on)
 		else:
 			var take := _make_big_button("TAKE CONTRACT")
+			# Lore gate: Hunt the Dying Magician needs Sequence 8 (Clown)
+			# or higher — a Seer cannot take it, even by accident.
+			if id == "hunt_magician" and seq > 8:
+				take.disabled = true
+				box.add_child(_make_label("Requires Sequence 8 (Clown)", 15, Color(0.95, 0.55, 0.4)))
 			take.pressed.connect(_take_contract.bind(id))
 			box.add_child(take)
 		contracts_rows.add_child(box)
@@ -3221,6 +3286,12 @@ func _refresh_contracts() -> void:
 
 func _take_contract(contract_id: String) -> void:
 	_sfx("click")
+	# Lore gate: Hunt the Dying Magician requires Sequence 8 (Clown) or
+	# higher. The button is disabled at S9, but the gate is enforced here
+	# too, so no call site can take it early.
+	if contract_id == "hunt_magician" and int(save_state.data.get("sequence", 9)) > 8:
+		contracts_msg.text = "This contract requires Sequence 8 (Clown) or higher."
+		return
 	save_state.data["active_contract"] = contract_id
 	save_state.data["divination_used"] = false  # new expedition: divination allowed again
 	_refresh_contracts()
@@ -3552,6 +3623,22 @@ func _take_screenshot() -> void:
 					"dmg": int(lt["dmg"]), "slow": bool(lt["slow"]), "skip": false})
 		_update_hud()
 		board.queue_redraw()
+	elif autotest_mode == "screenshot-rogue":
+		# S8 Hunt the Wraith: the rogue is a Rogue Clown (Sequence-matched),
+		# placed 2 tiles from the player; the Wraith is parked far away so
+		# the HUD enemy line + board show the rogue clearly.
+		save_state.data["sequence"] = 8
+		save_state.data["active_contract"] = "hunt_wraith"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		for e in enemies:
+			if str(e.get("type", "")) == "beyonder_liar_s8":
+				var spot := _find_free_tile_near(2)
+				if spot.x >= 0:
+					e["pos"] = spot
+		_update_hud()
+		board.queue_redraw()
 	else:
 		if autotest_mode == "screenshot-abilities":
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
@@ -3573,6 +3660,17 @@ func _take_screenshot() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().create_timer(0.5).timeout
+	if autotest_mode == "screenshot-contracts":
+		# Scroll to the bottom only after layout settled (setting it
+		# earlier gets reset): Hunt the Dying Magician is the last hunt
+		# contract, and its Sequence 8 gate note + disabled TAKE button
+		# are what this shot verifies. Parent chain: contracts_rows ->
+		# screen VBox -> outer ScrollContainer.
+		var sc := contracts_rows.get_parent().get_parent() as ScrollContainer
+		if sc != null:
+			sc.scroll_vertical = 100000
+		await get_tree().process_frame
+		await get_tree().process_frame
 	var img := get_viewport().get_texture().get_image()
 	var path := "/tmp/lotm-shot.png"
 	if autotest_mode == "screenshot-title":
@@ -3599,6 +3697,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-illusion.png"
 	elif autotest_mode == "screenshot-late-game":
 		path = "/tmp/lotm-shot-late-game.png"
+	elif autotest_mode == "screenshot-rogue":
+		path = "/tmp/lotm-shot-rogue.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -3631,6 +3731,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-illusion":
 		await _autotest_illusion()
+		return
+
+	if autotest_mode == "autotest-lore":
+		await _autotest_lore()
 		return
 
 	if autotest_mode == "autotest-shop":
@@ -3749,13 +3853,13 @@ func _run_autotest() -> void:
 		save_state.new_game()
 		save_state.data["active_contract"] = "hunt_wraith"
 		start_game()
-		# Find the Beyonder Liar; move other enemies to the farthest tiles.
+		# Find the Rogue Seer; move other enemies to the farthest tiles.
 		var liar = null
 		for e in enemies:
 			if str(e.get("type", "")) == "beyonder_liar":
 				liar = e
 		if liar == null:
-			print("AUTOTEST autotest-loot: FAIL - contract hunt_wraith has no Beyonder Liar.")
+			print("AUTOTEST autotest-loot: FAIL - contract hunt_wraith has no Rogue Seer.")
 			get_tree().quit(1)
 			return
 		var far := Vector2i(10, 1)
@@ -3770,7 +3874,7 @@ func _run_autotest() -> void:
 		for e in enemies:
 			if e != liar:
 				e["pos"] = far
-		# Scripted battle: teleport beside the Beyonder Liar, attack.
+		# Scripted battle: teleport beside the Rogue Seer, attack.
 		var guard3 := 0
 		while int(liar["hp"]) > 0 and guard3 < 30:
 			guard3 += 1
@@ -3788,7 +3892,7 @@ func _run_autotest() -> void:
 		var ch: Dictionary = save_state.data.get("characteristics", {})
 		var state_ok := int(ch.get("characteristic_seer", 0)) == 1
 		if loot_ok and state_ok:
-			print("AUTOTEST autotest-loot: PASS - Beyonder Liar fell, 1 Seer Beyonder Characteristic entered state.")
+			print("AUTOTEST autotest-loot: PASS - Rogue Seer fell, 1 Seer Beyonder Characteristic entered state.")
 			get_tree().quit(0)
 		else:
 			print("AUTOTEST autotest-loot: FAIL - liar_hp=%d loot=%s state=%s." % [int(liar["hp"]), str(loot_ok), str(state_ok)])
@@ -3870,6 +3974,111 @@ func _autotest_kill_target(target_type: String, use_spirit: bool) -> Variant:
 	return target
 
 
+# --- Lore-consistency autotest ------------------------------------------------
+# (a) Hunt the Wraith spawns a rogue of the player's own Sequence
+# (S9 Rogue Seer / S8 Rogue Clown / S7 Rogue Magician); (b) the S8→S7
+# ritual completes after the Rogue Clown falls; (c) TAKE Hunt the Dying
+# Magician is refused at S9 and allowed at S8; (d) the Hunt the Wraith
+# reward characteristic matches the player's Sequence (loot 1 + reward 1
+# = 2 of the matching characteristic, 0 of any other).
+func _autotest_lore() -> void:
+	var fails: Array[String] = []
+	# (a) Rogue scaling per Sequence.
+	for seq in [9, 8, 7]:
+		save_state.new_game()
+		save_state.data["sequence"] = seq
+		save_state.data["active_contract"] = "hunt_wraith"
+		start_game()
+		var expected := _scaled_liar_type(seq)
+		var found := false
+		for e in enemies:
+			if str(e.get("type", "")) == expected \
+					and str(e.get("name", "")) == str(GameData.ENEMY_TYPES[expected]["name"]):
+				found = true
+		if not found:
+			fails.append("S%d hunt_wraith spawned no %s" % [seq, expected])
+	# (b) Ritual S8->S7 completes after the Rogue Clown falls.
+	save_state.new_game()
+	save_state.data["sequence"] = 8
+	save_state.data["active_contract"] = "hunt_wraith"
+	start_game()
+	var rogue = null
+	for e in enemies:
+		if str(e.get("type", "")) == "beyonder_liar_s8":
+			rogue = e
+	if rogue == null:
+		fails.append("S8 hunt_wraith has no Rogue Clown")
+	else:
+		# Deterministic kill setup: park the Wraith far away, then place
+		# the rogue on a known free tile near the player (a rogue spawned
+		# in a wall pocket has no free adjacent tile and the scripted
+		# kill loop breaks out early — flaky across dungeon layouts).
+		_autotest_move_enemies_far()
+		var rspot := _find_free_tile_near(2)
+		if rspot.x >= 0:
+			rogue["pos"] = rspot
+		await _autotest_kill_target("beyonder_liar_s8", true)
+		if int(rogue["hp"]) > 0:
+			fails.append("Rogue Clown did not fall (hp=%d, phase=%s, player hp=%d)" % [
+				int(rogue["hp"]), phase, int(player.get("hp", 0))])
+		elif not _ritual_done_for(8):
+			fails.append("ritual S8->S7 not complete after Rogue Clown fell")
+	# (c) TAKE Hunt the Dying Magician: refused at S9, allowed at S8.
+	save_state.new_game()
+	_take_contract("hunt_magician")
+	if str(save_state.data.get("active_contract", "")) == "hunt_magician":
+		fails.append("hunt_magician could be taken at S9 (gate missing)")
+	save_state.data["sequence"] = 8
+	_take_contract("hunt_magician")
+	if str(save_state.data.get("active_contract", "")) != "hunt_magician":
+		fails.append("hunt_magician could not be taken at S8")
+	# (d) Hunt the Wraith reward characteristic matches the Sequence.
+	for seq in [9, 8]:
+		save_state.new_game()
+		save_state.data["sequence"] = seq
+		save_state.data["active_contract"] = "hunt_wraith"
+		start_game()
+		var guard := 0
+		while not enemies.is_empty() and phase == "player" and guard < 4:
+			guard += 1
+			var t = enemies[0]
+			# Same deterministic setup as (b): others far, target on a
+			# known free tile near the player.
+			_autotest_move_enemies_far()
+			var tspot := _find_free_tile_near(2)
+			if tspot.x >= 0:
+				t["pos"] = tspot
+			await _autotest_kill_target(str(t.get("type", "")), true)
+			var wguard := 0
+			while phase != "player" and phase != "over" and wguard < 60:
+				wguard += 1
+				await get_tree().process_frame
+		if not dungeon_cleared:
+			fails.append("S%d hunt_wraith did not clear (phase=%s, enemies left=%d)" % [
+				seq, phase, enemies.size()])
+		else:
+			_leave_dungeon()
+			if phase != "over" or end_reason != "win":
+				fails.append("S%d hunt_wraith did not end in a win (phase=%s reason=%s)" % [
+					seq, phase, end_reason])
+			else:
+				var ch: Dictionary = save_state.data.get("characteristics", {})
+				var want := "characteristic_seer" if seq == 9 else "characteristic_clown"
+				var wrong := "characteristic_clown" if seq == 9 else "characteristic_seer"
+				if int(ch.get(want, 0)) != 2:
+					fails.append("S%d hunt_wraith gave %d %s (expected 2: loot + reward)" % [
+						seq, int(ch.get(want, 0)), want])
+				if int(ch.get(wrong, 0)) != 0:
+					fails.append("S%d hunt_wraith wrongly gave %d %s" % [
+						seq, int(ch.get(wrong, 0)), wrong])
+	if fails.is_empty():
+		print("AUTOTEST autotest-lore: PASS - rogue scales with Sequence (S9 Rogue Seer / S8 Rogue Clown / S7 Rogue Magician); S8->S7 ritual completes after Rogue Clown falls; Hunt the Dying Magician refused at S9, allowed at S8; Hunt the Wraith reward characteristic matches Sequence (S9 Seer, S8 Clown).")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-lore: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
 # --- Progression autotest (Stage 3) -------------------------------------------
 # The FULL S9 -> S8 -> S7 flow using the real game functions (not
 # setting Sequence directly) — including the real gameplay path: characteristics
@@ -3912,7 +4121,7 @@ func _autotest_progression() -> void:
 	# HP left over from the Wraith battle may be very low.
 	_on_sleep_inn()
 
-	# --- Hunt Beyonder Clown: main ingredient for potion S8 from real gameplay ---
+	# --- Hunt the Wounded Clown: main ingredient for potion S8 from real gameplay ---
 	_take_contract("hunt_clown")
 	start_game()
 	var clown = null
@@ -3920,11 +4129,11 @@ func _autotest_progression() -> void:
 		if str(e.get("type", "")) == "beyonder_clown":
 			clown = e
 	if clown == null:
-		fails.append("contract hunt_clown has no Beyonder Clown")
+		fails.append("contract hunt_clown has no Wounded Clown Beyonder")
 	else:
 		await _autotest_kill_target("beyonder_clown", true)
 		if int(clown["hp"]) > 0:
-			fails.append("Beyonder Clown did not fall (hp=%d)" % int(clown["hp"]))
+			fails.append("Wounded Clown Beyonder did not fall (hp=%d)" % int(clown["hp"]))
 	if phase != "over":
 		_flee_dungeon()
 	var ch8: Dictionary = save_state.data.get("characteristics", {})
@@ -3964,12 +4173,12 @@ func _autotest_progression() -> void:
 		fails.append("Paper Dagger not available at S8")
 
 	# --- Rest at Sefirah Castle (real path): Madness -30, HP/SP full ---
-	# Important before hunting the Beyonder Magician: Madness left
+	# Important before hunting the Dying Magician: Madness left
 	# high lets Disturbed-tier whispers scramble the battle.
 	show_screen("sefirah")
 	_on_rest_sefirah()
 
-	# --- S8 -> S7: hunt Beyonder Magician (main ingredient for potion S7) ---
+	# --- S8 -> S7: hunt the Dying Magician (main ingredient for potion S7) ---
 	_take_contract("hunt_magician")
 	start_game()
 	var mage = null
@@ -3977,11 +4186,28 @@ func _autotest_progression() -> void:
 		if str(e.get("type", "")) == "beyonder_magician":
 			mage = e
 	if mage == null:
-		fails.append("contract hunt_magician has no Beyonder Magician")
+		fails.append("contract hunt_magician has no Dying Magician Beyonder")
 	else:
+		# Deterministic kill setup (same pattern as autotest-loot): park
+		# the Wraith guard far away and zero Madness first — same reason
+		# as the Magician acting part below: whispers must not scramble
+		# this kill. Without it the fight is layout luck: Madness before
+		# the fight varies 37–55, which decides whether the 2nd/3rd
+		# Spirit Vision recast is allowed (recast blocked past 60), so
+		# the scripted melee-only kill takes 3–5 attacks while the
+		# Magician hits 6/round and the Wraith adds 3 every other round
+		# — the player dies with the Magician at 1 HP on some layouts
+		# (pre-existing flake: reproduced 1/8 on the base commit too).
+		# Zeroed, the kill is 3 Spirit-boosted attacks (8+8+8) and the
+		# player ends at ~13 HP. Game numbers unchanged; test setup only.
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		var mspot := _find_free_tile_near(2)
+		if mspot.x >= 0:
+			mage["pos"] = mspot
 		await _autotest_kill_target("beyonder_magician", true)
 		if int(mage["hp"]) > 0:
-			fails.append("Beyonder Magician did not fall (hp=%d)" % int(mage["hp"]))
+			fails.append("Dying Magician Beyonder did not fall (hp=%d)" % int(mage["hp"]))
 	if phase != "over":
 		_flee_dungeon()
 	var ch7: Dictionary = save_state.data.get("characteristics", {})
@@ -4017,20 +4243,20 @@ func _autotest_progression() -> void:
 	if int(save_state.data.get("digestion", 0)) != 100:
 		fails.append("Clown digestion=%d (expected 100)" % int(save_state.data.get("digestion", 0)))
 
-	# --- Ritual S8->S7: kill Beyonder Liar ---
+	# --- Ritual S8->S7: kill the Rogue Clown (the rogue of the player's own Sequence) ---
 	player["hp"] = int(player.get("max_hp", 25))
 	var liar = null
 	for e in enemies:
-		if str(e.get("type", "")) == "beyonder_liar":
+		if str(e.get("type", "")) == "beyonder_liar_s8":
 			liar = e
 	if liar == null:
-		fails.append("contract hunt_wraith has no Beyonder Liar")
+		fails.append("contract hunt_wraith has no Rogue Clown")
 	else:
-		await _autotest_kill_target("beyonder_liar", true)
+		await _autotest_kill_target("beyonder_liar_s8", true)
 		if int(liar["hp"]) > 0:
-			fails.append("Beyonder Liar did not fall (hp=%d)" % int(liar["hp"]))
+			fails.append("Rogue Clown did not fall (hp=%d)" % int(liar["hp"]))
 		elif not _ritual_done_for(8):
-			fails.append("ritual S8->S7 not complete after Beyonder Liar fell")
+			fails.append("ritual S8->S7 not complete after Rogue Clown fell")
 	if phase != "over":
 		_flee_dungeon()
 
@@ -4086,7 +4312,7 @@ func _autotest_progression() -> void:
 							int(save_state.data.get("digestion", 0)), dig_before + DIGEST_MAGICIAN_PREP])
 
 	if fails.is_empty():
-		print("AUTOTEST autotest-progression: PASS - S9->S8 (Divination 5x, Wraith ritual, hunt Beyonder Clown -> characteristic, buy supplements, brew, drink, Paper Dagger) then S8->S7 (hunt Beyonder Magician -> characteristic, brew, Clown acting, Beyonder Liar ritual, drink, Air Bullet, Magician acting +34%).")
+		print("AUTOTEST autotest-progression: PASS - S9->S8 (Divination 5x, Wraith ritual, Hunt the Wounded Clown -> characteristic, buy supplements, brew, drink, Paper Dagger) then S8->S7 (Hunt the Dying Magician -> characteristic, brew, Clown acting, Rogue Clown ritual, drink, Air Bullet, Magician acting +34%).")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-progression: FAIL - " + "; ".join(fails))
@@ -4236,7 +4462,8 @@ func _autotest_inheritance() -> void:
 func _autotest_balance() -> void:
 	var lines: Array[String] = []
 	var fails: Array[String] = []
-	var types: Array = ["brigand", "wraith", "beyonder_liar", "beyonder_clown",
+	var types: Array = ["brigand", "wraith", "beyonder_liar", "beyonder_liar_s8",
+		"beyonder_liar_s7", "beyonder_clown",
 		"beyonder_magician", "lavos_squid", "rat", "stone_guardian"]
 	lines.append("BALANCE — scripted S9 player (melee + Spirit Vision), 20 runs each:")
 	for etype in types:
@@ -4298,7 +4525,7 @@ func _autotest_balance() -> void:
 	for l in lines:
 		print(l)
 	if fails.is_empty():
-		print("AUTOTEST autotest-balance: PASS - all 8 enemy types fought 20x each + economy trace completed (see BALANCE/ECONOMY lines above).")
+		print("AUTOTEST autotest-balance: PASS - all 10 enemy types fought 20x each + economy trace completed (see BALANCE/ECONOMY lines above).")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-balance: FAIL - " + "; ".join(fails))

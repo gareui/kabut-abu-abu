@@ -70,8 +70,8 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
    - **Clown:** end a turn with HP <25% without fleeing +34%/turn.
    - **Magician:** start a fight prepared (Flame Controlling /
      Illusion / Paper Figurine) before the first attack +34%/fight.
-3. **Ritual** — kill 1 Wraith in a single dungeon (S9→S8) or 1 Wild
-   Beyonder (S8→S7). Ritual status is shown on the brew screen.
+3. **Ritual** — kill 1 Wraith in a single dungeon (S9→S8) or 1 Rogue
+   Clown in a single dungeon (S8→S7). Ritual status is shown on the brew screen.
 4. **Drink the potion** in the Brew Workshop. Requirements: (a) you have
    the potion, (b) digestion 100%, (c) ritual complete. If (b)/(c) are
    not met, the button can still be pressed but a warning confirmation
@@ -118,12 +118,19 @@ measure 3/4/5; HP/Madness match).
 |---|---|---|---|---|
 | Brigand | 20/20 → 20/20 | 3.0 → 3.0 | 18.0 → 18.0 | +13.0 → +13.0 |
 | Wraith | 20/20 → 20/20 | 4.0 → 5.0 | 14.0 → 11.0 | +26.0 → +39.0 |
-| Wild Beyonder S9 | 20/20 → 20/20 | 4.0 → 4.0 | 14.0 → 14.0 | +26.0 → +26.0 |
-| Wild Beyonder S8 (Clown) | 20/20 → 20/20 | 4.0 → 4.0 | 12.0 → 12.0 | +26.0 → +26.0 |
-| Wild Beyonder S7 (Magician) | 20/20 → 20/20 | 5.0 → 5.0 | 5.0 → **2.0** | +39.0 → +39.0 |
+| Rogue Seer | 20/20 → 20/20 | 4.0 → 4.0 | 14.0 → 14.0 | +26.0 → +26.0 |
+| Rogue Clown | — → 20/20 | — → 4.0 | — → 12.0 | — → +26.0 |
+| Wounded Clown Beyonder | 20/20 → 20/20 | 4.0 → 4.0 | 12.0 → 12.0 | +26.0 → +26.0 |
+| Rogue Magician | — → 20/20 | — → 5.0 | — → 2.0 | — → +39.0 |
+| Dying Magician Beyonder | 20/20 → 20/20 | 5.0 → 5.0 | 5.0 → **2.0** | +39.0 → +39.0 |
 | Lavos Squid | 20/20 → 20/20 | 4.0 → 4.0 | 16.0 → 16.0 | +26.0 → +26.0 |
 | Sewer Rat | 20/20 → 20/20 | 3.0 → 3.0 | 19.0 → 19.0 | +13.0 → +13.0 |
 | Stone Guardian | 20/20 → 20/20 | 5.0 → 6.0 | 8.0 → **4.0** | +39.0 → +52.0 |
+
+Rogue Clown / Rogue Magician rows were added in the lore-consistency
+round (no "before" — new enemy types; their stats mirror Wounded Clown
+Beyonder / Dying Magician Beyonder, so the arena numbers match theirs
+exactly). The balance autotest now covers 10 enemy types.
 
 Economy (real path, 3 runs): start 50 gold → after Clear the Ruins
 117–122 → after buying S9 supplements (49 gold) 68–73 → after Deliver
@@ -149,13 +156,13 @@ enemies were buffed instead. All changes are in `scripts/data.gd`
 
 | Enemy | Change | Reason (Air Bullet math: 8 dmg per shot, S7 player 30 HP) |
 |---|---|---|
-| Wild Beyonder S7 (Magician) | HP 20 → 24, dmg 5 → 6 | Was killed by Air Bullet + Paper Dagger + Air Bullet on turn 3 while landing only ~2–3 × 5 dmg. Now the same rotation (8+6+8 = 22 < 24) needs a 4th-turn finisher, and 3 hits × 6 = 18 of the player's 30 HP. HP 24 (not 25) is deliberate: at 25 the S9 arena win rate would be 0/20 and the intended S8 matchup (Hunt the Magician, the S8→S7 progression fight) would end at ~1 HP; at 24 the S9 arena still wins at 2 HP and the S8 fight at ~7 HP. |
+| Dying Magician Beyonder | HP 20 → 24, dmg 5 → 6 | Was killed by Air Bullet + Paper Dagger + Air Bullet on turn 3 while landing only ~2–3 × 5 dmg. Now the same rotation (8+6+8 = 22 < 24) needs a 4th-turn finisher, and 3 hits × 6 = 18 of the player's 30 HP. HP 24 (not 25) is deliberate: at 25 the S9 arena win rate would be 0/20 and the intended S8 matchup (Hunt the Dying Magician, the S8→S7 progression fight) would end at ~1 HP; at 24 the S9 arena still wins at 2 HP and the S8 fight at ~7 HP. |
 | Stone Guardian | HP 24 → 30, dmg 4 (unchanged) | Was killed by exactly 3 Air Bullets (24). Now survives 3 Air Bullets (24 < 30); even Air Bullet + Paper Dagger + Air Bullet + Paper Dagger (28) falls short, so a 5th turn is needed. Damage was tried at 5 first: the S9 arena went 0/20 — the player needs 4 attacks (8×4 = 32) but takes 4 × 5 = 20 damage, exactly its full HP, and dies on turn 4. At dmg 4 the arena still wins, at 4 HP. |
-| Wraith | HP 14 → 18, dmg 3 (unchanged) | The Magician's guard in Hunt the Magician died to 2 Air Bullets (16). Now survives 2 and needs a 3rd shot or a melee finisher. Damage stays 3: at dmg 4 the S9 ritual fight in `autotest-progression` (melee only, 2 Brigands also hitting) could kill the player exactly on turn 3 (4×3 + 2×4 = 20); at dmg 3 the worst case leaves 3 HP. |
+| Wraith | HP 14 → 18, dmg 3 (unchanged) | The Magician's guard in Hunt the Dying Magician died to 2 Air Bullets (16). Now survives 2 and needs a 3rd shot or a melee finisher. Damage stays 3: at dmg 4 the S9 ritual fight in `autotest-progression` (melee only, 2 Brigands also hitting) could kill the player exactly on turn 3 (4×3 + 2×4 = 20); at dmg 3 the worst case leaves 3 HP. |
 
-Unchanged on purpose: Wild Beyonder S8 (Clown, HP 16) is the S8
+Unchanged on purpose: Wounded Clown Beyonder (HP 16, dmg 4) is the S8
 progression target, not a late-game foe — buffing it would shift S8
-progression for no late-game gain. Brigand, Wild Beyonder S9, Lavos
+progression for no late-game gain. Brigand, Rogue Seer, Lavos
 Squid and Sewer Rat are early-game enemies and untouched.
 
 Note: the balance autotest still prints "win rate very high — easy for
@@ -200,17 +207,52 @@ decoy that waits beside the player. Changes, all in
   the illusion and shatters it in 1 hit without touching the player;
   no lure when the player is closer; 3 SP, one at a time, 2 turns).
 
+## Lore consistency (rogue Beyonders scale with the player)
+
+A low-Sequence Beyonder can never beat a higher one in a fair duel, so
+the game now enforces it:
+
+- **Rogue Beyonders are always the player's own Sequence.** The rogue
+  in Hunt the Wraith is a Rogue Seer at S9, a Rogue Clown at S8, and a
+  Rogue Magician at S7 (scaled at spawn in `start_game()`; the S8/S7
+  rogues mirror the matching tier's stats exactly — HP 16/dmg 4 and
+  HP 24/dmg 6). The ritual S8→S7 is killing 1 Rogue Clown, and the
+  Hunt the Wraith reward is a Beyonder Characteristic of the player's
+  own Sequence (shown scaled on the contract board, granted scaled on
+  victory).
+- **Higher-Sequence characteristics only ever come from wounded/dying
+  Beyonders, never from a fair duel.** Hunt the Wounded Clown targets a
+  Clown gravely wounded after a clash with the Nighthawks, half-mad — a
+  shadow of a healthy Sequence 8, which is why a Seer can finish him.
+  Hunt the Dying Magician targets a Magician on the edge of losing
+  control — and it is gated: only Sequence 8 (Clown) or higher can take
+  it (the TAKE button is disabled at S9 with a "Requires Sequence 8
+  (Clown)" note, and `_take_contract` refuses it too).
+- **Board letters/colors:** rogues are always "Y" — purple (Seer),
+  bright orange (Clown), bright sky blue (Magician) — while the bosses
+  are "C" dark burnt orange (Wounded Clown) and "M" dark navy (Dying
+  Magician), so rogue and boss are easy to tell apart at a glance.
+- **Verified by `--autotest-lore`** (rogue scaling at S9/S8/S7, ritual
+  S8→S7 after the Rogue Clown falls, the Hunt the Dying Magician gate at
+  S9/S8, the scaled Hunt the Wraith reward).
+
+One pre-existing gap this round fixed on the way: the Hunt the Wraith
+reward characteristic used to land in the inventory, where brew never
+looks — it now goes into `data["characteristics"]` like dungeon loot,
+so it can actually be brewed with.
+
 ## Systems in the game (Stage 1 + Stage 2 + Stage 3, plus Phase 2)
 
 - **Village of Tingen (hub)** — Contract Board, Shop, Brew Workshop,
   Inn (Sleep = restore HP/SP + SAVE), Sefirah Castle, Divination
   (foretell an expedition 1x, before departing), Depart: Dungeon.
 - **Contracts (6 types)** — Clear the Ruins (2 Brigand + 1 Wraith),
-  Hunt a Wraith (1 Wraith + 1 Wild Beyonder S9), Deliver Goods to the
-  Neighbouring Village (2 Brigand + 1 Lavos Squid), Hunt a Wild Clown
-  (1 Wild Beyonder S8 + 1 Wraith), Hunt a Wild Magician (1 Wild
-  Beyonder S7 + 1 Wraith), Rat Infestation. One active contract at a
-  time; gold + materials as reward on victory.
+  Hunt the Wraith (1 Wraith + 1 rogue Beyonder of the player's own
+  Sequence), Deliver Goods to the Neighbouring Village (2 Brigand +
+  1 Lavos Squid), Hunt the Wounded Clown (1 Wounded Clown Beyonder +
+  1 Wraith), Hunt the Dying Magician (1 Dying Magician Beyonder +
+  1 Wraith), Rat Infestation. One active contract at a time; gold +
+  materials as reward on victory.
 - **Shop** — buy/sell items from `GameData.ITEMS` (sell price ~½ buy
   price).
 - **Brew Workshop** — 3 recipes (Seer S9 canon; Clown S8 & Magician S7
@@ -232,13 +274,15 @@ decoy that waits beside the player. Changes, all in
   Breath + Soft Bones (passive, shown only), Paper as Weapons (passive).
   The basic dagger attack (5 damage) remains available at every
   Sequence.
-- **New enemies (Stage 2)** — Wild Beyonder S9 ("Y", purple, HP 12,
+- **New enemies (Stage 2)** — Rogue Seer ("Y", purple, HP 12,
   dmg 3, greedy like a Brigand) and Lavos Squid ("Q", blue-teal, HP 10,
-  dmg 2, slow like a Wraith).
-- **New enemies (Stage 3)** — Wild Beyonder S8 ("C", orange, HP 16,
-  dmg 4) and Wild Beyonder S7 ("M", blue, HP 24, dmg 6); both drop the
-  Clown/Magician Beyonder Characteristic (the main ingredient of the
-  S8/S7 potions).
+  dmg 2, slow like a Wraith). At S8/S7 the rogue in Hunt the Wraith is a
+  Rogue Clown ("Y", bright orange, HP 16, dmg 4) / Rogue Magician ("Y",
+  bright sky blue, HP 24, dmg 6) instead — see "Lore consistency" above.
+- **New enemies (Stage 3)** — Wounded Clown Beyonder ("C", dark burnt
+  orange, HP 16, dmg 4) and Dying Magician Beyonder ("M", dark navy,
+  HP 24, dmg 6); both drop the Clown/Magician Beyonder Characteristic
+  (the main ingredient of the S8/S7 potions).
 - **New enemies (Phase 2)** — Sewer Rat and Stone Guardian.
 - **Madness tier effects (Stage 2, §6)** — Restless (30–59): 1 fake
   enemy (hallucination "?") appears, vanishing when attacked; Disturbed
@@ -248,7 +292,7 @@ decoy that waits beside the player. Changes, all in
   + all abilities +5 Madness; 100 = defeat (losing control). Tiers are
   shown in the Madness HUD.
 - **Loot (Stage 2)** — Brigand: 5–10 gold; Wraith: 10–15 gold + 50%
-  Star Crystal; Wild Beyonder: 1 Seer Beyonder Characteristic; Lavos
+  Star Crystal; Rogue Seer: 1 Seer Beyonder Characteristic; Lavos
   Squid: 1 Lavos Squid Blood. Loot is shown in the victory panel and
   goes into state (also on fleeing/losing — collected loot stays yours).
 - **Save/Load** — JSON at `user://kabut-abu-abu-save.json` (CONTINUE
@@ -258,7 +302,8 @@ decoy that waits beside the player. Changes, all in
   (see "How to advance Sequence" above). Digestion % + principle shown
   in the village HUD and on the brew screen; each increase is logged.
 - **Simple ritual (Stage 3)** — S9→S8: kill 1 Wraith; S8→S7: kill
-  1 Wild Beyonder; each within a single dungeon, once per advancement.
+  1 Rogue Clown (the rogue of the player's own Sequence); each within a
+  single dungeon, once per advancement.
   Status shown on the brew screen.
 - **Drink potion → advance Sequence (Stage 3)** — see "How to advance
   Sequence". A generic popup panel for the warning confirmation, the
@@ -446,12 +491,12 @@ kabut-abu-abu/
   Initially there was no real gameplay path to obtain them (not sold in
   the shop, not dropped by enemies) — S9→S8→S7 progression was
   impossible without test setup. Fixed in Stage 3: 2 new enemies
-  **Wild Beyonder S8 (Clown, HP 16, dmg 4)** and **Wild Beyonder S7
-  (Magician, HP 24, dmg 6)** that drop the Clown/Magician Beyonder
-  Characteristic, plus 2 new contracts **Hunt a Wild Clown** (reward
-  80 gold + S8 supplements) and **Hunt a Wild Magician** (reward
-  100 gold + S7 supplements). Both enemies behave like Wild Beyonder S9
-  (move every turn). Looted characteristics are stored in
+  **Wounded Clown Beyonder (HP 16, dmg 4)** and **Dying Magician
+  Beyonder (HP 24, dmg 6)** that drop the Clown/Magician Beyonder
+  Characteristic, plus 2 new contracts **Hunt the Wounded Clown**
+  (reward 80 gold + S8 supplements) and **Hunt the Dying Magician**
+  (reward 100 gold + S7 supplements). Both enemies behave like Rogue
+  Seer (move every turn). Looted characteristics are stored in
   `data["characteristics"]` and **can be used directly as brew
   ingredients** (`_brew_recipe` / `_refresh_brew` read characteristics
   from there via `_ingredient_count()` — previously brew only read the
@@ -464,7 +509,7 @@ art, dozens of systems (wounds, hunger, camping, skill trees, factions,
 a large world), full sound design, years of playtesting. Phase 2 closes
 the biggest gaps (sound, juice, run inheritance, data-driven balance),
 but Gray Fog remains a small-scope prototype: 1 pathway S9–S7, 2 dungeon
-types, 8 enemy types after Phase 2, no wound system, no world map, no
+types, 10 enemy types after the lore-consistency round, no wound system, no world map, no
 NPC dialogue, code-drawn art (not sprites). Never claim full parity with
 Stoneshard.
 
@@ -497,6 +542,7 @@ $GODOT --headless --path . -- --autotest-manual-leave
 $GODOT --headless --path . -- --autotest-move-preview
 $GODOT --headless --path . -- --autotest-illusion
 $GODOT --headless --path . -- --autotest-balance
+$GODOT --headless --path . -- --autotest-lore
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-abilities

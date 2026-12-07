@@ -130,7 +130,10 @@ const RECIPES := {
 # enemies: komposisi musuh dungeon (tipe dari ENEMY_TYPES; spawn: Tahap 2).
 # Kontrak buru Tahap 3 (hunt_clown / hunt_magician) memberi hadiah suplemen
 # resep S8/S7; bahan utamanya (karakteristik) didapat dari membunuh
-# Beyonder liar itu sendiri — inilah jalur progresi S9->S8->S7.
+# Beyonder yang terluka/sekarat itu sendiri — inilah jalur progresi S9->S8->S7.
+# Aturan lore: musuh Beyonder liar selalu se-Sequence dengan pemain (lihat
+# _scaled_liar_type di main.gd); karakteristik Sequence yang lebih tinggi
+# hanya pernah datang dari Beyonder yang terluka/sekarat, bukan duel adil.
 const CONTRACTS := {
 	"clear_ruins": {
 		"name": "Clear the Ruins",
@@ -142,7 +145,7 @@ const CONTRACTS := {
 	},
 	"hunt_wraith": {
 		"name": "Hunt the Wraith",
-		"desc": "Nighthawks: a Wraith haunts the old tunnels, and a wild Sequence 9 Beyonder was seen there. Seal the Wraith — and bring back whatever condenses from the wild Beyonder.",
+		"desc": "Nighthawks: a Wraith haunts the old tunnels, and a wild Beyonder was seen there — a rogue of your own Sequence, gone mad. Seal the Wraith — and bring back whatever condenses from the rogue.",
 		"reward_gold": 60,
 		"reward_items": {"characteristic_seer": 1},
 		"dungeon": "reruntuhan",
@@ -157,16 +160,16 @@ const CONTRACTS := {
 		"enemies": ["brigand", "brigand", "lavos_squid"],
 	},
 	"hunt_clown": {
-		"name": "Hunt the Clown Beyonder",
-		"desc": "Nighthawks: a wild Sequence 8 Beyonder (Clown) hides in the ruins, guarded by a Wraith. Hunt him — his characteristic is the main ingredient of the Clown S8 potion.",
+		"name": "Hunt the Wounded Clown",
+		"desc": "Nighthawks: a Clown Beyonder, gravely wounded after a clash with the Nighthawks and half-mad, hides in the ruins, guarded by a Wraith. He is a shadow of a healthy Sequence 8 — that is why a Seer can finish him. His characteristic is the main ingredient of the Clown S8 potion.",
 		"reward_gold": 80,
 		"reward_items": {"moon_powder": 1, "silver_ink": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["beyonder_clown", "wraith"],
 	},
 	"hunt_magician": {
-		"name": "Hunt the Magician Beyonder",
-		"desc": "Nighthawks: a wild Sequence 7 Beyonder (Magician) rules the lower ruins, guarded by a Wraith. Hunt him — his characteristic is the main ingredient of the Magician S7 potion. For Clowns only.",
+		"name": "Hunt the Dying Magician",
+		"desc": "Nighthawks: a Magician Beyonder, dying and on the edge of losing control, rules the lower ruins, guarded by a Wraith. Hunt him — his characteristic is the main ingredient of the Magician S7 potion. For Clowns only.",
 		"reward_gold": 100,
 		"reward_items": {"dragon_blood_grass": 1, "phoenix_ash": 1},
 		"dungeon": "reruntuhan",
@@ -303,8 +306,13 @@ const MADNESS_TIERS := [
 # --- Tipe musuh -------------------------------------------------------------
 # brigand & wraith: sudah diimplementasi di prototipe (main.gd / board.gd).
 # beyonder_liar & lavos_squid: diimplementasi Tahap 2 (main.gd / board.gd).
-# beyonder_clown & beyonder_magician: diimplementasi Tahap 3 (sumber
-# karakteristik potion S8/S7 — perilaku sama seperti beyonder_liar).
+# beyonder_liar_s8 & beyonder_liar_s7: rogue Beyonders of the player's own
+# Sequence (lore rule — a low-Sequence Beyonder can never beat a higher one
+# in a fair duel; see _scaled_liar_type in main.gd). beyonder_clown &
+# beyonder_magician: diimplementasi Tahap 3 — NOT healthy wild Beyonders
+# but a gravely wounded Clown / a dying Magician, which is why a lower
+# Sequence can hunt them; sumber karakteristik potion S8/S7 — perilaku
+# sama seperti beyonder_liar).
 # rat & stone_guardian: musuh baru Fase 2 (kontrak rat_infestation).
 # drops: item yang dijatuhkan (lihat _grant_loot di main.gd — emas loot +
 # peluang 50% Kristal Bintang Wraith ditangani di sana, bukan dari dict ini).
@@ -323,22 +331,37 @@ const ENEMY_TYPES := {
 		"desc": "A spirit. Strong, slow — moves every other enemy turn. Seeing it: +5 Madness. Falls → 10–15 gold + 50% Star Crystal.",
 	},
 	"beyonder_liar": {
-		"name": "Wild Beyonder S9", "hp": 12, "dmg": 3, "slow": false,
+		"name": "Rogue Seer", "hp": 12, "dmg": 3, "slow": false,
 		"drops": {"characteristic_seer": 1},
-		"desc": "A wild Sequence 9 Beyonder. Greedy like a Brigand — moves every turn. Falls → drops 1 Seer Beyonder Characteristic.",
+		"desc": "A rogue Sequence 9 (Seer) Beyonder — your own Sequence, gone rogue. Greedy like a Brigand — moves every turn. Falls → drops 1 Seer Beyonder Characteristic.",
 	},
-	# Tahap 3: Beyonder liar Sequence 8/7 — SUMBER Karakteristik Beyonder
-	# Clown/Magician (bahan utama potion S8/S7). Tanpa mereka, potion S8/S7
-	# tidak bisa di-brew di permainan nyata (bahan tidak dijual di toko).
-	"beyonder_clown": {
-		"name": "Wild Beyonder S8", "hp": 16, "dmg": 4, "slow": false,
+	# Lore rule: the rogue is always the player's own Sequence (scaled at
+	# spawn in start_game) — a Sequence 8 rogue is a Rogue Clown, a
+	# Sequence 7 rogue a Rogue Magician. Same stats as the matching tier.
+	"beyonder_liar_s8": {
+		"name": "Rogue Clown", "hp": 16, "dmg": 4, "slow": false,
 		"drops": {"characteristic_clown": 1},
-		"desc": "A wild Sequence 8 (Clown) Beyonder. Stronger than the S9 wild Beyonder — moves every turn. Falls → drops 1 Clown Beyonder Characteristic.",
+		"desc": "A rogue Sequence 8 (Clown) Beyonder. Stronger than the S9 rogue — moves every turn. Falls → drops 1 Clown Beyonder Characteristic.",
+	},
+	"beyonder_liar_s7": {
+		"name": "Rogue Magician", "hp": 24, "dmg": 6, "slow": false,
+		"drops": {"characteristic_magician": 1},
+		"desc": "A rogue Sequence 7 (Magician) Beyonder. The toughest rogue — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
+	},
+	# Tahap 3: Beyonder Sequence 8/7 yang TERLUKA / SEKARAT — bukan Beyonder
+	# liar sehat (lihat aturan lore di _scaled_liar_type). SUMBER
+	# Karakteristik Beyonder Clown/Magician (bahan utama potion S8/S7).
+	# Tanpa mereka, potion S8/S7 tidak bisa di-brew di permainan nyata
+	# (bahan tidak dijual di toko).
+	"beyonder_clown": {
+		"name": "Wounded Clown Beyonder", "hp": 16, "dmg": 4, "slow": false,
+		"drops": {"characteristic_clown": 1},
+		"desc": "A Sequence 8 (Clown) Beyonder, gravely wounded after a clash with the Nighthawks, half-mad — a shadow of a healthy Sequence 8; that is why a Seer can finish him. Falls → drops 1 Clown Beyonder Characteristic.",
 	},
 	"beyonder_magician": {
-		"name": "Wild Beyonder S7", "hp": 24, "dmg": 6, "slow": false,
+		"name": "Dying Magician Beyonder", "hp": 24, "dmg": 6, "slow": false,
 		"drops": {"characteristic_magician": 1},
-		"desc": "A wild Sequence 7 (Magician) Beyonder. The toughest foe in Phase 1 — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
+		"desc": "A Sequence 7 (Magician) Beyonder, dying and on the edge of losing control; that is why a Clown can hunt him. The toughest foe in Phase 1 — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
 	},
 	"lavos_squid": {
 		"name": "Lavos Squid", "hp": 10, "dmg": 2, "slow": true,

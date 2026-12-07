@@ -124,11 +124,21 @@ func _draw_units() -> void:
 		elif e["type"] == "beyonder_liar":
 			body = Color(0.55, 0.30, 0.80)
 			letter = "Y"
+		elif e["type"] == "beyonder_liar_s8":
+			# Rogue Clown: bright orange "Y" — clearly lighter than the
+			# Wounded Clown boss (dark burnt orange "C") below.
+			body = Color(1.0, 0.62, 0.15)
+			letter = "Y"
+		elif e["type"] == "beyonder_liar_s7":
+			# Rogue Magician: bright sky blue "Y" — clearly lighter than
+			# the Dying Magician boss (dark navy "M") below.
+			body = Color(0.45, 0.75, 1.0)
+			letter = "Y"
 		elif e["type"] == "beyonder_clown":
-			body = Color(0.85, 0.45, 0.20)
+			body = Color(0.55, 0.28, 0.12)
 			letter = "C"
 		elif e["type"] == "beyonder_magician":
-			body = Color(0.30, 0.60, 0.85)
+			body = Color(0.15, 0.30, 0.55)
 			letter = "M"
 		elif e["type"] == "lavos_squid":
 			body = Color(0.15, 0.60, 0.65)

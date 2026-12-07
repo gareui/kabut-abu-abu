@@ -66,11 +66,12 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
 | Flee the dungeon | "Flee" button (no reward, contract stays active; loot stays yours) |
 | Leave the dungeon (after clearing it) | "Leave Dungeon" button — replaces "Flee" once all enemies have fallen. The dungeon does NOT end by itself, so you can keep moving around first (e.g. to check a "?" figure — at Madness 30–59 that "?" is a hallucination, not loot). Tapping it shows VICTORY and pays the contract reward + collected loot. Dying after clearing is still a DEFEAT. |
 | Restart dungeon | "Restart" button (or R) |
-| Divination (before departing) | "Divination" button in the village (1x per expedition) — also +20% Seer digestion |
+| Divination (before departing) | "Divination" circle on the village board (1x per expedition) — also +20% Seer digestion |
+| Walk the village board | Tap a building or a person — Raka walks there (1 tile = walk, >1 tile = dash with a gold trail); tap an empty tile to walk there; tap another object mid-walk to retarget (the first walk is cancelled, its action never fires) |
 | Drink potion / advance Sequence | Brew Workshop → "DRINK POTION ..." button (requirements shown in the panel) |
 | Mute / unmute sound | "♪ ON/OFF" toggle on the title screen and in the dungeon HUD |
 | Fullscreen (phone) | "⛶ Fullscreen" button on the title screen (next to the mute toggle) and in the top-right corner of the dungeon HUD — tap again (or ESC) to leave |
-| All village menus | Large buttons (min. height 56 px) |
+| All village functions | Board objects on the Tingen board (min. 44 px tap targets); shop/brew/contracts screens keep large buttons |
 
 ## How to advance Sequence (Phase 1 progression flow)
 
@@ -210,8 +211,9 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   wght 600/700 instances) + Spectral (body). No text below 14 px, no
   button below 44 px tall. The S7 passive list scrolls inside the
   ability strip instead of running past the viewport bottom.
-- **Screens** — title (gold Cinzel + divider + START primary), village
-  (framed stats card + Depart primary), dungeon HUD (olive SP bar,
+- **Screens** — title (gold Cinzel + tagline + START primary), village
+  (icon-chip stats card + visual board: 12 tappable objects, walk/dash,
+  Depart gate primary), dungeon HUD (olive SP bar,
   muted-violet Madness bar, gold Wait primary, framed buttons),
   contracts/shop/brew as framed cards with dividers, dialogue +
   victory + ending letters on parchment, settings with iron sliders.
@@ -378,6 +380,94 @@ portrait when tilted slightly while playing fullscreen.
   phone must rotate freely again. If it still flips to portrait while
   fullscreen, report the phone/browser.
 
+## Village board + main menu (7 Dec 2026)
+
+Klein (14:16 WIB): "buat main menu dan desa yang bagus seperti game game
+profesional; mungkin kalau susah buat saja UI seperti papan catur, jadi
+berinteraksi dengan objek langsung alih-alih dengan tombol atau tulisan."
+14:19 WIB: semua interaksi harus berada LANGSUNG DI ATAS PAPAN (Shop,
+Dunn, dan lain-lain — bukan panel samping), karakter BERJALAN ke objek
+yang di-tap, dan gerak > 1 tile = DASH.
+
+- **Village → visual board (`scripts/main.gd` + `scripts/village_board_bg.gd`)** —
+  Tingen is now an 8×4 board (752×240, cobble path + dark grass + faint
+  grid, code-drawn in the locked palette), not a button list. 12 objects
+  sit directly on the board, each a tappable tile with a pixel sprite
+  above its name: Sefirah Castle, Divination, Contract Board, Inn, Shop,
+  Brew, Mara, Thom, Dunn, Lena, Bram, and the Depart gate (gold border,
+  primary). The icon-chip stats card + Story line stay above the board;
+  Use Bandage / Use Sedative / Settings moved to a slim utility row
+  below it (inventory + settings, not village places, so they are not
+  board objects). Every old function is still reachable — nothing was
+  removed: tap Inn → sleep, tap the board → contracts, tap an NPC →
+  dialogue, tap Depart → dungeon (warns without a contract).
+- **Walk + dash** — tap an object and the player token (Seer/Clown/
+  Magician sprite for the current Sequence) walks to the tile in front
+  of it (2-frame idle ↔ walk_1 cycle; only idle + walk_1 exist per
+  Sequence — no walk_2 was ever shipped, and the 2-frame cycle is
+  enough, so no new frames were needed), and the interaction opens on
+  arrival. 1 tile = walk (0.17 s/tile, eased); > 1 tile = dash
+  (0.09 s/tile + gold afterimage ghosts + a 180 ms freeze on arrival —
+  the Pixel FX timing pattern, re-implemented natively in GDScript;
+  see below). Worst dash on the 8×4 board is 0.81 s < 1 s. Tap another
+  object mid-walk to retarget — the first walk is cancelled and its
+  action never fires. Tap an empty tile to walk there with no action.
+- **Lena / Bram on the board** — the two anchors now stand in the
+  village as NPCs (they were previously only reachable as Visit buttons
+  inside Sefirah Castle). Tapping them opens an "anchor talk" popup
+  with the same anchor line shown at the Castle (L1–L4 / B1–B4,
+  including ending + lost variants) and changes NO game state —
+  Madness −15 still only happens via Visit Anchor at the Castle.
+  No mechanic, balance, number, content, viewport, font, palette,
+  save/load, or Fullscreen/auto-lock behaviour changed.
+- **Art (`sprites/village/`, 7 new, PIL, palette-locked)** — inn, shop,
+  brew cauldron, contract board, castle tower, divination crystal ball,
+  depart gate: 48×48 chunky pixels in the Frenk palette (dark gray /
+  brown / olive / cream, gold accent only), drawn by hand in code like
+  the Harvester sprite. NPCs reuse the existing portraits; the player
+  token reuses the idle/walk_1 sprites.
+- **Main menu** — gold Cinzel title + new tagline "A LORD OF THE
+  MYSTERIES FAN GAME" over the living TitleArt (moon/stars/fog); the
+  info block is 13 px Spectral (the one exception to the 14 px rule —
+  the only way to keep the whole menu + the "Endings found" line on a
+  single 720 px screen without scrolling) and the title buttons are
+  44 px (the 44 px minimum, not 48).
+- **Pixel FX assessment (read-only, NOT installed)** — Klein's reel was
+  the "Pixel FX" pack (patch-gg/pixelfx, MIT, 244 code-based effects).
+  Read the repo: the `moves` category (incl. dash strike) and the acted
+  timing data (wind-up → freeze ~0.14 s on contact → recover) fit this
+  task, and Godot use would be sprite-sheet export
+  (`node tools/render.mjs <id> --sheet`). No pixelfx code was cloned,
+  copied, or installed — the dash only adapts the pattern (gold
+  afterimage trail + 180 ms arrival freeze) written from scratch in
+  GDScript, because the need was far smaller than a Node render
+  pipeline. If real fire/explosion/chest/coin effects are ever wanted,
+  that export path is documented in
+  `game-dev/ui-polish/village-board-refs.md`.
+- **Verification** — check-only 0 error all scripts; full suite 28/28
+  autotests PASS (incl. new `--autotest-village-board`: all 12 objects
+  exist + tappable via the real tap path; 1-tile Shop walk is not a
+  dash; 3-tile Contract Board dash leaves a gold trail; Inn sleep
+  restores HP; Mara dialogue opens; Lena anchor talk changes no state;
+  retarget Divination→Brew cancels the first walk with no leaked
+  action; empty-tile walk opens nothing; Depart/Divination without a
+  contract warn; worst dash 0.81 s). `--autotest-scroll` (4b) now waits
+  for the walk to finish before asserting navigation (bounded 4 s wait
+  — the assertion is unchanged, only the wait). 1280×720 Xvfb
+  screenshots read directly: title, village, mid-walk frame, mid-dash
+  frame (gold ghosts visible), shop, brew, contracts, Mara dialogue,
+  Sefirah Castle, village-after-Inn-sleep. The village screen now fits
+  in 720 px without scrolling (the old ~36 px overflow is gone).
+- **Honesty: headless CANNOT prove the feel of tap-to-walk + dash on
+  Klein's phone.** Proven: synthetic tap path + walk/dash state +
+  screenshots (token mid-walk, ghosts mid-dash). Phone test for Klein:
+  tap the Shop (1 tile — short walk, no trail), then tap the Contract
+  Board (far — dash: faster + gold trail + brief pause on arrival),
+  then tap Brew while walking to something else (must retarget, the
+  first action must not open). If the walk feels slow, the dash trail
+  is invisible, or a tap opens the wrong thing, report exactly which
+  object and what happened.
+
 ## Phase 3 changes
 
 - **Wound system (§1)** — enemy attacks that connect can wound (20% +
@@ -446,8 +536,8 @@ portrait when tilted slightly while playing fullscreen.
   only appears in the live game AFTER the next export. Flow: put the
   file in the folder → commit + push (or send it to Arrodes) → Arrodes
   re-exports. To remove an override, just delete the file.
-- **Volume sliders (§4)** — Settings panel (title screen + 8th village
-  button): Music + SFX sliders 0–100 (default 100 = the old loudness
+- **Volume sliders (§4)** — Settings panel (title screen + utility row
+  under the village board): Music + SFX sliders 0–100 (default 100 = the old loudness
   exactly), mute override, [Test Sound], [Close]. Math:
   `effective_dB = BASE + linear_to_db(v)`, v = 0 → −80 dB. Volumes are
   in the save (`music_volume` / `sfx_volume`, old saves backfilled).
@@ -966,8 +1056,14 @@ $GODOT --headless --path . -- --autotest-fullscreen
 $GODOT --headless --path . -- --autotest-story
 $GODOT --headless --path . -- --autotest-ending
 $GODOT --headless --path . -- --autotest-suspend
+$GODOT --headless --path . -- --autotest-scroll
+$GODOT --headless --path . -- --autotest-village-board
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
+#                             xvfb-run $GODOT --path . -- --screenshot-village-walk
+#                             xvfb-run $GODOT --path . -- --screenshot-village-dash
+#                             xvfb-run $GODOT --path . -- --screenshot-sefirah
+#                             xvfb-run $GODOT --path . -- --screenshot-village-inn
 #                             xvfb-run $GODOT --path . -- --screenshot-abilities
 #                             xvfb-run $GODOT --path . -- --screenshot-brew
 #                             xvfb-run $GODOT --path . -- --screenshot-shop

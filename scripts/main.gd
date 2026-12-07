@@ -100,6 +100,12 @@
 #     the handler OFF a touch drag must NOT move the board (the bug Klein
 #     reported), with it ON the drag scrolls board + popup; tap still opens
 #     the quest popup + TAKE works; a village drag must not fire buttons
+#   godot --headless --path . -- --autotest-village-board -> village board:
+#     all 12 objects exist + tappable; tap object -> walk/dash -> arrival
+#     opens its function; retarget cancels the first walk; empty-tile tap
+#     walks without opening anything; anchor talk changes no state
+#   (under Xvfb) -- --screenshot-village-walk -> mid-walk frame (1 tile)
+#   (under Xvfb) -- --screenshot-village-dash -> mid-dash frame (gold trail)
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
 #   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
 #   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
@@ -365,6 +371,39 @@ var village_digestion_label: Label
 var village_anchor_label: Label
 var village_wound_label: Label
 var village_principle_label: Label
+# --- Village board (Tugas 2, 7 Des 2026): Tingen as a visual board -------
+# Papan 8x4 tile (752x272, kolom konten), bukan daftar tombol. Setiap fungsi
+# desa adalah objek di atas papan (Button + sprite); tap objek -> token
+# pemain BERJALAN ke tile depan objek -> interaksi terbuka saat tiba.
+# Gerak > 1 tile = DASH (lebih cepat + jejak afterimage emas + freeze
+# 180 ms saat tiba, pola timing Pixel FX, diimplementasi native).
+const VILLAGE_COLS := 8
+const VILLAGE_ROWS := 4
+const VILLAGE_TILE := Vector2(94, 60)  # 8x94=752, 4x60=240
+const VILLAGE_WALK_PER_TILE := 0.17  # detik per tile, jalan 1 tile
+const VILLAGE_DASH_PER_TILE := 0.09  # detik per tile, dash multi-tile
+const VILLAGE_ARRIVE_FREEZE := 0.18  # freeze saat tiba (dash saja)
+var village_board: Control
+var village_objects: Dictionary = {}  # id -> Button (objek di papan)
+var village_object_tiles: Dictionary = {}  # id -> Vector2i (tile objek)
+var village_object_stand: Dictionary = {}  # id -> Vector2i (tile pemain berdiri)
+var village_player_token: TextureRect
+var village_player_tile := Vector2i(3, 3)  # tile awal: tengah jalan bawah
+var village_walk_active := false
+var village_walk_from := Vector2.ZERO  # posisi token (pusat, koordinat papan)
+var village_walk_to := Vector2.ZERO
+var village_walk_t := 0.0
+var village_walk_dur := 0.1
+var village_walk_dash := false
+var village_walk_target := ""  # id objek yang dibuka saat tiba ("" = jalan saja)
+var village_walk_target_tile := Vector2i(-1, -1)
+var village_walk_freeze := 0.0
+var village_walk_anim_t := 0.0
+var village_walk_ghost_t := 0.0
+var village_ghosts: Array = []  # {node: TextureRect, life: float}
+var village_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
+var village_last_dash := false  # test hook: jalan terakhir adalah dash
+var village_walk_count := 0  # test hook: jalan yang selesai
 # Fase 4: story + endings + suspend-save (§1–§4 desain).
 var dungeon_type := "reruntuhan"  # tipe dungeon aktif (tint lantai board.gd)
 var story_label: Label  # Story line di village (§1.1)
@@ -408,7 +447,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -425,6 +464,10 @@ func _notification(what: int) -> void:
 
 # Screen shake (Phase 2): decays each frame; the board returns to (0,0).
 func _process(delta: float) -> void:
+	# Village board walk/dash (Tugas 2): jalan di _process supaya token
+	# bergerak mulus + bisa di-skip dengan tap objek lain.
+	if village_board != null and screen == "village":
+		_village_update_walk(delta)
 	if board == null:
 		return
 	if shake_time > 0.0:
@@ -452,7 +495,7 @@ func _parse_args() -> void:
 				"autotest-wounds", "autotest-sewer", "autotest-sprites",
 				"autotest-audio", "autotest-dialogue", "autotest-fullscreen",
 				"autotest-story", "autotest-ending", "autotest-suspend",
-				"autotest-scroll",
+				"autotest-scroll", "autotest-village-board",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -463,7 +506,9 @@ func _parse_args() -> void:
 				"screenshot-settings", "screenshot-sprites",
 				"screenshot-fullscreen", "screenshot-story", "screenshot-ending",
 				"screenshot-suspend", "screenshot-harvester",
-				"screenshot-quest", "screenshot-scroll"]:
+				"screenshot-quest", "screenshot-scroll",
+				"screenshot-village-walk", "screenshot-village-dash",
+				"screenshot-sefirah", "screenshot-village-inn"]:
 			autotest_mode = clean
 
 
@@ -3202,6 +3247,9 @@ func _abandon_suspended() -> void:
 		save_state.data["characteristics"] = ch
 	save_state.data["suspended_dungeon"] = null
 	save_state.save()
+	# Tugas 2: run baru mulai dari tile awal papan desa.
+	village_player_tile = Vector2i(3, 3)
+	_village_cancel_walk()
 	show_screen("village")
 	village_msg.text = "You abandon the suspended expedition and return to the village. The fight's damage stays — no reward. Contract still active."
 
@@ -4530,12 +4578,24 @@ func _build_title_screen() -> void:
 	hud.add_child(title_art)
 	var v := _new_screen("title")
 	# Semi-transparent panel so the title art shows through.
-	screens["title"].add_theme_stylebox_override("panel", _title_panel_style())
+	# Tugas 2: margin panel dipangkas (12 -> 8) supaya judul + tagline baru
+	# tetap muat di 720 px tanpa scroll.
+	var tp := _title_panel_style()
+	tp.content_margin_top = 8
+	tp.content_margin_bottom = 8
+	screens["title"].add_theme_stylebox_override("panel", tp)
 	# Tighter spacing so all three buttons fit in the 720 px viewport.
-	v.add_theme_constant_override("separation", 4)
+	# Tugas 2: 4 -> 2, supaya judul + tagline baru + label Endings tetap
+	# muat tanpa scroll.
+	v.add_theme_constant_override("separation", 2)
 
+	# Tugas 2: menu lebih profesional — judul Cinzel emas lebih besar,
+	# tagline fan-game di bawahnya, TitleArt (bulan/bintang/kabut) tetap
+	# jadi latar hidup di balik panel semi-transparan.
 	var t := _make_title_label("GRAY FOG", 36, UITheme.GOLD, true)
 	v.add_child(t)
+	v.add_child(_make_label("A LORD OF THE MYSTERIES FAN GAME",
+		14, UITheme.GOLD, true))
 	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label("Phase 4 — Seer, Sequence 9 · Fool Pathway",
 		16, UITheme.TEXT_MUTED, true))
@@ -4544,7 +4604,7 @@ func _build_title_screen() -> void:
 		+ "Victims are found with their characteristics gone. Someone is harvesting Beyonders.\n\n"
 		+ "Take a contract, prepare supplies, enter the dungeon. Gather ingredients, brew potions, and advance in Sequence —\n"
 		+ "before the gray fog swallows your sanity.",
-		14, UITheme.PARCHMENT, true))
+		13, UITheme.PARCHMENT, true))
 	v.add_child(_make_label(
 		"HOW TO PLAY\n"
 		+ "• Tingen village: take a contract, buy supplies at the shop, brew potions.\n"
@@ -4554,16 +4614,18 @@ func _build_title_screen() -> void:
 		+ "• Divination in the village (1x per expedition) foretells the dungeon's contents before you depart.\n"
 		+ "• Win: defeat all enemies. Lose: HP runs out, or Madness hits 100 (losing control).\n"
 		+ "• Sefirah Castle: rest (Madness -30), visit an Anchor (-15), save the game.",
-		14, UITheme.TEXT_MUTED, true))
+		13, UITheme.TEXT_MUTED, true))
 	v.add_child(_make_label("Best played in landscape — rotate your phone for the full view.",
 		14, UITheme.PARCHMENT, true))
 	v.add_child(UITheme.make_divider())
 
 	var start_button := _make_primary_button("START")
+	start_button.custom_minimum_size = Vector2(0, 44)
 	start_button.pressed.connect(_on_new_game)
 	v.add_child(start_button)
 
 	continue_button = _make_big_button("CONTINUE")
+	continue_button.custom_minimum_size = Vector2(0, 44)
 	continue_button.pressed.connect(_on_continue)
 	v.add_child(continue_button)
 
@@ -4574,18 +4636,21 @@ func _build_title_screen() -> void:
 	sound_row.add_theme_constant_override("separation", 8)
 	v.add_child(sound_row)
 	mute_button_title = _make_big_button("♪ ON")
+	mute_button_title.custom_minimum_size = Vector2(0, 44)
 	mute_button_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mute_button_title.pressed.connect(_on_toggle_mute)
 	sound_row.add_child(mute_button_title)
 
 	# Fullscreen (mobile Chrome): the landscape canvas is tiny in portrait.
 	fullscreen_button_title = _make_big_button("⛶ Fullscreen")
+	fullscreen_button_title.custom_minimum_size = Vector2(0, 44)
 	fullscreen_button_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fullscreen_button_title.pressed.connect(_toggle_fullscreen)
 	sound_row.add_child(fullscreen_button_title)
 
 	# Fase 3: Settings (volume sliders) on the title screen.
 	var settings_button := _make_big_button("SETTINGS")
+	settings_button.custom_minimum_size = Vector2(0, 44)
 	settings_button.pressed.connect(_show_settings_popup)
 	v.add_child(settings_button)
 
@@ -4600,8 +4665,11 @@ func _build_title_screen() -> void:
 # --- Screen: Village (Tingen) ----------------------------------------------
 func _build_village_screen() -> void:
 	var v := _new_screen("village")
+	# Tugas 2: jarak antar-baris dipangkas (12 -> 8) + tile papan 60 px,
+	# supaya papan + baris utilitas + pesan muat di 720 px tanpa scroll.
+	v.add_theme_constant_override("separation", 8)
 
-	v.add_child(_make_title_label("TINGEN", 34, UITheme.PARCHMENT, true))
+	v.add_child(_make_title_label("TINGEN", 30, UITheme.PARCHMENT, true))
 	v.add_child(_make_label("Village — Kingdom of Loen, 1349",
 		16, UITheme.TEXT_MUTED, true))
 	v.add_child(UITheme.make_divider())
@@ -4649,82 +4717,16 @@ func _build_village_screen() -> void:
 	story_label = _make_label("", 15, UITheme.GOLD)
 	stats_box.add_child(story_label)
 
-	# Two-column button grid (4 rows) so all seven actions fit in the
-	# 720 px viewport without scrolling the village hub.
-	var vgrid := GridContainer.new()
-	vgrid.columns = 2
-	vgrid.add_theme_constant_override("h_separation", 8)
-	vgrid.add_theme_constant_override("v_separation", 8)
-	v.add_child(vgrid)
+	# Tugas 2: desa sebagai PAPAN VISUAL (ala papan catur / Darkest Dungeon
+	# Hamlet) — semua fungsi desa adalah objek di atas papan, di-tap
+	# langsung. Tidak ada lagi daftar tombol di samping.
+	_build_village_board(v)
+	v.add_child(_make_label("Tap a building or a person — Raka walks there.",
+		14, UITheme.TEXT_MUTED, true))
 
-	var b_contracts := _make_big_button("Contract Board")
-	b_contracts.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_contracts.pressed.connect(func() -> void: show_screen("contracts"))
-	vgrid.add_child(b_contracts)
-
-	var b_shop := _make_big_button("Shop")
-	b_shop.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_shop.pressed.connect(func() -> void: show_screen("shop"))
-	vgrid.add_child(b_shop)
-
-	var b_brew := _make_big_button("Brew")
-	b_brew.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_brew.pressed.connect(func() -> void: show_screen("brew"))
-	vgrid.add_child(b_brew)
-
-	var b_inn := _make_big_button("Inn — Sleep")
-	b_inn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_inn.pressed.connect(_on_sleep_inn)
-	vgrid.add_child(b_inn)
-
-	var b_sefirah := _make_big_button("Sefirah Castle")
-	b_sefirah.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_sefirah.pressed.connect(func() -> void: show_screen("sefirah"))
-	vgrid.add_child(b_sefirah)
-
-	var b_div := _make_big_button("Divination (1×)")
-	b_div.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_div.pressed.connect(_on_divination)
-	vgrid.add_child(b_div)
-
-	var b_dungeon := _make_primary_button("Depart: Dungeon")
-	b_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_dungeon.pressed.connect(_on_start_dungeon)
-	vgrid.add_child(b_dungeon)
-
-	# Fase 3: 8th button — Settings (volume sliders) completes the grid.
-	var b_settings := _make_big_button("Settings")
-	b_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b_settings.pressed.connect(_show_settings_popup)
-	vgrid.add_child(b_settings)
-
-	# Fase 3: Talk row — NPC dialogue (§5). Never gates progress.
-	# Portrait first (icon-first, UI simplify round), short label second.
-	var talk_row := HBoxContainer.new()
-	talk_row.add_theme_constant_override("separation", 8)
-	v.add_child(talk_row)
-	for npc in [["mara", "Talk to Mara"], ["thom", "Talk to Thom"], ["dunn", "Talk to Sgt. Dunn"]]:
-		var cell := HBoxContainer.new()
-		cell.add_theme_constant_override("separation", 6)
-		cell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		talk_row.add_child(cell)
-		var portrait := TextureRect.new()
-		portrait.custom_minimum_size = Vector2(30, 42)
-		portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var ptex: Texture2D = BoardView.load_sprite("res://sprites/npc/%s.png" % str(npc[0]), BoardView.CHAR_SIZE)
-		if ptex != null:
-			portrait.texture = ptex
-		cell.add_child(portrait)
-		var tb := _make_button(str(npc[1]), 15)
-		tb.custom_minimum_size = Vector2(0, 44)
-		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		tb.pressed.connect(_show_dialogue.bind(str(npc[0])))
-		cell.add_child(tb)
-
-	# Fase 3: use Bandage / Sedative in the village (free action).
+	# Fase 3: use Bandage / Sedative in the village (free action) +
+	# Settings — baris utilitas kecil di bawah papan (bukan fungsi desa,
+	# jadi bukan objek papan: item inventaris + pengaturan).
 	var item_row := HBoxContainer.new()
 	item_row.add_theme_constant_override("separation", 8)
 	v.add_child(item_row)
@@ -4738,9 +4740,342 @@ func _build_village_screen() -> void:
 	village_sedative_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	village_sedative_button.pressed.connect(_use_sedative)
 	item_row.add_child(village_sedative_button)
+	var b_settings := _make_button("Settings", 15)
+	b_settings.custom_minimum_size = Vector2(0, 44)
+	b_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_settings.pressed.connect(_show_settings_popup)
+	item_row.add_child(b_settings)
 
 	village_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(village_msg)
+
+
+# --- Village board (Tugas 2) -------------------------------------------------
+# Papan 8x4: baris 0 bangunan besar (Castle / Divination / Contract Board),
+# baris 1 Inn / Shop / Brew, baris 2 NPC (Mara / Thom / Dunn / Lena / Bram),
+# baris 3 jalan + gerbang Depart. Setiap objek = Button dengan sprite di
+# atas nama (teks Button dipertahankan — _find_button_by_text + autotest
+# scroll mencarinya — tapi digambar transparan, label anak yang terlihat).
+func _build_village_board(parent: VBoxContainer) -> void:
+	var board_wrap := Control.new()
+	board_wrap.custom_minimum_size = Vector2(VILLAGE_COLS * VILLAGE_TILE.x, VILLAGE_ROWS * VILLAGE_TILE.y)
+	board_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	parent.add_child(board_wrap)
+	village_board = board_wrap
+	var bg := VillageBoardBg.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.gui_input.connect(_on_village_bg_input)
+	board_wrap.add_child(bg)
+	# id, nama, tile, span, sprite, primary?
+	var defs := [
+		{"id": "sefirah", "name": "Sefirah Castle", "tile": Vector2i(0, 0), "span": 2, "icon": "res://sprites/village/castle.png"},
+		{"id": "divination", "name": "Divination", "tile": Vector2i(3, 0), "span": 2, "icon": "res://sprites/village/divination.png"},
+		{"id": "contracts", "name": "Contract Board", "tile": Vector2i(6, 0), "span": 2, "icon": "res://sprites/village/contracts.png"},
+		{"id": "inn", "name": "Inn", "tile": Vector2i(1, 1), "span": 2, "icon": "res://sprites/village/inn.png"},
+		{"id": "shop", "name": "Shop", "tile": Vector2i(3, 1), "span": 2, "icon": "res://sprites/village/shop.png"},
+		{"id": "brew", "name": "Brew", "tile": Vector2i(5, 1), "span": 2, "icon": "res://sprites/village/brew.png"},
+		{"id": "mara", "name": "Mara", "tile": Vector2i(0, 2), "span": 1, "icon": "res://sprites/npc/mara.png"},
+		{"id": "thom", "name": "Thom", "tile": Vector2i(2, 2), "span": 1, "icon": "res://sprites/npc/thom.png"},
+		{"id": "dunn", "name": "Dunn", "tile": Vector2i(4, 2), "span": 1, "icon": "res://sprites/npc/dunn.png"},
+		{"id": "lena", "name": "Lena", "tile": Vector2i(6, 2), "span": 1, "icon": "res://sprites/npc/lena.png"},
+		{"id": "bram", "name": "Bram", "tile": Vector2i(7, 2), "span": 1, "icon": "res://sprites/npc/bram.png"},
+		{"id": "depart", "name": "Depart: Dungeon", "tile": Vector2i(6, 3), "span": 2, "icon": "res://sprites/village/gate.png", "primary": true},
+	]
+	for d in defs:
+		var oid := str(d["id"])
+		var tile := d["tile"] as Vector2i
+		var span := int(d["span"])
+		var b := _make_button(str(d["name"]), 15)
+		if bool(d.get("primary", false)):
+			UITheme.apply_button(b, true)
+		# Teks Button transparan (tetap ada untuk _find_button_by_text);
+		# yang terlihat adalah sprite + label anak di bawah.
+		var invisible := Color(0, 0, 0, 0)
+		b.add_theme_color_override("font_color", invisible)
+		b.add_theme_color_override("font_hover_color", invisible)
+		b.add_theme_color_override("font_pressed_color", invisible)
+		b.add_theme_color_override("font_disabled_color", invisible)
+		b.add_theme_color_override("font_focus_color", invisible)
+		b.custom_minimum_size = Vector2(span * VILLAGE_TILE.x - 6, VILLAGE_TILE.y - 6)
+		b.position = Vector2(tile.x * VILLAGE_TILE.x + 3, tile.y * VILLAGE_TILE.y + 3)
+		b.size = b.custom_minimum_size
+		board_wrap.add_child(b)
+		var col := VBoxContainer.new()
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.set_anchors_preset(Control.PRESET_FULL_RECT)
+		col.add_theme_constant_override("separation", 0)
+		b.add_child(col)
+		var icon := TextureRect.new()
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.custom_minimum_size = Vector2(0, 28)
+		icon.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		var tex: Texture2D = null
+		var ipath := str(d["icon"])
+		if ipath.begins_with("res://sprites/npc/"):
+			tex = BoardView.load_sprite(ipath, BoardView.CHAR_SIZE)
+		elif ResourceLoader.exists(ipath):
+			tex = load(ipath) as Texture2D
+		if tex != null:
+			icon.texture = tex
+		col.add_child(icon)
+		var lab := _make_label(str(d["name"]), 15, UITheme.PARCHMENT, true)
+		lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lab.autowrap_mode = TextServer.AUTOWRAP_OFF
+		col.add_child(lab)
+		b.pressed.connect(_village_on_object_tapped.bind(oid))
+		village_objects[oid] = b
+		village_object_tiles[oid] = tile
+		# Tile depan objek = tempat pemain berdiri (baris di bawah objek;
+		# gerbang Depart di baris bawah -> tile di kirinya).
+		var stand := tile + Vector2i(0, 1)
+		if stand.y >= VILLAGE_ROWS:
+			stand = tile + Vector2i(-1, 0)
+		village_object_stand[oid] = stand
+	# Token pemain (di atas tombol, tapi tidak menelan tap).
+	village_player_token = TextureRect.new()
+	village_player_token.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	village_player_token.custom_minimum_size = Vector2(40, 56)
+	village_player_token.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_player_token.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_player_token.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_player_token.texture = _village_player_sprite(false)
+	board_wrap.add_child(village_player_token)
+	_village_snap_token()
+
+
+func _village_player_sprite(walking: bool) -> Texture2D:
+	var seq := int(save_state.data.get("sequence", 9)) if save_state != null else 9
+	var base := "seer"
+	if seq == 8:
+		base = "clown"
+	elif seq <= 7:
+		base = "magician"
+	var suffix := "_walk_1" if walking else "_idle"
+	return BoardView.load_sprite("res://sprites/player/%s%s.png" % [base, suffix], BoardView.CHAR_SIZE)
+
+
+# Pusat tile dalam koordinat papan.
+func _village_tile_center(tile: Vector2i) -> Vector2:
+	return Vector2((tile.x + 0.5) * VILLAGE_TILE.x, (tile.y + 0.5) * VILLAGE_TILE.y)
+
+
+func _village_snap_token() -> void:
+	if village_player_token == null:
+		return
+	var c := _village_tile_center(village_player_tile)
+	village_player_token.position = c - Vector2(20, 50)
+
+
+# Tap di latar papan (bukan di atas objek): jalan ke tile kosong itu.
+func _on_village_bg_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+			var bg := village_board.get_child(0) as Control
+			var local := bg.get_local_mouse_position()
+			var tile := Vector2i(clampi(int(local.x / VILLAGE_TILE.x), 0, VILLAGE_COLS - 1),
+				clampi(int(local.y / VILLAGE_TILE.y), 0, VILLAGE_ROWS - 1))
+			_village_start_walk_to_tile(tile)
+
+
+# Tap objek: berjalan ke sana, interaksi terbuka saat tiba. Tap objek lain
+# di tengah jalan = retarget (jalan lama dibatalkan, aksinya tidak bocor).
+func _village_on_object_tapped(oid: String) -> void:
+	if not village_object_stand.has(oid):
+		return
+	_village_start_walk(oid)
+
+
+func _village_start_walk(oid: String) -> void:
+	var stand := village_object_stand[oid] as Vector2i
+	_village_begin_walk(stand, oid)
+
+
+func _village_start_walk_to_tile(tile: Vector2i) -> void:
+	if tile == village_player_tile and not village_walk_active:
+		return
+	_village_begin_walk(tile, "")
+
+
+func _village_begin_walk(dest_tile: Vector2i, oid: String) -> void:
+	if village_player_token == null:
+		return
+	_village_clear_ghosts()
+	village_walk_freeze = 0.0
+	# Posisi sekarang (pusat token) sebagai awal — retarget mulus.
+	var cur := village_player_token.position + Vector2(20, 50)
+	var to := _village_tile_center(dest_tile)
+	if cur.distance_to(to) < 1.0:
+		village_player_tile = dest_tile
+		_village_arrive(oid)
+		return
+	var dist_tiles := maxi(1, _village_chebyshev(_village_tile_of(cur), dest_tile))
+	village_walk_dash = dist_tiles > 1
+	village_last_dash = village_walk_dash
+	village_walk_from = cur
+	village_walk_to = to
+	village_walk_t = 0.0
+	village_walk_dur = float(dist_tiles) * (VILLAGE_DASH_PER_TILE if village_walk_dash else VILLAGE_WALK_PER_TILE)
+	village_walk_target = oid
+	village_walk_target_tile = dest_tile
+	village_walk_active = true
+	village_walk_anim_t = 0.0
+	village_walk_ghost_t = 0.0
+	_sfx("click")
+
+
+func _village_tile_of(pos: Vector2) -> Vector2i:
+	return Vector2i(clampi(int(pos.x / VILLAGE_TILE.x), 0, VILLAGE_COLS - 1),
+		clampi(int(pos.y / VILLAGE_TILE.y), 0, VILLAGE_ROWS - 1))
+
+
+func _village_chebyshev(a: Vector2i, b: Vector2i) -> int:
+	return maxi(absi(a.x - b.x), absi(a.y - b.y))
+
+
+func _village_update_walk(delta: float) -> void:
+	# Jejak dash memudar (jalan biasa tidak meninggalkan jejak).
+	for i in range(village_ghosts.size() - 1, -1, -1):
+		var g: Dictionary = village_ghosts[i]
+		g["life"] = float(g["life"]) - delta
+		var node := g["node"] as TextureRect
+		if float(g["life"]) <= 0.0:
+			node.queue_free()
+			village_ghosts.remove_at(i)
+		else:
+			var m := node.modulate
+			m.a = clampf(float(g["life"]) / 0.3, 0.0, 0.55)
+			node.modulate = m
+	if village_walk_freeze > 0.0:
+		# Freeze 180 ms saat tiba (pola Pixel FX): token diam sejenak,
+		# lalu interaksi terbuka.
+		village_walk_freeze -= delta * village_walk_speed_mult
+		if village_walk_freeze <= 0.0:
+			village_walk_freeze = 0.0
+			var oid := village_walk_target
+			village_walk_target = ""
+			_village_arrive(oid)
+		return
+	if not village_walk_active:
+		return
+	village_walk_t += delta * village_walk_speed_mult
+	var frac := clampf(village_walk_t / village_walk_dur, 0.0, 1.0)
+	# Jalan: ease halus sepanjang gerakan (bukan linear). Dash: linear,
+	# terasa cepat + jejak.
+	var e := frac
+	if not village_walk_dash:
+		e = frac * frac * (3.0 - 2.0 * frac)
+	var pos: Vector2 = village_walk_from.lerp(village_walk_to, e)
+	village_player_token.position = pos - Vector2(20, 50)
+	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
+	village_walk_anim_t += delta * village_walk_speed_mult
+	var step := 0.07 if village_walk_dash else 0.11
+	if village_walk_anim_t >= step:
+		village_walk_anim_t = 0.0
+		var walking := village_player_token.texture != _village_player_sprite(true)
+		village_player_token.texture = _village_player_sprite(walking)
+	if village_walk_dash:
+		# Jejak afterimage emas (Pixel FX "run with after-images").
+		village_walk_ghost_t += delta * village_walk_speed_mult
+		if village_walk_ghost_t >= 0.06:
+			village_walk_ghost_t = 0.0
+			_village_spawn_ghost(pos)
+	if frac >= 1.0:
+		village_walk_active = false
+		village_player_tile = village_walk_target_tile
+		village_player_token.texture = _village_player_sprite(false)
+		_village_snap_token()
+		if village_walk_dash:
+			# Dash: freeze singkat saat tiba, lalu interaksi terbuka.
+			village_walk_freeze = VILLAGE_ARRIVE_FREEZE
+		else:
+			var oid2 := village_walk_target
+			village_walk_target = ""
+			_village_arrive(oid2)
+
+
+func _village_spawn_ghost(pos: Vector2) -> void:
+	if village_board == null:
+		return
+	var g := TextureRect.new()
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.custom_minimum_size = Vector2(40, 56)
+	g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	g.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	g.texture = village_player_token.texture
+	g.modulate = Color(0.788, 0.635, 0.153, 0.55)  # emas, memudar
+	g.position = pos - Vector2(20, 50)
+	village_board.add_child(g)
+	# Token harus tetap di atas jejak.
+	village_board.move_child(village_player_token, village_board.get_child_count() - 1)
+	village_ghosts.append({"node": g, "life": 0.3})
+
+
+func _village_clear_ghosts() -> void:
+	for g in village_ghosts:
+		(g["node"] as TextureRect).queue_free()
+	village_ghosts.clear()
+
+
+func _village_cancel_walk() -> void:
+	village_walk_active = false
+	village_walk_freeze = 0.0
+	village_walk_target = ""
+	_village_clear_ghosts()
+	if village_player_token != null:
+		village_player_token.texture = _village_player_sprite(false)
+
+
+# Tiba: catat (test hook) lalu jalankan interaksi objek — atau tidak ada
+# (jalan ke tile kosong). Dipanggil sekali per jalan.
+func _village_arrive(oid: String) -> void:
+	village_walk_count += 1
+	if oid == "":
+		return
+	_village_run_action(oid)
+
+
+func _village_run_action(oid: String) -> void:
+	match oid:
+		"contracts":
+			show_screen("contracts")
+		"shop":
+			show_screen("shop")
+		"brew":
+			show_screen("brew")
+		"inn":
+			_on_sleep_inn()
+		"sefirah":
+			show_screen("sefirah")
+		"divination":
+			_on_divination()
+		"depart":
+			_on_start_dungeon()
+		"mara", "thom", "dunn":
+			_show_dialogue(oid)
+		"lena":
+			_show_anchor_talk("adik")
+		"bram":
+			_show_anchor_talk("sahabat")
+
+
+# Lena / Bram adalah Anchor (bukan NPC dialog biasa): tap mereka membuka
+# sepucuk sapaan — teks anchor yang sama seperti di Sefirah Castle — tanpa
+# mengubah state apa pun (Madness -15 tetap hanya lewat Visit di Castle).
+func _show_anchor_talk(anchor_id: String) -> void:
+	_sfx("click")
+	var lost := false
+	for a in save_state.data.get("anchors", []):
+		if str(a.get("id", "")) == anchor_id:
+			lost = bool(a.get("lost", false))
+	var line := GameDialogue.anchor_line(anchor_id, lost, save_state.data)
+	var title := GameDialogue.anchor_name(anchor_id)
+	_show_popup(title, line + "\n\n(Visit this Anchor at Sefirah Castle to rest your Madness.)",
+		"anchor_talk", "CLOSE")
 
 
 # --- Screen: Shop ----------------------------------------------------------
@@ -4972,6 +5307,9 @@ func show_screen(sname: String) -> void:
 		ending_panel.visible = false
 	for k in screens.keys():
 		screens[k].visible = (k == sname)
+	# Village board: jalan yang tertinggal tidak boleh lanjut di layar lain.
+	if sname != "village":
+		_village_cancel_walk()
 	# A screen always opens at the top (its lists rebuild on entry).
 	var sc0: ScrollContainer = screen_scrolls.get(sname, null)
 	if sc0 != null:
@@ -5068,6 +5406,9 @@ func _on_new_game() -> void:
 			cname = str(GameData.ITEMS[pending_char]["name"])
 		inherit_msg = "A gray fog condenses... You begin the new run carrying 1 %s." % cname
 	save_state.save()
+	# Tugas 2: run baru mulai dari tile awal papan desa.
+	village_player_tile = Vector2i(3, 3)
+	_village_cancel_walk()
 	show_screen("village")
 	_update_mute_buttons()
 	if inherit_msg != "":
@@ -5155,6 +5496,11 @@ func _refresh_village() -> void:
 		var ns := save_state.get_item_count("sedative")
 		village_sedative_button.text = "Use Sedative (%d)" % ns
 		village_sedative_button.disabled = ns <= 0
+	# Tugas 2: token papan mengikuti Sequence + tile saat ini (tapi jangan
+	# teleport di tengah jalan — posisinya milik mesin jalan).
+	if village_player_token != null and not village_walk_active and village_walk_freeze <= 0.0:
+		village_player_token.texture = _village_player_sprite(false)
+		_village_snap_token()
 
 
 func _on_sleep_inn() -> void:
@@ -5787,8 +6133,49 @@ func _take_screenshot() -> void:
 					e["pos"] = spot
 		_update_hud()
 		board.queue_redraw()
+	elif autotest_mode == "screenshot-sefirah":
+		# Tugas 2: layar Sefirah Castle (tujuan tap objek Castle di papan).
+		show_screen("sefirah")
+	elif autotest_mode == "screenshot-village-inn":
+		# Tugas 2: desa setelah tidur di Inn (HP penuh + pesan tidur).
+		show_screen("village")
+		save_state.data["hp"] = 5
+		_on_sleep_inn()
 	elif autotest_mode == "screenshot-village":
 		show_screen("village")
+	elif autotest_mode == "screenshot-village-walk":
+		# Frame tengah jalan 1 tile (Shop dari tile awal): token di antara
+		# dua tile, sprite walk_1 aktif. Polling fraksi jalan (bukan timer)
+		# supaya frame-nya tepat walau Xvfb lambat.
+		show_screen("village")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_village_start_walk("shop")
+		var guard_w := 0
+		while guard_w < 120 and (not village_walk_active or village_walk_t / village_walk_dur < 0.4):
+			guard_w += 1
+			await get_tree().process_frame
+		var img_w := get_viewport().get_texture().get_image()
+		img_w.save_png("/tmp/lotm-shot-village-walk.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-village-walk.png")
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-village-dash":
+		# Frame tengah dash 3 tile (Contract Board): jejak afterimage emas
+		# di belakang token.
+		show_screen("village")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_village_start_walk("contracts")
+		var guard_d := 0
+		while guard_d < 120 and (not village_walk_active or village_walk_t / village_walk_dur < 0.5 or village_ghosts.is_empty()):
+			guard_d += 1
+			await get_tree().process_frame
+		var img_d := get_viewport().get_texture().get_image()
+		img_d.save_png("/tmp/lotm-shot-village-dash.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-village-dash.png")
+		get_tree().quit(0)
+		return
 	elif autotest_mode == "screenshot-shop":
 		show_screen("shop")
 	elif autotest_mode == "screenshot-contracts":
@@ -6190,6 +6577,10 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-quest.png"
 	elif autotest_mode == "screenshot-scroll":
 		path = "/tmp/lotm-shot-scroll.png"
+	elif autotest_mode == "screenshot-sefirah":
+		path = "/tmp/lotm-shot-sefirah.png"
+	elif autotest_mode == "screenshot-village-inn":
+		path = "/tmp/lotm-shot-village-inn.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -6210,6 +6601,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-scroll":
 		await _autotest_scroll()
+		return
+
+	if autotest_mode == "autotest-village-board":
+		await _autotest_village_board()
 		return
 
 	if autotest_mode == "autotest-progression":
@@ -9018,15 +9413,193 @@ func _autotest_scroll() -> void:
 		await get_tree().process_frame
 		cbc = cb.get_global_rect().get_center()
 		_scroll_test_tap(cbc)
-		await get_tree().process_frame
-		await get_tree().process_frame
+		# Tugas 2: tap di papan desa memulai JALAN dulu (dash 3 tile dari
+		# tile awal ke Contract Board) — navigasi terjadi saat tiba, bukan
+		# 2 frame kemudian. Tunggu sampai tiba (batas 4 detik, gagal bila
+		# tidak sampai — bukan pelonggaran, hanya menunggu animasi).
+		var waited := 0
+		while screen != "contracts" and waited < 40:
+			waited += 1
+			await get_tree().create_timer(0.1).timeout
 		if screen != "contracts":
-			fails.append("(4b) tap on Contract Board did not navigate (screen=%s)" % screen)
+			fails.append("(4b) tap on Contract Board did not navigate (screen=%s after %.1fs)" % [screen, waited * 0.1])
 	if fails.is_empty():
 		print("AUTOTEST autotest-scroll: PASS - handler-OFF drag stuck at 0 (bug reproduced), handler-ON drag scrolls board + popup, tap opens quest popup + TAKE works, village drag does not fire buttons.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-scroll: FAIL - %s" % "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- --autotest-village-board (Tugas 2) -------------------------------------
+# Tap objek -> karakter berjalan/dash -> interaksi terbuka saat tiba.
+# Semua tap di sini memakai jalur tap asli (_scroll_test_tap, seperti jari),
+# bukan pemanggilan fungsi langsung — yang diuji adalah papan itu sendiri.
+func _village_board_tap_object(oid: String) -> void:
+	var b := village_objects[oid] as Button
+	_scroll_test_tap(b.get_global_rect().get_center())
+
+
+func _village_board_wait_arrival(walks_before: int, timeout_s: float = 3.0) -> bool:
+	var waited := 0.0
+	while village_walk_count <= walks_before and waited < timeout_s:
+		await get_tree().create_timer(0.05).timeout
+		waited += 0.05
+	return village_walk_count > walks_before
+
+
+func _autotest_village_board() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	show_screen("village")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# (0) Semua 12 objek ada, terlihat, dan cukup besar untuk di-tap.
+	var want := ["sefirah", "divination", "contracts", "inn", "shop", "brew",
+		"mara", "thom", "dunn", "lena", "bram", "depart"]
+	for oid in want:
+		if not village_objects.has(oid):
+			fails.append("(0) object %s missing from the board" % oid)
+			continue
+		var b := village_objects[oid] as Button
+		if not b.visible:
+			fails.append("(0) object %s not visible" % oid)
+		elif b.get_global_rect().size.x < 44 or b.get_global_rect().size.y < 44:
+			fails.append("(0) object %s too small to tap (%s)" % [oid, str(b.get_global_rect().size)])
+	# (1) Tap Shop dari tile awal (3,3): stand (3,2) = 1 tile = JALAN.
+	var w0 := village_walk_count
+	_village_board_tap_object("shop")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not village_walk_active and village_walk_count <= w0:
+		fails.append("(1) tap on Shop did not start a walk")
+	elif village_last_dash:
+		fails.append("(1) 1-tile move to Shop was a dash (expected walk)")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(1) walk to Shop never arrived")
+	elif screen != "shop":
+		fails.append("(1) arrival at Shop opened %s (expected shop)" % screen)
+	elif village_player_tile != Vector2i(3, 2):
+		fails.append("(1) player tile after Shop=%s (expected (3,2))" % str(village_player_tile))
+	show_screen("village")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# (2) Tap Contract Board dari (3,2): stand (6,1) = 3 tile = DASH + jejak.
+	w0 = village_walk_count
+	_village_board_tap_object("contracts")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not village_last_dash:
+		fails.append("(2) 3-tile move to Contract Board was not a dash")
+	await get_tree().create_timer(0.12).timeout
+	if village_ghosts.is_empty():
+		fails.append("(2) dash left no gold afterimage trail mid-walk")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(2) dash to Contract Board never arrived")
+	elif screen != "contracts":
+		fails.append("(2) arrival at Contract Board opened %s (expected contracts)" % screen)
+	show_screen("village")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# (3) Tap Inn: tidur memulihkan HP + pesan tidur muncul.
+	save_state.data["hp"] = 5
+	save_state.save()
+	w0 = village_walk_count
+	_village_board_tap_object("inn")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(3) walk to Inn never arrived")
+	elif int(save_state.data.get("hp", 0)) != _effective_max_hp(int(save_state.data.get("max_hp", PLAYER_MAX_HP))):
+		fails.append("(3) Inn sleep did not restore HP (hp=%d)" % int(save_state.data.get("hp", 0)))
+	elif not village_msg.text.contains("sleep soundly"):
+		fails.append("(3) Inn sleep message missing (msg=%s)" % village_msg.text)
+	# (4) Tap Mara: panel dialog terbuka, nama Mara.
+	w0 = village_walk_count
+	_village_board_tap_object("mara")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(4) walk to Mara never arrived")
+	elif not dialogue_panel.visible:
+		fails.append("(4) arrival at Mara did not open dialogue")
+	elif not dialogue_name.text.contains("Mara"):
+		fails.append("(4) dialogue name=%s (expected Mara)" % dialogue_name.text)
+	_on_dialogue_leave()
+	# (5) Tap Lena: sapaan anchor, TANPA mengubah state.
+	var snap5 := {"gold": int(save_state.data["gold"]), "hp": int(save_state.data["hp"]),
+		"sp": int(save_state.data["sp"]), "madness": int(save_state.data["madness"]),
+		"digestion": int(save_state.data["digestion"])}
+	w0 = village_walk_count
+	_village_board_tap_object("lena")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(5) walk to Lena never arrived")
+	elif not popup_panel.visible or popup_mode != "anchor_talk":
+		fails.append("(5) arrival at Lena did not open anchor talk (visible=%s mode=%s)" % [
+			str(popup_panel.visible), popup_mode])
+	elif not popup_title.text.contains("Lena"):
+		fails.append("(5) anchor talk title=%s (expected Lena)" % popup_title.text)
+	elif not popup_text.text.contains("You came home"):
+		fails.append("(5) anchor talk text missing Lena's line")
+	_on_popup_primary()
+	var after5 := {"gold": int(save_state.data["gold"]), "hp": int(save_state.data["hp"]),
+		"sp": int(save_state.data["sp"]), "madness": int(save_state.data["madness"]),
+		"digestion": int(save_state.data["digestion"])}
+	if snap5 != after5:
+		fails.append("(5) anchor talk changed state: %s -> %s" % [str(snap5), str(after5)])
+	# (6) Retarget: tap Divination lalu langsung tap Brew — yang pertama
+	# batal, yang kedua yang terbuka; tidak ada aksi bocor.
+	w0 = village_walk_count
+	_village_board_tap_object("divination")
+	await get_tree().process_frame
+	_village_board_tap_object("brew")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(6) retargeted walk to Brew never arrived")
+	elif screen != "brew":
+		fails.append("(6) retarget opened %s (expected brew)" % screen)
+	elif village_walk_count != w0 + 1:
+		fails.append("(6) cancelled Divination walk still arrived (walks=%d, expected %d)" % [
+			village_walk_count, w0 + 1])
+	elif village_msg.text.contains("Divination:"):
+		fails.append("(6) Divination action leaked through the retarget")
+	show_screen("village")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# (7) Tap tile kosong (3,3): jalan ke sana, tidak ada yang terbuka.
+	w0 = village_walk_count
+	var empty_center: Vector2 = village_board.get_global_rect().position + _village_tile_center(Vector2i(3, 3))
+	_scroll_test_tap(empty_center)
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(7) walk to empty tile never arrived")
+	elif screen != "village" or popup_panel.visible or dialogue_panel.visible:
+		fails.append("(7) empty-tile walk opened something (screen=%s)" % screen)
+	elif village_player_tile != Vector2i(3, 3):
+		fails.append("(7) player tile after empty walk=%s (expected (3,3))" % str(village_player_tile))
+	# (8) Depart tanpa kontrak: peringatan, tetap di desa.
+	w0 = village_walk_count
+	_village_board_tap_object("depart")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(8) walk to Depart never arrived")
+	elif screen != "village":
+		fails.append("(8) Depart without a contract left the village (screen=%s)" % screen)
+	elif not village_msg.text.contains("Take a contract"):
+		fails.append("(8) Depart warning missing (msg=%s)" % village_msg.text)
+	# (9) Divination tanpa kontrak: peringatan, tetap di desa.
+	w0 = village_walk_count
+	_village_board_tap_object("divination")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(9) walk to Divination never arrived")
+	elif not village_msg.text.contains("Take a contract"):
+		fails.append("(9) Divination warning missing (msg=%s)" % village_msg.text)
+	# (10) Batas waktu: jalan/dash terjauh di papan 8x4 < 1 detik.
+	var worst_dash := 7.0 * VILLAGE_DASH_PER_TILE + VILLAGE_ARRIVE_FREEZE
+	if worst_dash >= 1.0:
+		fails.append("(10) worst dash %.2fs >= 1s" % worst_dash)
+	if VILLAGE_WALK_PER_TILE >= 1.0:
+		fails.append("(10) 1-tile walk %.2fs >= 1s" % VILLAGE_WALK_PER_TILE)
+	if fails.is_empty():
+		print("AUTOTEST autotest-village-board: PASS - 12 board objects tappable; Shop 1-tile walk (no dash) opened shop; Contract Board 3-tile dash left a gold trail and opened contracts; Inn sleep restored HP; Mara dialogue opened; Lena anchor talk changed no state; retarget Divination->Brew cancelled the first walk (1 arrival, no leak); empty-tile walk opened nothing; Depart/Divination without a contract warned; worst dash %.2fs < 1s." % worst_dash)
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-village-board: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 

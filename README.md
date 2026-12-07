@@ -319,6 +319,53 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   jalan 1 tile dan 2 tile, tap slot senjata di dungeon, buka Forge dari
   desa, scroll Altar di HP.
 
+## Ronde Characters — Redraw karakter gaya ref 08 (8 Dec 2026, tag `round-characters`)
+
+- **Referensi:** `../ui-polish/stoneshard-refs/08-character-style.jpg` — 12 portrait
+  wajah pixel-art detail + 12 sprite full-body kecil, outfit berbeda-beda.
+  Prinsip: tiap karakter punya wajah/ciri khas yang mudah dibedakan, bukan
+  wajah generik. Palet tetap Frenk gelap, pixel chunky, NEAREST.
+- **Cara gambar:** `sprites/_staging/redraw_characters.py` — digambar LANGSUNG
+  di kanvas spek 20x28 dengan PIL (bukan downscale gambar AI), supaya tiap
+  piksel disengaja. Audit palet internal script PASS; `sprite_pipeline.py
+  --report` untuk file karakter semua OK (audit repo keseluruhan masih FAIL
+  63 file — SEMUA pre-existing di icons/tiles, tidak disentuh ronde ini;
+  di base `28d63b8` gagal 67 file, jadi ronde ini justru memperbaiki 4).
+- **Yang digambar ulang (25 file, semua art karakter yang ada):**
+  - Pemain: Human/Raka (rambut hitam, syal biru-malam, revolver), Seer
+    (tudung gray-purple, mata biru menyala, jubah), Clown (topi badut dua
+    ujung merah-krem, wajah putih, hidung merah), Magician (topi tinggi +
+    kumis tipis) — idle + walk_1.
+  - NPC desa: Mara (sanggul abu-abu, mata terpejam, apron krem), Thom
+    (botak + JENGGOT PUTIH sampai dada + ikat kepala merah), Dunn (HELM
+    BAJA + kumis tebal), Lena (rambut coklat panjang + ikat kepala krem,
+    gaun sage), Bram (topi datar + freckles), Blacksmith (BADAN LEBAR,
+    jenggot hitam, lengan telanjang, palu).
+  - Musuh: Brigand (bandana merah + belati), Wraith (hantu pucat, mata
+    biru, ekor asap), Wounded Clown (perban abu-abu mata kiri + bercak
+    darah), Dying Magician (jubah abu compang-camping + tongkat), Lavos
+    Squid (teal, satu mata besar), Sewer Rat (coklat, mata merah, ekor),
+    Stone Guardian (golem kotak, mata biru, retakan), Harvester (jubah
+    ungu bertudung, mata merah, sabit).
+  - Rogue Seer/Clown/Magician = palette swap dari sprite pemain BARU
+    (regenerasi `sprite_pipeline.py --rogues`) — ungu / oranye / navy.
+- **Tidak berubah:** tidak ada perubahan kode gameplay sama sekali (0 baris
+  `.gd` disentuh); tidak ada angka/balance/status effect/mekanik/alur yang
+  berubah. Sistem override `res://sprites/custom/` tetap jalan (diuji
+  `--autotest-sprites`: custom valid menang, ukuran salah/rusak fallback).
+  Walk_2 tidak ada filenya (tidak pernah dipakai — animasi jalan hanya
+  idle↔walk_1) — tidak dibuat. Musuh baru tipe Ronde C BUKAN bagian ronde
+  ini; gaya di sini menjadi patokan visual Ronde C.
+- **Gap (bukan bagian ronde ini):** `GameData.ITEMS` tanpa field ikon → slot
+  item toko masih monogram huruf (terlihat di screenshot toko).
+- **Verification:** check-only 0 error semua script; 37/37 autotest PASS
+  (sweep penuh, tanpa flake); screenshot Xvfb 1280×720 dibaca langsung
+  (`../ui-polish/character-round/`: desa 6 NPC + token Seer, toko Thom,
+  dialog Mara, dungeon S9, semua musuh, Harvester) — tiap wajah/sprite
+  khas dan mudah dibedakan, tidak ada yang tertukar/terpotong. Rasa visual
+  di HP Klein TIDAK terverifikasi headless — playtest: buka desa + dialog
+  tiap NPC + dungeon, nilai apakah tiap karakter langsung dikenali.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

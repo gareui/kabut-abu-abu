@@ -15,9 +15,11 @@ alone applies.)
 Built from the prototype `~/workspace/game-dev/lotm-prototype/` (archive —
 do not modify) into this new project.
 
-> A Seer Sequence 9 in the village of Tingen: take a contract → buy
-> supplies → enter the dungeon → return → brew a potion → digest it
-> through acting → perform the ritual → drink the potion and advance
+> You start as an ordinary man in Tingen — not a Beyonder yet (Act 0):
+> pick 1 of 3 permanent weapons, take human contracts, brew the Seer
+> potion and drink it to become a Seer Sequence 9. Then: take a contract
+> → buy supplies → enter the dungeon → return → brew a potion → digest
+> it through acting → perform the ritual → drink the potion and advance
 > Sequence (Clown S8, Magician S7). Madness gnaws at every step — and
 > a lost anchor never comes back.
 >
@@ -97,7 +99,64 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
    Madness +20, digestion reset to 0, new ability unlocked. Madness 100
    while drinking = **LOSING CONTROL** — the run ends; in Phase 2 the
    next run starts with 1 inherited Beyonder characteristic (see
-   "Phase 2 changes").
+   "Phase 2 changes"). **Exception (Ronde A): the FIRST Seer S9 potion,
+   drunk as a human, always succeeds** — humans have no acting, so 100%
+   digestion is unreachable; the first drink sets HP/SP to exactly 20/10
+   (not 16+5 / 0+2) and carries Fear over as Madness (same number).
+
+## Ronde A — Human Start + Senjata (8 Dec 2026, tag `round-a`)
+
+- **Character creation** — every new run starts at a creation screen:
+  pick 1 of 3 permanent weapons. **Revolver** (6 dmg, range 4, mag 6,
+  1 bullet/shot, 2 gold/bullet, reload = 1 turn, LOUD: a shot draws
+  enemies within radius 3); **Hunting Knife** (4 dmg, range 1, silent,
+  +1 move/turn); **Military Sword** (5 dmg, range 1, Parry 25% → −2
+  damage from that melee hit). A weapon never breaks and never leaves
+  you when you fall; swap it in the village, owned weapons are kept.
+- **Human stats** — HP 16, SP 0, no abilities (move, attack, use item,
+  reload). **Fear 0–100** is the same meter as Madness under another
+  name (dark-blue bar, "FEAR" label); at 100 the human **panics** —
+  forced flee from the dungeon (contract fails, back to the village,
+  Fear reset to 50; NOT game over). Wounds apply to humans too.
+- **Shop weapons** — Fine Revolver (7 dmg, 40 gold), Silver Knife
+  (5 dmg, +2 vs Spirits — a GAME rule, not LOTM canon), Long Rifle
+  (8 dmg, range 5, reload 2 turns, 120 gold), War Axe (6 dmg,
+  −1 movement, 60 gold). Old weapons sell for half price. Bullets
+  2 gold each.
+- **Act 0** — story quest Q0a "Your First Weapon" (talk to the
+  Blacksmith, +10 gold) and Q0b "Your First Potion" (brew + drink the
+  Seer potion → Act 1). New contracts: **Clear the Rat Nest** (Rat ×2
+  + Brigand, 20 gold + food — the human combat tutorial),
+  **Hunt the Lavos Squid** (opens after 1 contract done, 25 gold +
+  Lavos Squid Blood ×1), **Hunt the Wild Beyonder** (opens after 2
+  contracts done, Rogue Seer + Rat, 50 gold + Seer Characteristic ×1).
+  "Deliver Goods to the Next Village" stays doable by humans. Six old
+  contracts are locked until S9 — "This contract needs Spirit Vision,
+  only a Beyonder can see its enemy." (Hunt the Wraith, Hunt the Wounded
+  Clown, Hunt the Dying Magician, Face the Harvest Priest, Clear the
+  Ruins, Clear the Sewers.)
+- **Brewing S9, two paths** — the old ingredients path stays (canon
+  recipe); new characteristic path: 1 Seer Beyonder Characteristic +
+  the same supplements (supplements are MANDATORY in both paths). A Seer
+  Characteristic can also be bought in the shop for 150 gold
+  (black market). S8/S7 recipes are UNCHANGED in this round.
+- **Save v2 + migration** — old saves (v1, no `save_version`) migrate
+  on load: `phase="beyonder"`, `human_done=true`, weapon **Old Dagger**
+  (5 dmg, range 1, silent — exactly the old basic attack, so old-save
+  combat numbers do not change), `fear` = Madness at the time;
+  characteristics / inventory / gold / quests / endings / ritual /
+  digestion are untouched.
+- **Tester mode** — the Sequence switch gains "Human" (HP 16, SP 0,
+  abilities locked); switching is still forbidden while a dungeon is
+  suspended.
+- **Verification:** check-only 0 error on all scripts; 36/36 autotest
+  modes PASS (incl. new `--autotest-round-a` and
+  `--autotest-save-migration`); screenshots Xvfb 1280×720 read directly
+  (creation, human village, human dungeon: Fear bar, weapon slot,
+  Reload button). The old `autotest-inheritance` / `autotest-ending`
+  flows were updated for the human start (new runs begin at Sequence 10,
+  quest q0a — the mechanics they prove are unchanged). Human-phase feel
+  on a real phone is NOT verifiable headless — needs Klein's playtest.
 
 ## Phase 4 changes
 

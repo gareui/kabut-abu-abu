@@ -7,7 +7,11 @@ phone the game letterboxes (stretch aspect "keep"). On a phone, tap the
 "⛶ Fullscreen" button (title screen, next to the mute toggle, and in the
 top-right corner of the dungeon HUD) — the page blocks pinch-zoom, so
 fullscreen is how the game fills the screen. Tap it again (or press ESC)
-to leave fullscreen.
+to leave fullscreen. Entering fullscreen also locks the screen to
+landscape automatically (Chrome Android), so tilting the phone slightly
+no longer flips it back to portrait; leaving fullscreen releases the
+lock. (iOS Safari has no orientation-lock API, so there fullscreen
+alone applies.)
 Built from the prototype `~/workspace/game-dev/lotm-prototype/` (archive —
 do not modify) into this new project.
 
@@ -343,6 +347,36 @@ torches did. The design always meant fire to count: `data.gd` says
   Phone test for Klein: as Magician, light a fire with Flame Control,
   tap Flaming Jump — the tiles beside the fire must light up orange
   and the jump must land there.
+
+## Fullscreen auto-lock landscape (7 Dec 2026)
+
+Klein: "saat fullscreen auto lock ke landskap biar hp ku ga ubah ubah
+landskap ke portrait karena miring sedikit" — his phone flipped back to
+portrait when tilted slightly while playing fullscreen.
+
+- **Fix (`scripts/main.gd`, `_toggle_fullscreen()` + two helpers)** —
+  entering fullscreen now chains `screen.orientation.lock('landscape')`
+  onto the `requestFullscreen()` promise (Chrome Android only allows
+  an orientation lock while fullscreen is active, so the lock runs
+  after fullscreen engages; older browsers returning no promise fall
+  back to a direct lock attempt). Leaving fullscreen calls
+  `screen.orientation.unlock()`. Feature-detected (`screen.orientation`
+  + `lock`/`unlock` checked first) — iOS Safari has no such API, so
+  there fullscreen alone applies. A rejected lock is caught and logged
+  in JS only, so a failed lock never breaks fullscreen. Chrome also
+  releases the lock by itself when fullscreen exits (ESC included);
+  the explicit unlock is belt-and-braces. Non-web builds are untouched
+  (DisplayServer path, no-op). No other fullscreen behaviour changed.
+- **Verification** — check-only 0 error all scripts; full suite 26/26
+  autotests PASS; `--autotest-fullscreen` now also calls the lock and
+  unlock helpers directly (headless: no JS bridge, no-op, must return
+  without error).
+- **Honesty: headless CANNOT prove the lock on a real phone.**
+  Proven: code path + no errors + autotest. Phone test for Klein:
+  tap Fullscreen, then tilt the phone slightly — the screen must stay
+  landscape; tap Fullscreen again (or ESC) to leave, then tilt — the
+  phone must rotate freely again. If it still flips to portrait while
+  fullscreen, report the phone/browser.
 
 ## Phase 3 changes
 

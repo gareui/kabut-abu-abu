@@ -3507,6 +3507,18 @@ func _update_mute_buttons() -> void:
 # from a button tap — a user gesture, which the browser requires for
 # requestFullscreen. requestFullscreen is async, so the label refreshes
 # after a short delay (that also covers leaving via ESC).
+#
+# Auto-lock landscape (Klein, 2026-12-07): his phone flips back to
+# portrait when tilted slightly, so entering fullscreen also locks the
+# orientation to landscape, and leaving fullscreen releases the lock.
+# Chrome Android only allows screen.orientation.lock() while fullscreen
+# is active, so the lock is chained onto the requestFullscreen promise
+# (after it resolves, fullscreen is in effect). Feature-detected:
+# iOS Safari has no screen.orientation.lock — there the expression is a
+# no-op and fullscreen alone applies. A rejected lock is swallowed in JS
+# (console log only) so a failed lock never breaks fullscreen. Chrome
+# also releases the lock by itself when fullscreen exits (ESC included);
+# the explicit unlock on the toggle path is belt-and-braces.
 func _js_bridge():
 	if not OS.has_feature("web"):
 		return null
@@ -3522,13 +3534,32 @@ func _is_browser_fullscreen() -> bool:
 	return bool(js.eval("document.fullscreenElement != null"))
 
 
+func _lock_orientation_landscape() -> void:
+	var js = _js_bridge()
+	if js == null:
+		return
+	js.eval("if (screen.orientation && screen.orientation.lock) { screen.orientation.lock('landscape').catch(function(e){ console.log('Gray Fog: orientation lock failed: ' + e); }); }")
+
+
+func _unlock_orientation() -> void:
+	var js = _js_bridge()
+	if js == null:
+		return
+	js.eval("if (screen.orientation && screen.orientation.unlock) { screen.orientation.unlock(); }")
+
+
 func _toggle_fullscreen() -> void:
 	var js = _js_bridge()
 	if js != null:
 		if _is_browser_fullscreen():
 			js.eval("document.exitFullscreen()")
+			_unlock_orientation()
 		else:
-			js.eval("document.documentElement.requestFullscreen()")
+			# Lock only once fullscreen is active: requestFullscreen
+			# returns a promise; older browsers may return undefined,
+			# so guard the .then chain and fall back to a direct lock
+			# attempt (harmless no-op if fullscreen is not yet active).
+			js.eval("var _gf_fs = document.documentElement.requestFullscreen(); if (_gf_fs && _gf_fs.then) { _gf_fs.then(function(){ if (screen.orientation && screen.orientation.lock) { screen.orientation.lock('landscape').catch(function(e){ console.log('Gray Fog: orientation lock failed: ' + e); }); } }).catch(function(e){ console.log('Gray Fog: requestFullscreen failed: ' + e); }); } else if (screen.orientation && screen.orientation.lock) { screen.orientation.lock('landscape').catch(function(e){ console.log('Gray Fog: orientation lock failed: ' + e); }); }")
 		await get_tree().create_timer(0.4).timeout
 	else:
 		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN:
@@ -8706,6 +8737,10 @@ func _autotest_fullscreen() -> void:
 	# header; toggling twice (non-web path: DisplayServer) must not crash.
 	# The label cannot be asserted to flip here: on headless the display
 	# server stays windowed, so the state read is always "not fullscreen".
+	# The orientation lock/unlock helpers are called directly too: on
+	# headless they are no-ops (no JS bridge) and must return without
+	# error. A REAL lock cannot be proven here — it needs a phone in
+	# Chrome (see the Klein phone-test instructions in README).
 	var fails: Array[String] = []
 	save_state.new_game()
 	show_screen("title")
@@ -8719,6 +8754,8 @@ func _autotest_fullscreen() -> void:
 	await get_tree().process_frame
 	_toggle_fullscreen()
 	await get_tree().process_frame
+	_lock_orientation_landscape()
+	_unlock_orientation()
 	save_state.data["active_contract"] = "clear_ruins"
 	start_game()
 	if fullscreen_button_dungeon == null:
@@ -8731,8 +8768,10 @@ func _autotest_fullscreen() -> void:
 	await get_tree().process_frame
 	_toggle_fullscreen()
 	await get_tree().process_frame
+	_lock_orientation_landscape()
+	_unlock_orientation()
 	if fails.is_empty():
-		print("AUTOTEST autotest-fullscreen: PASS - title + dungeon buttons present with '⛶ Fullscreen' label, toggle twice on each screen without crash.")
+		print("AUTOTEST autotest-fullscreen: PASS - title + dungeon buttons present with '⛶ Fullscreen' label, toggle twice on each screen without crash, orientation lock/unlock helpers run without error (headless no-op; real lock needs a phone).")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-fullscreen: FAIL - %s" % ", ".join(fails))

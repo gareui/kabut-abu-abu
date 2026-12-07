@@ -117,6 +117,17 @@
 #     dungeon HUD (Tugas 3): 8 icon slots with icons/tooltips/names/costs,
 #     vital bars with numbers, FOES/LOG/PASSIVES panels disjoint, real icon
 #     clicks arm + cancel targeting and fire Spirit Vision
+#   godot --headless --path . -- --autotest-status-effects -> Status
+#     Effects Langkah 1 (api): tile api ignites (burning 2), burn tick
+#     3 dmg x 2 turns then dies out, burning death spreads to the 3
+#     closest enemies within Chebyshev 3 (not the 4th / outside radius),
+#     torch does not burn, player on a fire tile takes 3 dmg with no
+#     status, spread chains, illusion never ignites, suspend round-trips
+#     `burning` (old snapshots backfill to 0). Langkah 2 (bleed + poison)
+#     extends this same mode.
+#   (under Xvfb) -- --screenshot-status-effects     -> S7 dungeon, a
+#     burning death has just spread: burn pips + FOES "Burning 2t" +
+#     the spread line in the log
 #   (under Xvfb) -- --screenshot-village-walk -> mid-walk frame (1 tile)
 #   (under Xvfb) -- --screenshot-village-dash -> mid-dash frame (gold trail)
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
@@ -189,6 +200,18 @@ const BODY_CONTROL_DODGE := 0.25 # Body Control (Clown S8): chance an enemy miss
 const FLAME_DMG := 3           # Flame Controlling: damage per turn
 const FLAME_TURNS := 2         # Flame Controlling: fire duration (turns)
 const ILLUSION_TURNS := 2      # Illusion: duration (turns)
+
+# --- Status Effects, Langkah 1: api (CapyEmber — fire spreads) ------------
+# burning: sisa giliran (0-2) di dict musuh. Tick 3 dmg (= FLAME_DMG) di
+# awal giliran pemain, sebelum tick api tile (jadi musuh yang baru kena
+# api tile TIDAK langsung kena tick burn di giliran yang sama). Mati
+# terbakar -> 3 musuh hidup terdekat dalam radius Chebyshev 3 ikut
+# terbakar (2 giliran). Obor TIDAK membakar; pemain TIDAK punya status
+# burn. Bleed + racun = Langkah 2 (mode autotest yang sama diperluas).
+const BURN_TURNS := 2          # burning: durasi (giliran) — = FLAME_TURNS
+const BURN_DMG := 3            # burning: damage per tick — = FLAME_DMG
+const BURN_SPREAD_COUNT := 3   # mati terbakar -> sulut N musuh terdekat
+const BURN_SPREAD_RADIUS := 3  # radius sebar (Chebyshev); tuas pertama bila gerombolan lenyap terlalu cepat: 3 -> 2, bukan damage
 
 const SEFIRAH_REST_MADNESS := 30   # Sefirah rest: Madness -30
 const SEFIRAH_ANCHOR_MADNESS := 15 # Visit Anchor: Madness -15
@@ -491,7 +514,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -542,6 +565,7 @@ func _parse_args() -> void:
 				"autotest-story", "autotest-ending", "autotest-suspend",
 				"autotest-scroll", "autotest-village-board",
 				"autotest-projectiles", "autotest-dungeon-hud",
+				"autotest-status-effects",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -557,7 +581,8 @@ func _parse_args() -> void:
 				"screenshot-sefirah", "screenshot-village-inn",
 				"screenshot-how-to", "screenshot-air-bullet",
 				"screenshot-paper-dagger", "screenshot-slash",
-				"screenshot-fire", "screenshot-dungeon-hud"]:
+				"screenshot-fire", "screenshot-dungeon-hud",
+				"screenshot-status-effects"]:
 			autotest_mode = clean
 
 
@@ -834,7 +859,8 @@ func start_game() -> void:
 		enemies.append({"type": etype, "name": t["name"],
 			"pos": pos,
 			"hp": int(t["hp"]), "max_hp": int(t["hp"]),
-			"dmg": int(t["dmg"]), "slow": bool(t["slow"]), "skip": false})
+			"dmg": int(t["dmg"]), "slow": bool(t["slow"]), "skip": false,
+			"burning": 0})  # Status Effects Langkah 1 (api): sisa giliran terbakar (0 = tidak terbakar)
 	turn = 1
 	phase = "player"
 	spirit_buff = false
@@ -1364,10 +1390,76 @@ func _player_attack(e: Dictionary) -> void:
 	_end_player_turn()
 
 
+# --- Status Effects, Langkah 1: api (CapyEmber — fire spreads) -----------
+# burning = sisa giliran (0-2) di dict musuh. Dipanggil _start_player_turn
+# SEBELUM tick api tile, supaya musuh yang baru kena api tile tidak
+# langsung kena tick burn di giliran yang sama. Log hanya untuk payoff
+# (sebar + status hilang — §4.2 desain); tick-nya sendiri hanya popup
+# damage (-3), seperti _fx_burn pada api tile. Tick api TIDAK pernah
+# menyebabkan wound (aturan Fase 3 — tick burn juga tidak).
+func _burn_tick() -> void:
+	# Target di-snapshot dulu: musuh yang tersulut OLEH sebar di tick
+	# ini tidak ikut kena tick sampai giliran berikut.
+	var targets: Array = []
+	for e in enemies:
+		if int(e.get("burning", 0)) > 0:
+			targets.append(e)
+	for e in targets:
+		if not enemies.has(e):
+			continue
+		if int(e.get("hp", 0)) <= 0:
+			continue
+		e["hp"] -= BURN_DMG
+		e["burning"] = int(e.get("burning", 0)) - 1
+		_fx_burn(e["pos"], BURN_DMG)
+		if int(e.get("burning", 0)) <= 0:
+			e["burning"] = 0
+			_log("The fire on the %s dies out." % e["name"])
+		if int(e["hp"]) <= 0:
+			_kill_enemy(e)
+
+
+# Mati terbakar -> sulut 3 musuh hidup terdekat dalam radius Chebyshev 3.
+# Urutan: jarak Chebyshev naik, seri -> HP terendah dulu, lalu urutan
+# scan (indeks di `enemies`). Hanya musuh hidup di `enemies` yang bisa
+# tersulut — ilusi dan halusinasi TIDAK PERNAH (mereka bukan musuh, dan
+# tidak ada di daftar ini). Rantai: musuh tersulut yang mati terbakar
+# memanggil _spread_burn lagi lewat _kill_enemy (tiap musuh hanya mati
+# sekali, jadi rantai berhenti sendiri).
+func _spread_burn(dead: Dictionary) -> void:
+	var dead_pos: Vector2i = dead["pos"]
+	var dead_name := str(dead.get("name", ""))
+	var scored: Array = []
+	for i in range(enemies.size()):
+		var e: Dictionary = enemies[i]
+		scored.append({"e": e, "d": chebyshev(dead_pos, e["pos"]),
+			"hp": int(e["hp"]), "i": i})
+	scored.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["d"]) != int(b["d"]):
+			return int(a["d"]) < int(b["d"])
+		if int(a["hp"]) != int(b["hp"]):
+			return int(a["hp"]) < int(b["hp"])
+		return int(a["i"]) < int(b["i"]))
+	var lit := 0
+	for s in scored:
+		if lit >= BURN_SPREAD_COUNT:
+			break
+		if int(s["d"]) > BURN_SPREAD_RADIUS:
+			break
+		var e: Dictionary = s["e"]
+		e["burning"] = BURN_TURNS
+		lit += 1
+		_log("The burning %s bursts into flame — the %s catches fire!" % [dead_name, str(e.get("name", ""))])
+
+
 # Enemy falls: remove from the board + grant loot (see _grant_loot).
 # Stage 3: killing the ritual enemy (Wraith at S9, Rogue Clown at S8)
 # marks that Sequence's ritual complete (once per advancement).
 func _kill_enemy(e: Dictionary) -> void:
+	# Status Effects Langkah 1: musuh yang mati SELAGI terbakar menyebar
+	# api — dari damage APA PUN (melee, ability, tick api, tick burn).
+	# `burning` dibaca SEBELUM musuh dihapus dari daftar.
+	var _was_burning := int(e.get("burning", 0)) > 0
 	enemies.erase(e)
 	_fx_kill(e["pos"])
 	_trigger_shake(2.0, 0.15)
@@ -1382,6 +1474,8 @@ func _kill_enemy(e: Dictionary) -> void:
 		_sfx("ritual")
 		_log("Ritual %s→%s COMPLETE! (%s has fallen — the ritual condition is met.)" % [
 			_sequence_name(seq), _sequence_name(seq - 1), e["name"]])
+	if _was_burning:
+		_spread_burn(e)
 
 
 # Loot when an enemy falls (numbers from §4/§2 of the doc + ENEMY_TYPES data).
@@ -2466,6 +2560,12 @@ func _start_player_turn() -> void:
 	if _bleeding_tick():
 		if _check_end():
 			return
+	# Status Effects Langkah 1 (api): burn tick SEBELUM tick api tile —
+	# musuh yang baru kena api tile di bawah TIDAK langsung kena tick
+	# burn di giliran yang sama.
+	_burn_tick()
+	if _check_end():
+		return
 	# Fire (Flame Controlling): whoever is on a fire tile takes 3 damage, then the fire decreases.
 	if not flames.is_empty():
 		for t in flames.keys():
@@ -2476,6 +2576,11 @@ func _start_player_turn() -> void:
 			else:
 				var fe = enemy_at(t)
 				if fe != null:
+					# Status Effects Langkah 1: damage api dari tick tile
+					# menyulut musuh (burning 2 giliran; refresh bila kena
+					# api lagi). Diset SEBELUM damage — musuh yang mati
+					# oleh tick api ini mati terbakar, jadi menyebar.
+					fe["burning"] = BURN_TURNS
 					fe["hp"] -= FLAME_DMG
 					_log("Flames burn %s: -%d HP." % [fe["name"], FLAME_DMG])
 					_fx_burn(t, FLAME_DMG)
@@ -3155,7 +3260,8 @@ func _build_suspend_snapshot() -> Dictionary:
 	for e in enemies:
 		(snap["enemies"] as Array).append({"type": str(e.get("type", "")),
 			"pos": [int(e["pos"].x), int(e["pos"].y)],
-			"hp": int(e.get("hp", 0)), "skip": bool(e.get("skip", false))})
+			"hp": int(e.get("hp", 0)), "skip": bool(e.get("skip", false)),
+			"burning": int(e.get("burning", 0))})  # Status Effects Langkah 1
 	for t in walls.keys():
 		(snap["walls"] as Array).append([t.x, t.y])
 	for t in water.keys():
@@ -3216,7 +3322,10 @@ func _restore_suspend_snapshot(snap: Dictionary) -> bool:
 			"pos": Vector2i(int(pos[0]), int(pos[1])),
 			"hp": int(ed.get("hp", 0)), "max_hp": int(t["hp"]),
 			"dmg": int(t["dmg"]), "slow": bool(t["slow"]),
-			"skip": bool(ed.get("skip", false))})
+			"skip": bool(ed.get("skip", false)),
+			# Status Effects Langkah 1: snapshot lama tanpa field ini
+			# backfill ke 0 (TANPA bump versi — field opsional).
+			"burning": int(ed.get("burning", 0))})
 	turn = int(snap.get("turn", 1))
 	phase = "player"
 	spirit_buff = bool(snap.get("spirit_buff", false))
@@ -3795,7 +3904,13 @@ func _update_hud() -> void:
 		else:
 			var parts: Array[String] = []
 			for e in enemies:
-				parts.append("%s HP %d/%d" % [_short_enemy_name(str(e["name"])), maxi(int(e["hp"]), 0), int(e["max_hp"])])
+				# Status Effects Langkah 1: status terbakar terbaca di
+				# panel FOES ("Brigand HP 8/8 · Burning 2t"); pip di
+				# papan hanya sekilas (board.gd).
+				var cell := "%s HP %d/%d" % [_short_enemy_name(str(e["name"])), maxi(int(e["hp"]), 0), int(e["max_hp"])]
+				if int(e.get("burning", 0)) > 0:
+					cell += " · Burning %dt" % int(e.get("burning", 0))
+				parts.append(cell)
 			enemy_status.text = "Enemies: " + "  ·  ".join(parts)
 		# FOES panel (488 px inner): the line usually fits on one line and
 		# wraps to 2 if needed. Font stays 14 px — the UI minimum
@@ -7043,6 +7158,80 @@ func _take_screenshot() -> void:
 					"dmg": int(lt["dmg"]), "slow": bool(lt["slow"]), "skip": false})
 		_update_hud()
 		board.queue_redraw()
+	elif autotest_mode == "screenshot-status-effects":
+		# Status Effects Langkah 1: S7 dungeon — a burning Brigand is
+		# melee-killed beside two others, the death spreads (log line),
+		# the two survivors are burning (pip above the HP bar + FOES
+		# "Burning 2t"). Staged after the real kill: the turn flow
+		# already ticked burning 2 -> 1, so re-ignite to 2 for a clean
+		# frame, and light one flame tile beside the survivors.
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var sp: Vector2i = player["pos"]
+		var v0 := Vector2i(-1, -1)
+		for t in _reachable_floor_tiles(sp):
+			if chebyshev(sp, t) != 2 or is_occupied(t) or torches.has(t) or is_water(t):
+				continue
+			var ok := true
+			for o in [Vector2i(1, 0), Vector2i(2, 0)]:
+				var nt: Vector2i = t + o
+				if not in_bounds(nt) or is_wall(nt) or is_water(nt) or is_occupied(nt) or torches.has(nt):
+					ok = false
+					break
+			if ok:
+				v0 = t
+				break
+		if v0.x < 0:
+			print("SCREENSHOT screenshot-status-effects: no victim row found.")
+		else:
+			var victim = enemies[0]
+			victim["pos"] = v0
+			victim["hp"] = 5
+			victim["burning"] = BURN_TURNS
+			var ss1 = enemies[1]
+			ss1["pos"] = v0 + Vector2i(1, 0)
+			ss1["hp"] = 8
+			ss1["max_hp"] = 8
+			var ss2 = enemies[2]
+			ss2["pos"] = v0 + Vector2i(2, 0)
+			ss2["hp"] = 8
+			ss2["max_hp"] = 8
+			var padj := _free_adjacent_tiles(v0)
+			if padj.is_empty():
+				print("SCREENSHOT screenshot-status-effects: no tile adjacent to the victim.")
+			else:
+				player["pos"] = padj[0]
+				wounds_enabled = false
+				_player_attack(victim)
+				await get_tree().process_frame
+				await get_tree().process_frame
+				for e in enemies:
+					if int(e.get("burning", 0)) > 0:
+						e["burning"] = BURN_TURNS
+				var ftile := _status_free_tile_at(player["pos"], 2)
+				if ftile.x >= 0:
+					flames[ftile] = FLAME_TURNS
+				player["madness"] = 0
+				# Frame staging: keep only the REAL spread line(s) + the turn
+				# marker in the visible log — the panel shows the last 3
+				# wrapped lines, and the enemy-phase lines after the spread
+				# would otherwise push it out of view.
+				var _shot_log: Array[String] = []
+				for _sl in log_lines:
+					if str(_sl).contains("bursts into flame"):
+						_shot_log.append(str(_sl))
+				log_lines = _shot_log
+				_log("— Turn %d —" % turn)
+				_update_hud()
+				board.queue_redraw()
 	else:
 		if autotest_mode in ["screenshot-abilities", "screenshot-dungeon-hud"]:
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
@@ -7089,6 +7278,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-abilities.png"
 	elif autotest_mode == "screenshot-dungeon-hud":
 		path = "/tmp/lotm-shot-dungeon-hud.png"
+	elif autotest_mode == "screenshot-status-effects":
+		path = "/tmp/lotm-shot-status-effects.png"
 	elif autotest_mode == "screenshot-brew":
 		path = "/tmp/lotm-shot-brew.png"
 	elif autotest_mode == "screenshot-shop":
@@ -7292,6 +7483,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-dungeon-hud":
 		await _autotest_dungeon_hud()
+		return
+
+	if autotest_mode == "autotest-status-effects":
+		await _autotest_status_effects()
 		return
 
 	if autotest_mode == "autotest-progression":
@@ -9042,6 +9237,444 @@ func _autotest_illusion() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-illusion: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- Status Effects autotest helpers --------------------------------------
+# Fresh S7 dungeon (Clear the Ruins), Calm tier, enemies parked far away
+# so the enemy phase can never reach the player during a section.
+func _status_setup_s7() -> void:
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0  # Calm tier: no whisper hijack, no hallucination
+	_update_hud()
+	_autotest_move_enemies_far()
+
+
+# 1 free floor tile at exactly `dist` (Chebyshev) from `center`
+# (reachable, not a wall / water / torch / occupied); (-1,-1) if none.
+func _status_free_tile_at(center: Vector2i, dist: int) -> Vector2i:
+	for t in _reachable_floor_tiles(center):
+		if chebyshev(center, t) != dist:
+			continue
+		if is_wall(t) or is_water(t) or torches.has(t) or is_occupied(t):
+			continue
+		return t
+	return Vector2i(-1, -1)
+
+
+func _status_log_has(sub: String) -> bool:
+	for l in log_lines:
+		if str(l).contains(sub):
+			return true
+	return false
+
+
+# --autotest-status-effects (Status Effects Langkah 1: api).
+# Struktur siap diperluas Langkah 2: tambah seksi (bleed) + (racun) di
+# bawah, dengan pola yang sama (setup -> aksi -> asersi -> fails).
+# (a) musuh di tile api mendapat burning 2 giliran (tick api tile).
+# (b) tick burn 3 dmg x 2 giliran lalu hilang (+ log "dies out");
+#     tick burn TIDAK melukai pemain.
+# (c) musuh burning yang mati menyulut 3 terdekat dalam radius 3 — dan
+#     TIDAK menyulut yang ke-4 atau yang di luar radius (langsung via
+#     _kill_enemy, lalu end-to-end via melee _player_attack).
+# (d) obor tidak membakar. (e) pemain di tile api tetap 3 dmg tanpa
+#     status. (f) rantai sebar bekerja. (g) snapshot suspend round-trip
+#     `burning` + backfill snapshot lama ke 0. (h) ilusi tidak pernah
+#     tersulut + musuh burning tetap terpancing ilusi; Flaming Jump
+#     tidak menambah burn. (i) UI: FOES "Burning 2t" + tooltip Flame
+#     Controlling + ikon status_burn.png; Air Bullet tidak di-nerf.
+func _autotest_status_effects() -> void:
+	var fails: Array[String] = []
+
+	# --- (a) tile api menyulut musuh (burning 2) ---------------------------
+	_status_setup_s7()
+	var p: Vector2i = player["pos"]
+	var ft := _status_free_tile_at(p, 2)
+	if ft.x < 0:
+		fails.append("(a) no free tile at distance 2 for the fire")
+	else:
+		var e0 = enemies[0]
+		e0["pos"] = ft
+		var hp0 := int(e0["hp"])
+		flames[ft] = FLAME_TURNS
+		_start_player_turn()
+		if int(e0.get("burning", -1)) != BURN_TURNS:
+			fails.append("(a) burning=%s after one fire-tile tick (expected %d)" % [str(e0.get("burning", "")), BURN_TURNS])
+		if int(e0["hp"]) != hp0 - FLAME_DMG:
+			fails.append("(a) enemy hp=%d after fire-tile tick (expected %d = %d - %d)" % [int(e0["hp"]), hp0 - FLAME_DMG, hp0, FLAME_DMG])
+		if int(flames.get(ft, -1)) != FLAME_TURNS - 1:
+			fails.append("(a) fire turns=%s after one tick (expected %d)" % [str(flames.get(ft, "")), FLAME_TURNS - 1])
+
+	# --- (b) tick burn 3 dmg x 2 giliran, lalu hilang -----------------------
+	_status_setup_s7()
+	var eb = enemies[0]
+	eb["hp"] = 18
+	eb["max_hp"] = 18
+	eb["burning"] = BURN_TURNS
+	_start_player_turn()
+	if int(eb["hp"]) != 18 - BURN_DMG or int(eb.get("burning", -1)) != 1:
+		fails.append("(b) after burn tick 1: hp=%d burning=%s (expected 15 / 1)" % [int(eb["hp"]), str(eb.get("burning", ""))])
+	_start_player_turn()
+	if int(eb["hp"]) != 18 - 2 * BURN_DMG or int(eb.get("burning", -1)) != 0:
+		fails.append("(b) after burn tick 2: hp=%d burning=%s (expected 12 / 0)" % [int(eb["hp"]), str(eb.get("burning", ""))])
+	if not _status_log_has("dies out"):
+		fails.append("(b) no 'dies out' log line when burning ended (log=%s)" % str(log_lines))
+	if _has_any_wound():
+		fails.append("(b) burn tick wounded the player (wounds must never come from fire)")
+	if int(player.get("hp", -1)) != 30:
+		fails.append("(b) player hp=%d after burn ticks (expected 30 — burn never hits the player)" % int(player.get("hp", -1)))
+
+	# --- (c) sebar saat mati terbakar: 3 terdekat, bukan yang ke-4 --------
+	# (c1) langsung via _kill_enemy (semantik sebar murni, tanpa tick).
+	_status_setup_s7()
+	p = player["pos"]
+	var d0 := Vector2i(-1, -1)
+	var offs := [Vector2i(0, 1), Vector2i(1, 0), Vector2i(0, 3), Vector2i(3, 0), Vector2i(4, 0)]
+	for t in _reachable_floor_tiles(p):
+		if is_occupied(t) or torches.has(t) or is_water(t):
+			continue
+		var ok := true
+		for o in offs:
+			var nt: Vector2i = t + o
+			if not in_bounds(nt) or is_wall(nt) or is_water(nt) or is_occupied(nt) or torches.has(nt):
+				ok = false
+				break
+		if ok:
+			d0 = t
+			break
+	if d0.x < 0:
+		fails.append("(c1) no cluster tile found (dead + 5 free offsets)")
+	else:
+		var dead = enemies[0]
+		dead["pos"] = d0
+		dead["hp"] = 5
+		dead["burning"] = BURN_TURNS
+		var ea = enemies[1]
+		ea["pos"] = d0 + Vector2i(0, 1)
+		ea["hp"] = 8
+		ea["max_hp"] = 8
+		ea["burning"] = 0
+		var eb2 = enemies[2]
+		eb2["pos"] = d0 + Vector2i(1, 0)
+		eb2["hp"] = 8
+		eb2["max_hp"] = 8
+		eb2["burning"] = 0
+		var ec := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(0, 3),
+			"hp": 4, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+		var ed := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(3, 0),
+			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+		var ee := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(4, 0),
+			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+		enemies.append(ec)
+		enemies.append(ed)
+		enemies.append(ee)
+		_kill_enemy(dead)
+		if int(ea.get("burning", -1)) != BURN_TURNS:
+			fails.append("(c1) nearest (d1) not ignited (burning=%s)" % str(ea.get("burning", "")))
+		if int(eb2.get("burning", -1)) != BURN_TURNS:
+			fails.append("(c1) 2nd nearest (d1) not ignited (burning=%s)" % str(eb2.get("burning", "")))
+		if int(ec.get("burning", -1)) != BURN_TURNS:
+			fails.append("(c1) 3rd nearest (d3, hp 4) not ignited (burning=%s)" % str(ec.get("burning", "")))
+		if int(ed.get("burning", -1)) != 0:
+			fails.append("(c1) 4th nearest (d3, hp 8) ignited — tie-break must prefer lower HP (burning=%s)" % str(ed.get("burning", "")))
+		if int(ee.get("burning", -1)) != 0:
+			fails.append("(c1) enemy outside radius (d4) ignited (burning=%s)" % str(ee.get("burning", "")))
+		if not _status_log_has("bursts into flame") or not _status_log_has("catches fire"):
+			fails.append("(c1) no spread log line (log=%s)" % str(log_lines))
+	# (c2) end-to-end via melee: bunuh burning -> sebar -> giliran sudah
+	# men-tick sekali (burning 2 -> 1, -3 HP pada yang tersulut).
+	_status_setup_s7()
+	p = player["pos"]
+	d0 = Vector2i(-1, -1)
+	for t in _reachable_floor_tiles(p):
+		if is_occupied(t) or torches.has(t) or is_water(t):
+			continue
+		var ok2 := true
+		for o in offs:
+			var nt2: Vector2i = t + o
+			if not in_bounds(nt2) or is_wall(nt2) or is_water(nt2) or is_occupied(nt2) or torches.has(nt2):
+				ok2 = false
+				break
+		if ok2:
+			d0 = t
+			break
+	if d0.x < 0:
+		fails.append("(c2) no cluster tile found (dead + 5 free offsets)")
+	else:
+		var dead2 = enemies[0]
+		dead2["pos"] = d0
+		dead2["hp"] = 5
+		dead2["burning"] = BURN_TURNS
+		var ea2 = enemies[1]
+		ea2["pos"] = d0 + Vector2i(0, 1)
+		ea2["hp"] = 8
+		ea2["max_hp"] = 8
+		ea2["burning"] = 0
+		var eb3 = enemies[2]
+		eb3["pos"] = d0 + Vector2i(1, 0)
+		eb3["hp"] = 8
+		eb3["max_hp"] = 8
+		eb3["burning"] = 0
+		var ec2 := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(0, 3),
+			"hp": 4, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+		var ed2 := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(3, 0),
+			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+		var ee2 := {"type": "brigand", "name": "Brigand", "pos": d0 + Vector2i(4, 0),
+			"hp": 8, "max_hp": 8, "dmg": 2, "slow": false, "skip": false, "burning": 0}
+		enemies.append(ec2)
+		enemies.append(ed2)
+		enemies.append(ee2)
+		var padj := Vector2i(-1, -1)
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				if dx == 0 and dy == 0:
+					continue
+				var nt3: Vector2i = d0 + Vector2i(dx, dy)
+				if in_bounds(nt3) and not is_wall(nt3) and not is_water(nt3) and not is_occupied(nt3) and not torches.has(nt3):
+					padj = nt3
+					break
+			if padj.x >= 0:
+				break
+		if padj.x < 0:
+			fails.append("(c2) no free tile adjacent to the burning enemy for the melee kill")
+		else:
+			player["pos"] = padj
+			_player_attack(dead2)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			if enemies.has(dead2):
+				fails.append("(c2) melee did not kill the burning enemy (hp=%d)" % int(dead2["hp"]))
+			if int(ea2.get("burning", -1)) != 1 or int(ea2["hp"]) != 5:
+				fails.append("(c2) nearest after melee+tick: burning=%s hp=%d (expected 1 / 5)" % [str(ea2.get("burning", "")), int(ea2["hp"])])
+			if int(eb3.get("burning", -1)) != 1 or int(eb3["hp"]) != 5:
+				fails.append("(c2) 2nd nearest after melee+tick: burning=%s hp=%d (expected 1 / 5)" % [str(eb3.get("burning", "")), int(eb3["hp"])])
+			if int(ec2.get("burning", -1)) != 1 or int(ec2["hp"]) != 1:
+				fails.append("(c2) 3rd nearest after melee+tick: burning=%s hp=%d (expected 1 / 1)" % [str(ec2.get("burning", "")), int(ec2["hp"])])
+			if int(ed2.get("burning", -1)) != 0 or int(ed2["hp"]) != 8:
+				fails.append("(c2) 4th nearest after melee: burning=%s hp=%d (expected 0 / 8)" % [str(ed2.get("burning", "")), int(ed2["hp"])])
+			if int(ee2.get("burning", -1)) != 0 or int(ee2["hp"]) != 8:
+				fails.append("(c2) outside radius after melee: burning=%s hp=%d (expected 0 / 8)" % [str(ee2.get("burning", "")), int(ee2["hp"])])
+
+	# --- (d) obor tidak membakar ---------------------------------------------
+	_status_setup_s7()
+	var torch: Vector2i = torches[0]
+	var tspot := Vector2i(-1, -1)
+	for dx in [-1, 0, 1]:
+		for dy in [-1, 0, 1]:
+			if dx == 0 and dy == 0:
+				continue
+			var nt4: Vector2i = torch + Vector2i(dx, dy)
+			if in_bounds(nt4) and not is_wall(nt4) and not is_water(nt4) and not is_occupied(nt4):
+				tspot = nt4
+				break
+		if tspot.x >= 0:
+			break
+	if tspot.x < 0:
+		fails.append("(d) no free tile beside a torch")
+	else:
+		var et = enemies[0]
+		et["pos"] = tspot
+		et["burning"] = 0
+		_start_player_turn()
+		if int(et.get("burning", -1)) != 0:
+			fails.append("(d) enemy beside a torch gained burning=%s (torches must never ignite)" % str(et.get("burning", "")))
+
+	# --- (e) pemain di tile api: 3 dmg, tanpa status -------------------------
+	_status_setup_s7()
+	p = player["pos"]
+	var pft := _status_free_tile_at(p, 1)
+	if pft.x < 0:
+		fails.append("(e) no free tile at distance 1 for the fire")
+	else:
+		flames[pft] = FLAME_TURNS
+		player["pos"] = pft
+		var php := int(player["hp"])
+		_start_player_turn()
+		if int(player["hp"]) != php - FLAME_DMG:
+			fails.append("(e) player hp=%d on a fire tile (expected %d = %d - %d)" % [int(player["hp"]), php - FLAME_DMG, php, FLAME_DMG])
+		if player.has("burning"):
+			fails.append("(e) player gained a burning status (players never burn)")
+
+	# --- (f) rantai sebar ------------------------------------------------------
+	_status_setup_s7()
+	p = player["pos"]
+	var chain0 := Vector2i(-1, -1)
+	var chain_offs := [Vector2i(3, 0), Vector2i(6, 0)]
+	for t in _reachable_floor_tiles(p):
+		if is_occupied(t) or torches.has(t) or is_water(t):
+			continue
+		var ok3 := true
+		for o in chain_offs:
+			var nt5: Vector2i = t + o
+			if not in_bounds(nt5) or is_wall(nt5) or is_water(nt5) or is_occupied(nt5) or torches.has(nt5):
+				ok3 = false
+				break
+		if ok3:
+			chain0 = t
+			break
+	if chain0.x < 0:
+		fails.append("(f) no chain line found (3 enemies, 3 tiles apart)")
+	else:
+		var ca = enemies[0]
+		ca["pos"] = chain0
+		ca["hp"] = 5
+		ca["burning"] = BURN_TURNS
+		var cb = enemies[1]
+		cb["pos"] = chain0 + Vector2i(3, 0)
+		cb["hp"] = 5
+		cb["burning"] = 0
+		var cc = enemies[2]
+		cc["pos"] = chain0 + Vector2i(6, 0)
+		cc["hp"] = 8
+		cc["burning"] = 0
+		_kill_enemy(ca)
+		if int(cb.get("burning", -1)) != BURN_TURNS:
+			fails.append("(f) chain link 1 (d3) not ignited (burning=%s)" % str(cb.get("burning", "")))
+		if int(cc.get("burning", -1)) != 0:
+			fails.append("(f) chain link 2 (d6 from the first death) ignited too early (burning=%s)" % str(cc.get("burning", "")))
+		_kill_enemy(cb)
+		if int(cc.get("burning", -1)) != BURN_TURNS:
+			fails.append("(f) chain link 2 not ignited after the ignited enemy died (burning=%s)" % str(cc.get("burning", "")))
+		var spread_lines := 0
+		for l in log_lines:
+			if str(l).contains("bursts into flame"):
+				spread_lines += 1
+		if spread_lines < 2:
+			fails.append("(f) only %d spread log lines (expected >= 2 for a chain)" % spread_lines)
+
+	# --- (g) suspend: round-trip `burning` + backfill snapshot lama ---------
+	_status_setup_s7()
+	enemies[0]["burning"] = 2
+	enemies[1]["burning"] = 1
+	var snap := _build_suspend_snapshot()
+	var se: Array = snap.get("enemies", [])
+	if se.size() != 3:
+		fails.append("(g) snapshot enemies=%d (expected 3)" % se.size())
+	elif int((se[0] as Dictionary).get("burning", -1)) != 2 or int((se[1] as Dictionary).get("burning", -1)) != 1:
+		fails.append("(g) snapshot burning=%s/%s (expected 2/1)" % [str((se[0] as Dictionary).get("burning", "")), str((se[1] as Dictionary).get("burning", ""))])
+	save_state.data["suspended_dungeon"] = snap
+	save_state.save()
+	var reloaded := GameState.new()
+	if not reloaded.load():
+		fails.append("(g) save/load failed")
+	else:
+		var s2 = reloaded.data.get("suspended_dungeon", null)
+		if s2 == null or not (s2 is Dictionary):
+			fails.append("(g) snapshot missing after load")
+		else:
+			var se2: Array = (s2 as Dictionary).get("enemies", [])
+			if se2.size() != 3 or int((se2[0] as Dictionary).get("burning", -1)) != 2:
+				fails.append("(g) JSON round-trip lost burning (enemies=%s)" % str(se2))
+	if fails.is_empty():
+		_restore_suspend_snapshot(snap)
+		if int(enemies[0].get("burning", -1)) != 2 or int(enemies[1].get("burning", -1)) != 1:
+			fails.append("(g) resume did not restore burning (got %s/%s, expected 2/1)" % [str(enemies[0].get("burning", "")), str(enemies[1].get("burning", ""))])
+		# Snapshot lama tanpa field -> backfill 0, tanpa bump versi.
+		var old_snap := _build_suspend_snapshot()
+		for ed3 in old_snap.get("enemies", []):
+			(ed3 as Dictionary).erase("burning")
+		_restore_suspend_snapshot(old_snap)
+		for e in enemies:
+			if int(e.get("burning", -1)) != 0:
+				fails.append("(g) old snapshot did not backfill burning to 0 (got %s)" % str(e.get("burning", "")))
+				break
+
+	# --- (h) ilusi tidak pernah tersulut; lure + Flaming Jump ----------------
+	_status_setup_s7()
+	p = player["pos"]
+	var ill := _status_free_tile_at(p, 2)
+	if ill.x < 0:
+		fails.append("(h) no free tile at distance 2 for the illusion")
+	else:
+		_execute_illusion(ill)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if illusion_tile != ill:
+			fails.append("(h) illusion not placed at %s (at %s)" % [str(ill), str(illusion_tile)])
+		else:
+			var eh = enemies[0]
+			var epos := Vector2i(-1, -1)
+			for t in _reachable_floor_tiles(p):
+				if chebyshev(t, ill) == 2 and chebyshev(t, p) > 2 and not is_occupied(t) and not torches.has(t) and not is_water(t):
+					epos = t
+					break
+			if epos.x < 0:
+				fails.append("(h) no tile 2 from the illusion and farther from the player")
+			else:
+				eh["pos"] = epos
+				eh["burning"] = BURN_TURNS
+				if _enemy_target(eh) != ill:
+					fails.append("(h) burning enemy not lured to the illusion (target=%s, illusion=%s)" % [str(_enemy_target(eh)), str(ill)])
+			# Bunuh musuh burning lain di dekat ilusi: sebar hanya ke
+			# musuh hidup — ilusi harus tetap ada sesudahnya.
+			var dead_h = enemies[1]
+			dead_h["burning"] = BURN_TURNS
+			_kill_enemy(dead_h)
+			if illusion_tile != ill:
+				fails.append("(h) illusion gone after a burning death nearby (spread must never touch illusions)")
+			for l in log_lines:
+				if str(l).contains("illusion") and str(l).contains("catches fire"):
+					fails.append("(h) spread log mentions the illusion catching fire")
+					break
+	# Flaming Jump tidak menambah burn ke pemain.
+	_status_setup_s7()
+	p = player["pos"]
+	var jft := _status_free_tile_at(p, 2)
+	var jdest := Vector2i(-1, -1)
+	if jft.x >= 0:
+		flames[jft] = FLAME_TURNS
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				if dx == 0 and dy == 0:
+					continue
+				var nt6: Vector2i = jft + Vector2i(dx, dy)
+				if in_bounds(nt6) and not is_wall(nt6) and not is_water(nt6) and not is_occupied(nt6) and not torches.has(nt6) and chebyshev(p, nt6) <= 5:
+					jdest = nt6
+					break
+			if jdest.x >= 0:
+				break
+	if jft.x < 0 or jdest.x < 0:
+		fails.append("(h) no fire tile + jump destination pair found")
+	else:
+		_execute_flaming_jump(jdest)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if player["pos"] != jdest:
+			fails.append("(h) Flaming Jump did not land at %s (at %s)" % [str(jdest), str(player["pos"])])
+		if player.has("burning"):
+			fails.append("(h) Flaming Jump gave the player a burning status")
+
+	# --- (i) UI + angka yang tidak boleh berubah ------------------------------
+	_status_setup_s7()
+	enemies[0]["burning"] = 2
+	_update_hud()
+	if not str(enemy_status.text).contains("Burning 2t"):
+		fails.append("(i) FOES text has no 'Burning 2t' (text='%s')" % str(enemy_status.text))
+	var tt := str(ability_buttons["flame_controlling"].tooltip_text)
+	if not tt.contains("ignite the 3 closest enemies"):
+		fails.append("(i) Flame Controlling tooltip lacks the spread line (tooltip='%s')" % tt)
+	if not ResourceLoader.exists("res://sprites/icons/status_burn.png"):
+		fails.append("(i) sprites/icons/status_burn.png missing")
+	var ab: Dictionary = GameData.ABILITIES["air_bullet"]
+	if int(ab["damage"]) != 8 or int(ab["cost_sp"]) != 3 or int(ab["range"]) != 4 or int(ab["cooldown"]) != 2:
+		fails.append("(i) Air Bullet changed (dmg=%s sp=%s range=%s cd=%s — must stay 8/3/4/2)" % [str(ab["damage"]), str(ab["cost_sp"]), str(ab["range"]), str(ab["cooldown"])])
+	var fc: Dictionary = GameData.ABILITIES["flame_controlling"]
+	if int(fc["cost_sp"]) != 2:
+		fails.append("(i) Flame Controlling cost changed (sp=%s, must stay 2)" % str(fc["cost_sp"]))
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-status-effects: PASS - fire tile ignites (burning 2); burn tick 3 dmg x 2 turns then dies out, never wounds/hits the player; burning death spreads to the 3 closest within Chebyshev 3 (tie-break lowest HP, not the 4th / outside radius) via direct kill and via melee; torch never ignites; player on fire takes 3 dmg with no status; spread chains; suspend round-trips burning + old snapshots backfill to 0; illusion never ignites and still lures burning enemies; Flaming Jump adds no burn; FOES shows 'Burning 2t', tooltip + status_burn.png present, Air Bullet still 8/3/4/2.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-status-effects: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 

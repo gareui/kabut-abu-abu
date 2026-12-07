@@ -44,6 +44,8 @@ const GOLD_DEEP := Color(0.541, 0.427, 0.106)     # #8A6D1B — gold text on par
 const BLOOD := Color(0.651, 0.227, 0.180)         # #A63A2E — HP / danger
 const BLOOD_TEXT := Color(0.851, 0.541, 0.478)    # #D98A7A — warning text on dark
 const MADNESS := Color(0.431, 0.353, 0.494)       # #6E5A7E — Madness bar (muted)
+const BURN := Color(0.788, 0.416, 0.118)          # #C96A1E — burning status (muted orange, Frenk palette; status-effects Langkah 1)
+const BURN_TEXT := Color(0.949, 0.757, 0.306)     # #F2C14E — ember yellow, burn pip number / text on dark
 
 # --- Layout grid (UI-DESIGN.md §5) -------------------------------------------
 const GRID := 8            # base grid

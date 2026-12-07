@@ -15,6 +15,10 @@ var time := 0.0
 # Fase 3: sprite pixel-art (§3 desain). Dimuat di _ready HANYA kalau
 # filenya ada — sprite hilang = placeholder code-drawn, TIDAK PERNAH crash.
 var sprites: Dictionary = {}
+# Status Effects Langkah 1 (api): ikon pip burn di atas HP bar musuh.
+# sprites/icons/status_burn.png (12x12, api oranye redup); bila hilang,
+# fallback code-drawn (dua lingkaran api). Muat sekali di _ready.
+var _burn_icon: Texture2D = null
 # Fase 3 (Klein 2026-12-07): folder override sprite custom — file di sini
 # (struktur sama seperti res://sprites/, mis. custom/player/seer_idle.png)
 # MENANG atas sprite generate, tanpa edit kode. Lihat resolve_sprite_path.
@@ -119,6 +123,8 @@ func _ready() -> void:
 	# #1 failure mode sprite blur: NEAREST di node Board (dan di setiap
 	# TextureRect yang menampilkan sprite — lihat main.gd).
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if ResourceLoader.exists("res://sprites/icons/status_burn.png"):
+		_burn_icon = load("res://sprites/icons/status_burn.png") as Texture2D
 	reload_sprites()
 
 
@@ -418,6 +424,7 @@ func _draw_units() -> void:
 			draw_arc(c, r, 0, TAU, 32, Color(0.15, 0.08, 0.08), 2.0)
 			_draw_centered_text(font, c + Vector2(0, letter_dy), letter, letter_size, Color(0.95, 0.95, 0.95))
 		_draw_hp_bar(c + Vector2(-game.TILE * 0.32, hp_dy), e["hp"], e["max_hp"])
+		_draw_status_pips(c, e, hp_dy)
 		_draw_flash_at(pos)
 		# Spirit Vision aktif: cincin emas di semua musuh.
 		if game.spirit_buff:
@@ -425,6 +432,31 @@ func _draw_units() -> void:
 		# Intuisi Bahaya: cincin MERAH di musuh yang akan menyerang.
 		if game.danger_tiles.has(pos):
 			draw_arc(c, game.TILE * 0.39, 0, TAU, 32, Color(0.95, 0.15, 0.1), 3.0)
+
+
+# Status Effects Langkah 1 (api): pip status di atas HP bar musuh.
+# Satu pip 12x12 (ikon status_burn.png, atau dua lingkaran api bila
+# ikon hilang) + angka sisa giliran di sampingnya. Telegraph (§4.3):
+# ikon berkedip PELAN (alpha berdenyut) — musuh ini akan menyebar api
+# bila mati. JANGAN pakai outline: cincin merah sudah dipakai Danger
+# Intuition. Langkah 2 menambah pip bleed (droplet) + racun (vial) di
+# sini, urutan tetap api -> bleed -> racun.
+func _draw_status_pips(c: Vector2, e: Dictionary, hp_dy: float) -> void:
+	var burning := int(e.get("burning", 0))
+	if burning <= 0:
+		return
+	var font := ThemeDB.fallback_font
+	var pulse := 0.65 + 0.35 * sin(time * 2.5)
+	var top := c + Vector2(-8, hp_dy - 10.0)
+	if _burn_icon != null:
+		draw_texture_rect(_burn_icon, Rect2(top - Vector2(6, 6), Vector2(12, 12)),
+			false, Color(1, 1, 1, pulse), false)
+	else:
+		# Fallback code-drawn (pola Fase 3): api oranye + inti kuning.
+		draw_circle(top, 6.0, Color(0.788, 0.416, 0.118, pulse))
+		draw_circle(top + Vector2(0, 2), 3.0, Color(0.949, 0.757, 0.306, pulse))
+	_draw_centered_text(font, top + Vector2(12, 4), str(burning),
+		11, Color(0.949, 0.757, 0.306, pulse))
 
 
 # Obor dungeon (Flaming Jump): sprite torch_1/2 (flicker 2-frame,

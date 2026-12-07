@@ -310,7 +310,7 @@ const ABILITIES := {
 	"flame_controlling": {
 		"name": "Flame Controlling", "sequence": 7, "cost_sp": 2, "range": 3,
 		"cooldown": 0, "damage": 3, "passive": false,
-		"effect": "Light/extinguish fire on 1 tile. Fire deals 3 damage per turn for 2 turns.",
+		"effect": "Light/extinguish fire on 1 tile. Fire deals 3 damage per turn for 2 turns. Enemies that die while burning ignite the 3 closest enemies.",
 		"limit": "Fire hits enemies AND you.",
 	},
 	"illusion": {

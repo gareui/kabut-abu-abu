@@ -485,11 +485,11 @@ disorot merah). Boss (§6) dan hit-pause/gating (Ronde E) TIDAK disentuh.
   - Screenshot: pesan bulan purnama 3 baris terpotong panel log →
     dipendekkan ke 2 baris; "!" telegraph Magician tenggelam dalam
     api obor → setup screenshot memilih tile tanpa obor di atasnya.
-- **Quirk pre-existing yang ditemukan (TIDAK diperbaiki — di luar
-  cakupan):** regen SP di `_start_player_turn` di-cap `PLAYER_MAX_SP`
-  = 10, bukan `max_sp` pemain (S7 = 14). Bukti: Air Bullet dari SP 14
-  → 14−3+2 di-cap 10 → SP akhir 10 (bukan 13). Asersi autotest
-  ronde-c memakai 10 dengan komentar yang menjelaskan ini.
+- **Quirk pre-existing yang ditemukan:** regen SP di `_start_player_turn`
+  di-cap `PLAYER_MAX_SP` = 10, bukan `max_sp` pemain (S7 = 14). Bukti:
+  Air Bullet dari SP 14 → 14−3+2 di-cap 10 → SP akhir 10 (bukan 13).
+  **DIPERBAIKI 8 Des 2026 (Klein 06:17 WIB, tag `fix-sp-regen`):**
+  cap kini `max_sp` pemain; asersi autotest ronde-c diperbarui ke 13.
 - **Verification:** check-only 0 error semua script (main/board/data/
   state/story/dialogue/ui_theme); 37/37 autotest PASS (sweep penuh,
   termasuk `--autotest-round-c` baru); screenshot Xvfb 1280×720
@@ -582,9 +582,11 @@ Dokumen otoritas: `../redesign-manusia-biasa/DESIGN.md` §6, §8
   9,3/30 — menang, tapi tidak gratis). Skill pemain TIDAK pernah
   di-nerf (prinsip lama). Rasa boss di HP Klein tetap belum
   terverifikasi headless — playtest-nya yang menentukan.
-- **Quirk pre-existing yang TIDAK diperbaiki (di luar cakupan,
-  sama seperti Ronde C):** regen SP di `_start_player_turn`
-  di-cap `PLAYER_MAX_SP` = 10, bukan `max_sp` pemain.
+- **Quirk pre-existing yang TIDAK diperbaiki ronde ini (di luar
+  cakupan, sama seperti Ronde C):** regen SP di `_start_player_turn`
+  di-cap `PLAYER_MAX_SP` = 10, bukan `max_sp` pemain. **DIPERBAIKI
+  8 Des 2026 (Klein 06:17 WIB, tag `fix-sp-regen`) — lihat seksi
+  "Fix SP Regen + Bug Load Desa".**
 - **Flake pre-existing yang ditemukan & diperbaiki ronde ini
   (setup tes SAJA — asersi TIDAK diubah, TIDAK dilonggarkan):**
   - `autotest-projectiles` (4): Lempar Pasir Brigand (20%
@@ -739,6 +741,41 @@ visual yang tidak di-await; (2) musuh pindah instan tanpa animasi
   tanpa overlap/teks terpotong. Rasa hit-pause / gerak musuh di HP
   Klein TIDAK terverifikasi headless — durasi 0,10 dtk hanya bisa
   dinilai lewat playtest.
+
+## Fix SP Regen + Bug Load Desa (8 Dec 2026, tag `fix-sp-regen`)
+
+Dua perbaikan kecil atas keputusan Klein 8 Des 06:17 WIB (bukan ronde
+baru). Rollback: tag `round-e` (`50941a5`).
+
+- **Fix cap regen SP (Klein: "Perbaiki cap regen SP (jadi max SP)"):**
+  regen SP di `_start_player_turn` di-cap `PLAYER_MAX_SP` = 10, bukan
+  `max_sp` pemain — pemain S8 (max 12) / S7 (max 14) praktis hanya
+  bisa regen sampai 10 (Air Bullet dari SP 14 → 14−3+2 di-cap 10,
+  seharusnya 13). Perbaikan: cap kini
+  `int(player.get("max_sp", PLAYER_MAX_SP))` (S9 10 / S8 12 / S7 14).
+  Audit semua pemakaian `PLAYER_MAX_SP` lain: hanya baris regen itu
+  yang salah — sisanya default S9 / sequence-up / tester / tampilan
+  yang memang seharusnya 10. Asersi autotest ronde-c (h) diperbarui
+  10 → 13 (bukan dilonggarkan). Bukti: `--screenshot-sp-regen`
+  (S7 Air Bullet dari SP 14 → HUD menampilkan SP **13/14**).
+- **Fix bug load desa (screenshot Klein 8 Des 06:16 WIB):** setelah
+  load, UI desa bergeser ke kanan — judul TINGEN terpotong, sepertiga
+  kiri layar kosong gelap, baris wounds + tombol TESTER terpotong di
+  tepi kanan. Akar masalah (terbukti lewat rect dump
+  `--screenshot-village-load`, FRESH == LOAD — load-nya sendiri
+  bukan pemicu): label wounds + anchor `AUTOWRAP_OFF` satu baris
+  ("Head Severe (bleeding) (infected), Torso Severe (bleeding)
+  (infected), Leg Wounded (bleeding)", 651 px) memaksa lebar minimum
+  kartu status > kolom 752 px → panel layar tumbuh 1280 → 1709 px →
+  seluruh UI bergeser ke kanan. Perbaikan: kedua label membungkus
+  (`AUTOWRAP_WORD_SMART` + `SIZE_EXPAND_FILL`, begitu juga baris
+  chip-nya — label autowrap melaporkan lebar minimum ~0, jadi tanpa
+  itu label terjepit 1 px dan tingginya meledak wrap per karakter).
+  Sesudah perbaikan: panel 1280×720, judul di tengah kolom, wounds
+  membungkus 3 baris utuh tanpa terpotong. Catatan: judul terpotong
+  di ATAS pada screenshot Klein adalah scroll vertikal (konten 768 px
+  > viewport 688 px; scroll kembali ke atas tiap ganti layar) —
+  bukan bagian dari bug ini.
 
 ## Phase 4 changes
 

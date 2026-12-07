@@ -756,7 +756,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -863,7 +863,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load"]:
 			autotest_mode = clean
 
 
@@ -4485,7 +4485,9 @@ func _start_player_turn() -> void:
 	turn += 1
 	# Fase 3: Torso Severe — SP regen 2 -> 1.
 	var regen := 1 if _wound_level("torso") >= 2 else SP_REGEN
-	player["sp"] = mini(player["sp"] + regen, PLAYER_MAX_SP)
+	# Fix SP regen (Klein 8 Des 2026): cap pada max_sp pemain saat itu
+	# (S9 10 / S8 12 / S7 14), bukan PLAYER_MAX_SP = 10.
+	player["sp"] = mini(player["sp"] + regen, int(player.get("max_sp", PLAYER_MAX_SP)))
 	# Ability cooldowns decrease by 1 each turn.
 	for k in cooldowns.keys():
 		cooldowns[k] = maxi(int(cooldowns[k]) - 1, 0)
@@ -8077,6 +8079,21 @@ func _build_village_screen() -> void:
 	# the 752 px column, and a clipped wound line would hide (bleeding) /
 	# (infected) — the two words that matter most.
 	village_wound_label = _make_stat_chip(chip_row3, "res://sprites/icons/wound.png")[1]
+	# Fix load 8 Des 06:16 WIB: label anchor + wounds AUTOWRAP_OFF dengan
+	# teks panjang (mis. "Head Severe (bleeding) (infected), Torso ...")
+	# memaksa lebar minimum kartu status > kolom 752 px → panel layar
+	# tumbuh sampai 1709 px → seluruh UI desa bergeser ke kanan dan
+	# terpotong di tepi kanan. Kedua label kini membungkus (word wrap)
+	# dan mengisi lebar baris — kartu jadi lebih tinggi, bukan lebih lebar.
+	# (Label autowrap melaporkan lebar minimum ~0, jadi baris chip-nya
+	# juga harus EXPAND_FILL — kalau tidak labelnya terjepit 1 px dan
+	# tingginya meledak karena wrap per karakter.)
+	village_anchor_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	village_anchor_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	(village_anchor_label.get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	village_wound_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	village_wound_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	(village_wound_label.get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Acting principle: kept in full (it tells the player how digestion
 	# works), but as one small muted line under the chips, not inside a
 	# 9-line paragraph.
@@ -11120,6 +11137,29 @@ func _screenshot_wait_slash(min_frac: float) -> bool:
 	return board.slash_progress() >= min_frac
 
 
+# Debug rect desa (bug load 8 Des 06:16 WIB): cetak posisi/ukuran kunci
+# layar desa — panel, scroll, vbox, judul, kartu status, label wounds.
+func _print_village_rects(tag: String) -> void:
+	print("VILLAGE-RECTS %s: viewport=%s" % [tag, str(get_viewport_rect().size)])
+	var p: Control = screens.get("village", null)
+	if p != null:
+		print("VILLAGE-RECTS %s: panel pos=%s size=%s" % [tag, str(p.position), str(p.size)])
+	var sc: ScrollContainer = screen_scrolls.get("village", null)
+	if sc != null:
+		print("VILLAGE-RECTS %s: scroll pos=%s size=%s v=%s h=%s" % [tag, str(sc.position), str(sc.size), str(sc.scroll_vertical), str(sc.scroll_horizontal)])
+		var vb: Control = sc.get_child(0) as Control
+		if vb != null:
+			print("VILLAGE-RECTS %s: vbox pos=%s size=%s min=%s" % [tag, str(vb.position), str(vb.size), str(vb.get_combined_minimum_size())])
+			if vb.get_child_count() > 0:
+				var t: Control = vb.get_child(0) as Control
+				print("VILLAGE-RECTS %s: title global=%s size=%s" % [tag, str(t.get_global_rect().position), str(t.get_global_rect().size)])
+			if vb.get_child_count() > 3:
+				var card: Control = vb.get_child(3) as Control
+				print("VILLAGE-RECTS %s: stats-card global=%s size=%s min=%s" % [tag, str(card.get_global_rect().position), str(card.get_global_rect().size), str(card.get_combined_minimum_size())])
+	if village_wound_label != null:
+		print("VILLAGE-RECTS %s: wound label global=%s size=%s min=%s text='%s'" % [tag, str(village_wound_label.get_global_rect().position), str(village_wound_label.get_global_rect().size), str(village_wound_label.get_combined_minimum_size()), village_wound_label.text])
+
+
 func _take_screenshot() -> void:
 	save_state.new_game()
 	if autotest_mode == "screenshot-title":
@@ -12031,6 +12071,66 @@ func _take_screenshot() -> void:
 		print("SCREENSHOT saved: /tmp/lotm-shot-round-e-figurine-dash.png (walk frac %.2f)" % _battle_walk_frac())
 		figurine_dash_force_animated = false
 		figurine_active = false
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-sp-regen":
+		# Fix SP regen (Klein 8 Des 2026): bukti visual — S7 Air Bullet
+		# dari SP 14 → 14-3+2 = 13/14 (dulu di-cap 10/14).
+		_status_setup_s7()
+		wounds_enabled = false
+		full_moon = false
+		player["pos"] = Vector2i(5, 4)
+		player["hp"] = 30
+		player["sp"] = 14
+		player["madness"] = 0
+		var brig_sr := _spawn_enemy("brigand", _status_free_tile_at(player["pos"], 4))
+		enemies = [brig_sr]
+		phase = "player"
+		turn = 1
+		_execute_air_bullet(brig_sr)
+		print("SCREENSHOT screenshot-sp-regen: SP=%s/%s (expected 13/14)" % [str(player.get("sp")), str(player.get("max_sp"))])
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var img_sr := get_viewport().get_texture().get_image()
+		img_sr.save_png("/tmp/lotm-shot-sp-regen.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-sp-regen.png")
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-village-load":
+		# Bug load Klein 8 Des 06:16 WIB: setelah load, UI desa bergeser
+		# ke kanan (judul TINGEN terpotong, tombol kanan kepotong).
+		# Reproduksi: run S9 + luka Severe (teks wounds panjang) → save →
+		# load via jalur Continue → desa. Cetak rect kunci (fresh vs load).
+		save_state.data["sequence"] = 9
+		save_state.data["max_hp"] = 20
+		save_state.data["hp"] = 5
+		save_state.data["max_sp"] = 10
+		save_state.data["sp"] = 7
+		save_state.data["madness"] = 41
+		save_state.data["gold"] = 135
+		save_state.data["active_contract"] = "investigate_empty_house"
+		_f3_set_wounds({"head": {"level": 2, "bleeding": true, "infected": true, "seq": 1},
+			"torso": {"level": 2, "bleeding": true, "infected": true, "seq": 2},
+			"leg": {"level": 1, "bleeding": true, "infected": false, "seq": 3}})
+		start_game()
+		show_screen("village")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_print_village_rects("FRESH")
+		save_state.save()
+		save_state.load()
+		show_screen("village")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_print_village_rects("LOAD")
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_vl := get_viewport().get_texture().get_image()
+		img_vl.save_png("/tmp/lotm-shot-village-load.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-village-load.png")
 		get_tree().quit(0)
 		return
 	elif autotest_mode == "screenshot-wounds":
@@ -14358,10 +14458,10 @@ func _autotest_round_c() -> void:
 	_execute_air_bullet(brig_ab)
 	if enemies.has(brig_ab):
 		fails.append("(h) Air Bullet did not kill the 8-HP brigand (8 dmg)")
-	# SP 14 - 3 (cost) = 11, regen +2 tapi di-cap PLAYER_MAX_SP=10
-	# (pre-existing, baris 4073 — di luar cakupan Ronde C).
-	if int(player.get("sp", -1)) != 10:
-		fails.append("(h) Air Bullet SP=%s (expected 10 = min(14-3+2, 10))" % str(player.get("sp")))
+	# SP 14 - 3 (cost) = 11, regen +2 di-cap max_sp 14 → 13
+	# (fix SP regen, Klein 8 Des 2026: dulu di-cap PLAYER_MAX_SP=10).
+	if int(player.get("sp", -1)) != 13:
+		fails.append("(h) Air Bullet SP=%s (expected 13 = min(14-3+2, 14))" % str(player.get("sp")))
 	if int(cooldowns.get("air_bullet", -1)) != 1:
 		fails.append("(h) Air Bullet cooldown=%s (expected 1 = 2-1)" % str(cooldowns.get("air_bullet")))
 	_status_setup_s7()

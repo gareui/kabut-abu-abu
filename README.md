@@ -432,6 +432,20 @@ yang di-tap, dan gerak > 1 tile = DASH.
   the only way to keep the whole menu + the "Endings found" line on a
   single 720 px screen without scrolling) and the title buttons are
   44 px (the 44 px minimum, not 48).
+- **Dressing referensi kedua Klein (Bullet Hell Zombies, @kclustudios) —
+  dalam scope, tanpa ubah mekanik** — palet papan digeser hangat-gelap
+  (interior kayu gelap), karpet merah redup di jalur bawah, meja + bangku
+  kayu berlilin di tile kosong (7,1), kolam cahaya hangat redup dari
+  Inn/Shop/Divination, dan kolam cahaya hangat yang mengikuti token —
+  keterbacaan karakter TANPA outline putih terang (pelajaran negatif dari
+  komentar reel itu: outline terang pada pemain dikritik). Bilah kompas
+  dari reel yang sama dinilai TIDAK cocok (papan muat satu layar, kompas
+  tanpa fungsi) dan tidak dipakai. Busur tebasan / damage melayang /
+  telegraf serangan / pertanyaan Roguelike-vs-Soulslike tetap dicatat
+  untuk ronde berikutnya, tidak dikerjakan, tanpa keputusan genre.
+  Diverifikasi: check-only 0 error, `--autotest-village-board` +
+  `--autotest-scroll` PASS, 3 screenshot papan dibaca ulang
+  (idle / mid-walk / mid-dash).
 - **Pixel FX assessment (read-only, NOT installed)** — Klein's reel was
   the "Pixel FX" pack (patch-gg/pixelfx, MIT, 244 code-based effects).
   Read the repo: the `moves` category (incl. dash strike) and the acted

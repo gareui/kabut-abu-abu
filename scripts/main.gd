@@ -388,6 +388,7 @@ var village_objects: Dictionary = {}  # id -> Button (objek di papan)
 var village_object_tiles: Dictionary = {}  # id -> Vector2i (tile objek)
 var village_object_stand: Dictionary = {}  # id -> Vector2i (tile pemain berdiri)
 var village_player_token: TextureRect
+var village_player_light: TextureRect  # kolam cahaya hangat di bawah token (ref 2: keterbacaan TANPA outline — cahaya redup, bukan garis terang)
 var village_player_tile := Vector2i(3, 3)  # tile awal: tengah jalan bawah
 var village_walk_active := false
 var village_walk_from := Vector2.ZERO  # posisi token (pusat, koordinat papan)
@@ -4834,6 +4835,18 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		if stand.y >= VILLAGE_ROWS:
 			stand = tile + Vector2i(-1, 0)
 		village_object_stand[oid] = stand
+	# Kolam cahaya hangat di bawah token (referensi kedua Klein): token
+	# gelap harus terbaca di atas papan gelap TANPA outline putih terang
+	# (yang dikritik penonton reel itu) — jadi cahayanya yang redup,
+	# bukan garis di sekeliling karakter. Di bawah token, di atas latar.
+	village_player_light = TextureRect.new()
+	village_player_light.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	village_player_light.custom_minimum_size = Vector2(64, 64)
+	village_player_light.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_player_light.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_player_light.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_player_light.texture = _village_light_texture()
+	board_wrap.add_child(village_player_light)
 	# Token pemain (di atas tombol, tapi tidak menelan tap).
 	village_player_token = TextureRect.new()
 	village_player_token.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4867,6 +4880,29 @@ func _village_snap_token() -> void:
 		return
 	var c := _village_tile_center(village_player_tile)
 	village_player_token.position = c - Vector2(20, 50)
+	_village_place_light()
+
+
+# Tekstur radial 64x64 (emas hangat, tengah alpha 0.5 -> tepi 0), dibuat
+# sekali dari kode — kolam cahaya di bawah token.
+func _village_light_texture() -> Texture2D:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		for x in range(64):
+			var d := Vector2(x - 31.5, y - 31.5).length() / 32.0
+			var a := 0.0
+			if d < 1.0:
+				a = (1.0 - d) * (1.0 - d) * 0.5
+			img.set_pixel(x, y, Color(0.85, 0.68, 0.25, a))
+	return ImageTexture.create_from_image(img)
+
+
+func _village_place_light() -> void:
+	if village_player_light == null or village_player_token == null:
+		return
+	# Tengah cahaya di kaki token (pusat token + (0, ~0) ke bawah).
+	var feet := village_player_token.position + Vector2(20, 50)
+	village_player_light.position = feet - Vector2(32, 32)
 
 
 # Tap di latar papan (bukan di atas objek): jalan ke tile kosong itu.
@@ -4970,6 +5006,7 @@ func _village_update_walk(delta: float) -> void:
 		e = frac * frac * (3.0 - 2.0 * frac)
 	var pos: Vector2 = village_walk_from.lerp(village_walk_to, e)
 	village_player_token.position = pos - Vector2(20, 50)
+	_village_place_light()
 	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
 	village_walk_anim_t += delta * village_walk_speed_mult
 	var step := 0.07 if village_walk_dash else 0.11

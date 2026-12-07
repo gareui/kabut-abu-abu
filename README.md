@@ -1,4 +1,4 @@
-# GRAY FOG — Phase 2 COMPLETE
+# GRAY FOG — Phase 3 COMPLETE
 
 A turn-based grid game in the style of Stoneshard, themed on **Lord of the Mysteries**.
 **Mobile-first: landscape 1280×720, every action via buttons / taps.**
@@ -82,6 +82,101 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
    while drinking = **LOSING CONTROL** — the run ends; in Phase 2 the
    next run starts with 1 inherited Beyonder characteristic (see
    "Phase 2 changes").
+
+## Phase 3 changes
+
+- **Wound system (§1)** — enemy attacks that connect can wound (20% +
+  5% per point of damage; dodged / Figurine / Damage-Transfer / fire
+  hits never wound). 4 body parts (Head / Torso / Arm / Leg), levels
+  0/1/2 + bleeding + infection, each with concrete effects: Leg L1
+  move cap 1, L2 limp every other turn; Arm L1 −2 damage, L2 −4 +
+  Paper Dagger disabled; Torso L1 max HP −5, L2 −10 + SP regen 1;
+  Head L1 all Madness gains +2, L2 Disturbed effects below 60 Madness;
+  Pain (sum of levels) 4–5 → −1 damage, 6+ → 20% pain shock losing
+  the turn; bleeding −1 HP/part at turn start (can kill). Treatment:
+  Bandage (8 gold — stops all bleeding + heals the worst part 1 level
+  + cures its infection; ends the turn in a dungeon, free in the
+  village), Sedative (Madness −10, free action), Inn/Sefirah rest heals
+  1 level of every non-infected part + stops bleeding. Sequence up does
+  NOT heal wounds. Leaving a dungeon with untreated wounds: 25%
+  infection chance (rises 1 level, rest cannot heal it — needs a
+  Bandage). Wounds are in the save (`data["wounds"]`, old saves backfilled).
+  UI: WOUNDS block + Pain line in the dungeon side panel, ITEMS row
+  (Use Bandage / Use Sedative), wound summary in the village, red
+  WOUNDED popup + shake when a wound happens.
+- **Flooded Sewers (§2)** — new dungeon type `"selokan"` (3 templates:
+  Channel, Pools, Flooded Floor). Water is difficult terrain (stepping
+  on it spends all remaining moves; Water Breath + Soft Bones at
+  Magician S7 → water costs 1 normal move); fire cannot be lit on
+  water; Flaming Jump cannot land on water; Illusion can be placed on
+  water; enemies ignore the water cost; torches only on dry tiles;
+  move preview is cost-aware (dry = 1, water = remaining moves, Water
+  Breath = 1) with wading markers. New contract **Clear the Sewers**
+  (Nighthawks, [rat, lavos_squid, wraith], 50 gold + 1 Star Crystal).
+- **Pixel-art sprites (§3)** — the board now draws real sprites
+  (Frenk style, locked 16-color palette, 20×28 characters / 20×20
+  tiles, NEAREST filter, Y-sort, left-facing via scale.x = −1). 27
+  static files (3a) + 3 walk frames (player Seer/Clown/Magician
+  walk_1); all other walk/hover frames fall back to the 1 px code bob.
+  HP bars, rings, flash and damage numbers stay code-drawn on top;
+  Illusion = player sprite at 0.45 alpha; "?" hallucinations stay
+  code-drawn. A missing sprite never crashes — the code-drawn
+  placeholder is used instead. Sprite files:
+  `sprites/player/` (seer/clown/magician idle + walk_1),
+  `sprites/enemy/` (brigand, wraith, rogue_seer/clown/magician,
+  wounded_clown, dying_magician, lavos_squid, sewer_rat,
+  stone_guardian — all idle; rogues are palette swaps of the player
+  sprites), `sprites/tiles/` (floor_a, floor_b, wall, torch_1/2,
+  flame_1/2, water_1/2 — procedural, exact palette), `sprites/npc/`
+  (mara, thom, dunn, lena, bram). The generation + palette-enforcement
+  script is `sprites/_staging/sprite_pipeline.py` (downscale NEAREST,
+  quantize to the 16-color palette, transparent background).
+  **Godot import settings for sprites: Nearest filter, no mipmaps,
+  Lossless compression** (set per texture in the import panel).
+- **Your own sprites override the generated ones** — put a PNG in
+  `sprites/custom/`, mirroring the generated structure
+  (e.g. `sprites/custom/player/seer_idle.png` overrides
+  `sprites/player/seer_idle.png`; same for `enemy/`, `tiles/`,
+  `npc/`). Same rules as the design doc §3: characters/NPCs 20×28 px,
+  tiles/props 20×20 px, transparent background, feet on the bottom
+  row, only the 16 palette colors, no baked shadow. Load order per
+  sprite: (a) custom file if it exists AND is valid → used; (b)
+  otherwise the generated sprite; (c) otherwise the code-drawn
+  placeholder — never a crash, never an empty tile. A custom file
+  with the wrong canvas size (or an unreadable file) is rejected with
+  a warning in the log and the generated sprite is used instead.
+  Full instructions are in `sprites/custom/README.md`.
+  **Important — web version:** the game on GitHub Pages is built from
+  a `.pck` file made at export time, so a new file in `sprites/custom/`
+  only appears in the live game AFTER the next export. Flow: put the
+  file in the folder → commit + push (or send it to Arrodes) → Arrodes
+  re-exports. To remove an override, just delete the file.
+- **Volume sliders (§4)** — Settings panel (title screen + 8th village
+  button): Music + SFX sliders 0–100 (default 100 = the old loudness
+  exactly), mute override, [Test Sound], [Close]. Math:
+  `effective_dB = BASE + linear_to_db(v)`, v = 0 → −80 dB. Volumes are
+  in the save (`music_volume` / `sfx_volume`, old saves backfilled).
+  The dungeon HUD keeps only the mute toggle.
+- **NPC dialogue (§5)** — Talk to Mara (Innkeeper), Old Thom
+  (Shopkeeper) and Sgt. Dunn (Nighthawks) in the village; anchor lines
+  from Lena and Bram when visiting an anchor in Sefirah Castle. 25
+  lines, with conditions (Sequence, digestion, wounded/bleeding,
+  contract done, characteristic owned, Madness, anchor lost). Dialogue
+  never changes game state. Portraits are the `sprites/npc/` sprites
+  (letter fallback if missing).
+
+**Phase 3 balance data (from `--autotest-balance`, wounds-on variant —
+tuning data, no pass/fail):** average wounds per fight 0.92–1.02 overall
+(target: a normal dungeon leaves 0–2 wounds). Economy trace unchanged
+within loot variance: start 50 gold → Clear the Ruins 113–130 → after
+S9 supplements (49 gold) 64–81 → Deliver Goods 106–129 → Rat
+Infestation 171–199. **No game balance numbers were changed in Phase 3.**
+Note the design doc's §3.4 headline says "44 files / 21 enemy files /
+3b +17", but its own file list sums to 50 files (player 9 + enemy 27 +
+tiles 9 + NPC 5); the list was implemented, not the headline numbers.
+Walk frames: only the 3 player walk_1 frames were generated (the board
+code only ever uses walk_1); the other 20 walk/hover files are the 1 px
+code bob, as the doc allows for 3a.
 
 ## Phase 2 changes
 
@@ -246,12 +341,13 @@ so it can actually be brewed with.
 - **Village of Tingen (hub)** — Contract Board, Shop, Brew Workshop,
   Inn (Sleep = restore HP/SP + SAVE), Sefirah Castle, Divination
   (foretell an expedition 1x, before departing), Depart: Dungeon.
-- **Contracts (6 types)** — Clear the Ruins (2 Brigand + 1 Wraith),
+- **Contracts (7 types)** — Clear the Ruins (2 Brigand + 1 Wraith),
   Hunt the Wraith (1 Wraith + 1 rogue Beyonder of the player's own
   Sequence), Deliver Goods to the Neighbouring Village (2 Brigand +
   1 Lavos Squid), Hunt the Wounded Clown (1 Wounded Clown Beyonder +
   1 Wraith), Hunt the Dying Magician (1 Dying Magician Beyonder +
-  1 Wraith), Rat Infestation. One active contract at a time; gold +
+  1 Wraith), Rat Infestation, **Clear the Sewers (Phase 3: 1 Sewer Rat
+  + 1 Lavos Squid + 1 Wraith, in the Flooded Sewers)**. One active contract at a time; gold +
   materials as reward on victory.
 - **Shop** — buy/sell items from `GameData.ITEMS` (sell price ~½ buy
   price).
@@ -261,7 +357,9 @@ so it can actually be brewed with.
   1×/visit), Save, Visit Anchor (Madness −15, 1 anchor/visit).
 - **Dungeon (Stage 2)** — 12×8 portrait grid, generator: 1 "ruins" type
   (3 wall-layout templates, random per expedition) + 1 "village road"
-  type (open); enemies spawn randomly on reachable floor tiles
+  type (open) + **1 "sewers" type (Phase 3: 3 water templates — Channel,
+  Pools, Flooded Floor; water is difficult terrain, torches only on dry
+  tiles)**; enemies spawn randomly on reachable floor tiles
   (BFS — a path always exists); 2 torch tiles (Flaming Jump).
   Enemy/player movement pathfinding uses BFS, so nothing gets stuck
   behind a wall.
@@ -318,6 +416,17 @@ so it can actually be brewed with.
 - **Sound & juice (Phase 2)** — synthesized SFX + ambient music loop,
   damage numbers, hit flash, screen shake, particles, improved title
   screen, mute toggle (♪ ON/OFF).
+- **Wound system (Phase 3)** — see "Phase 3 changes" above (4 body
+  parts, levels + bleeding + infection, Bandage/Sedative, rest healing).
+- **NPC dialogue (Phase 3)** — Talk to Mara / Old Thom / Sgt. Dunn in
+  the village; Lena / Bram anchor lines in Sefirah Castle. 25 lines,
+  condition-based, never changes game state.
+- **Volume settings (Phase 3)** — Music + SFX sliders + mute in the
+  Settings panel (title screen + village).
+- **Pixel-art sprites (Phase 3)** — board units, floor/walls/torches/
+  flames/water and NPC portraits are drawn from `sprites/` (Frenk
+  style, 16-color palette, NEAREST); custom sprites in
+  `sprites/custom/` override the generated ones without code changes.
 
 ## File contents
 
@@ -327,6 +436,9 @@ kabut-abu-abu/
 ├── main.tscn              # Main scene (Main + Board)
 ├── export_presets.cfg     # Web (single-threaded) + Linux
 ├── docs/                  # Web export (served at https://gareui.github.io/kabut-abu-abu/)
+├── sprites/               # Pixel-art sprites (Phase 3): player/, enemy/, tiles/, npc/
+│   ├── custom/            # YOUR sprites override the generated ones (see sprites/custom/README.md)
+│   └── _staging/          # sprite_pipeline.py (palette enforcement) — raw sources removed
 ├── screenshot-title.png   # Title screen screenshot (Phase 2)
 ├── screenshot.png         # Dungeon screenshot (Stage 2)
 ├── screenshot-village.png # Village of Tingen screenshot (Stage 3: digestion + safe limit + anchors)
@@ -335,9 +447,11 @@ kabut-abu-abu/
 └── scripts/
     ├── data.gd            # GameData: static data (items, recipes, contracts,
     │                      #   abilities, anchors, Madness tiers, enemy types)
+    ├── dialogue.gd        # GameDialogue (Phase 3): NPC dialogue lines + conditions
     ├── state.gd           # GameState: player state + JSON save/load
+    ├── audio_manager.gd   # AudioManager: music/SFX, volume API (Phase 3)
     ├── main.gd            # Screen + dungeon combat engine
-    └── board.gd           # Portrait board rendering (grid, units, fog)
+    └── board.gd           # Portrait board rendering (grid, units, fog, sprites)
 ```
 
 ## Interface for Stages 2 & 3 (read this first before continuing)
@@ -508,14 +622,15 @@ Stoneshard is a commercial game built by a team over years — hand-drawn
 art, dozens of systems (wounds, hunger, camping, skill trees, factions,
 a large world), full sound design, years of playtesting. Phase 2 closes
 the biggest gaps (sound, juice, run inheritance, data-driven balance),
-but Gray Fog remains a small-scope prototype: 1 pathway S9–S7, 2 dungeon
-types, 10 enemy types after the lore-consistency round, no wound system, no world map, no
-NPC dialogue, code-drawn art (not sprites). Never claim full parity with
-Stoneshard.
+but Gray Fog remains a small-scope prototype: 1 pathway S9–S7, 3 dungeon
+types, 10 enemy types, no world map, no factions. The wound system,
+NPC dialogue and pixel-art sprites arrived in Phase 3 (see above);
+walk-cycle frames beyond the 3 player walk_1 files are still the 1 px
+code bob. Never claim full parity with Stoneshard.
 
 Still missing beyond that: human playtesting of the balance (simulation
-results are in — see "Phase 2 balance changes" — but simulation is not
-a substitute for a human player), a wound system (Phase 3), further
+results are in — see "Phase 2 balance changes" and "Phase 3 changes" —
+but simulation is not a substitute for a human player), further
 world/factions (Phase 2), and so on — see §9/§10 of the design document.
 
 ## Verification
@@ -543,6 +658,11 @@ $GODOT --headless --path . -- --autotest-move-preview
 $GODOT --headless --path . -- --autotest-illusion
 $GODOT --headless --path . -- --autotest-balance
 $GODOT --headless --path . -- --autotest-lore
+$GODOT --headless --path . -- --autotest-wounds
+$GODOT --headless --path . -- --autotest-sewer
+$GODOT --headless --path . -- --autotest-sprites
+$GODOT --headless --path . -- --autotest-audio
+$GODOT --headless --path . -- --autotest-dialogue
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-abilities
@@ -552,6 +672,11 @@ $GODOT --headless --path . -- --autotest-lore
 #                             xvfb-run $GODOT --path . -- --screenshot-clear
 #                             xvfb-run $GODOT --path . -- --screenshot-victory
 #                             xvfb-run $GODOT --path . -- --screenshot-popup
+#                             xvfb-run $GODOT --path . -- --screenshot-wounds
+#                             xvfb-run $GODOT --path . -- --screenshot-sewer
+#                             xvfb-run $GODOT --path . -- --screenshot-dialogue
+#                             xvfb-run $GODOT --path . -- --screenshot-settings
+#                             xvfb-run $GODOT --path . -- --screenshot-sprites
 ```
 
 `ERROR: Condition "status < 0" ... ERR_CANT_OPEN` warnings when running

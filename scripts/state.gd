@@ -77,6 +77,19 @@ func new_game() -> Dictionary:
 		"muted": false,
 		"inherited_characteristic": "",
 		"runs_lost": 0,
+		# Fase 3: volume musik/SFX (0.0-1.0, default 1.0 = loudness lama).
+		"music_volume": 1.0,
+		"sfx_volume": 1.0,
+		# Fase 3: wound system (§1 desain) — 4 bagian tubuh, level 0/1/2,
+		# bleeding + infected; "seq" = urutan luka terakhir (tie-break
+		# bandage: bagian terparah, seri -> yang paling baru).
+		"wounds": {
+			"head": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+			"torso": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+			"arm": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+			"leg": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+		},
+		"wound_seq": 0,
 	}
 	return data
 

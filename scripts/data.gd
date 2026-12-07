@@ -125,7 +125,7 @@ const RECIPES := {
 }
 
 
-# --- Kontrak (6 tipe, §5 dokumen + 2 kontrak buru Tahap 3 + 1 kontrak infestasi Fase 2) ---
+# --- Kontrak (7 tipe, §5 dokumen + 2 kontrak buru Tahap 3 + 1 kontrak infestasi Fase 2 + 1 kontrak selokan Fase 3) ---
 # dungeon: tipe dungeon yang dibuka kontrak ini (generator: Tahap 2).
 # enemies: komposisi musuh dungeon (tipe dari ENEMY_TYPES; spawn: Tahap 2).
 # Kontrak buru Tahap 3 (hunt_clown / hunt_magician) memberi hadiah suplemen
@@ -183,6 +183,16 @@ const CONTRACTS := {
 		"reward_items": {"food": 2},
 		"dungeon": "reruntuhan",
 		"enemies": ["rat", "rat", "stone_guardian"],
+	},
+	# Fase 3: kontrak selokan — dungeon baru "selokan" (Flooded Sewers).
+	# Rat = vermin selokan, Squid = air, Wraith = yang tenggelam mati.
+	"clear_sewers": {
+		"name": "Clear the Sewers",
+		"desc": "Nighthawks: something in the sewers is taking Beyonders. Find it. Kill it. The Nighthawks will pay.",
+		"reward_gold": 50,
+		"reward_items": {"star_crystal": 1},
+		"dungeon": "selokan",
+		"enemies": ["rat", "lavos_squid", "wraith"],
 	},
 }
 

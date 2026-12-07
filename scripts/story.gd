@@ -34,10 +34,10 @@ const OBJECTIVES := {
 	"q4": "Story — Act 2: The Harvest — Search the Drowned Chapel (Contract Board).",
 	"q5": "Story — Act 2: The Harvest — Report to Sergeant Dunn, then Mara.",
 	"q6": "Story — Act 3: The Ruins Beneath — Descend to the Backlund Ruins (Magician only).",
-	"q7": "Story — Act 3: The Ruins Beneath — Face the Harvester (Magician only).",
+	"q7": "Story — Act 3: The Ruins Beneath — Hadapi Harvest Priest (Magician only).",
 }
 
-const ENDING_PENDING_LINE := "Story — The Harvester is dead. Talk to Sergeant Dunn."
+const ENDING_PENDING_LINE := "Story — The Harvest Priest is dead. Talk to Sergeant Dunn."
 const ENDING_A_LINE := "Story — Complete. Ending A — The Church's Hound (Nighthawk — Official)."
 const ENDING_B_LINE := "Story — Complete. Ending B — The Wild One."
 
@@ -92,12 +92,15 @@ const ENDING_TITLES := {
 
 # Epilog (§3.3) — teks final dari desain, ditulis apa adanya.
 const EPILOGUES := {
-	"A": "You lay the harvest on Dunn's desk — every characteristic, every stolen life, and the Harvester's own. He counts them in silence, then stamps a paper you have never seen before.\n\nThe church restores what it can. Your anchors hold again — the people you love remember your name. In Backlund, a ritual is prepared for you, when you are ready, by the official path.\n\nYou are Raka Wijaya, Nighthawk of Tingen. The fog still comes at night. But now you do not face it alone.",
+	"A": "You lay the harvest on Dunn's desk — every characteristic, every stolen life, and the Harvest Priest's own. He counts them in silence, then stamps a paper you have never seen before.\n\nThe church restores what it can. Your anchors hold again — the people you love remember your name. In Backlund, a ritual is prepared for you, when you are ready, by the official path.\n\nYou are Raka Wijaya, Nighthawk of Tingen. The fog still comes at night. But now you do not face it alone.",
 	"B": "You keep the harvest. The stolen power settles into you — one Sequence's worth of it, warm and whispering. You are stronger than you were. You will always be stronger than you were.\n\nAnd the whispers are louder now, and they do not stop. In Backlund, your name is written on a different list. In Tingen, Dunn looks the other way — for now.\n\nYou are Raka Wijaya, and you belong to no church. The fog still comes at night. It comes for you, now, a little faster.",
 }
 
-# Baris pre-fight Harvester (§2.5) — popup "story_beat" sekali saat dungeon dimulai.
-const HARVESTER_LINE := "THE HARVESTER: 'Another one come to be gathered? The church sends children to do its reaping. Come, little Magician — I have room for one more.'"
+# Baris pre-fight Harvest Priest (§2.5) — popup "story_beat" sekali saat dungeon dimulai.
+# Ronde D: boss kini Harvest Priest Mother S7 (Keputusan 9) — sabit
+# hitam + jubah hijau-emas; namanya yang kanon, motif memanennya
+# adaptasi cerita game (DESIGN §6.1).
+const HARVESTER_LINE := "THE HARVEST PRIEST: 'Another one come to be gathered? The church sends children to do its reaping. Come, little Magician — the earth is hungry, and I have room for one more.'"
 
 # Baris D13 Dunn (§3.2) — ditampilkan di teks popup pilihan ending, bukan sebagai dialog.
-const DUNN_ENDING_LINE := "The Harvester is dead. What will you do with the harvest, Raka?"
+const DUNN_ENDING_LINE := "The Harvest Priest is dead. What will you do with the harvest, Raka?"

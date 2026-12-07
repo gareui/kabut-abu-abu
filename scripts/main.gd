@@ -282,6 +282,37 @@ const TENTACLE_BREAK_DMG := 4  # Lilitan Tentakel putus bila squid kena 4+ dmg
 const ENEMY_FLAME_DMG := 2     # Kendali Api musuh: 2 dmg/giliran (Dying: 1)
 const ENEMY_FLAME_TURNS := 2   # Kendali Api musuh: durasi (giliran)
 
+# --- Ronde D: Boss (DESIGN §6) ------------------------------------------------
+# Harvest Priest, Bos Beyonder Mother S7 (Keputusan 9 DIPUTUSKAN).
+# Semua skill kanon Mother diterjemahkan + dilemahkan + selalu
+# ditelegraph 1 giliran (§5.1). Angka desain — tuning lewat arena
+# (kriteria: 10 run boss, win-rate > 50% sebagai S7).
+const BOSS_HARVEST_CYCLE_P1 := 5  # Panen Strike tiap 5 giliran (HP > 50%)
+	# — TUNING ARENA (lihat README Ronde D): §6.1 bilang tiap 4, tapi
+	# arena 10 run menunjukkan boss terlalu kuat (balance Q7 4/10);
+	# siklus 5 memberi pemain 1 giliran ekstra per siklus fase 1.
+const BOSS_HARVEST_CYCLE_P2 := 3  # Panen Strike tiap 3 giliran (HP < 50%)
+const HARVEST_STRIKE_DMG := 6     # Panen Strike: damage
+const HARVEST_STRIKE_HEAL := 4    # Panen Strike: boss heal saat mendarat
+const HARVEST_STRIKE_MADNESS := 5 # Panen Strike: Madness total (3 dari
+	# _enemy_hit_player + 2 tambahan — lihat _enemy_execute_telegraph)
+const THORN_BIND_DMG := 3         # Lilitan Duri: damage
+const SWARM_BITE_DMG := 2         # Kawanan Serangga: damage
+const HEALING_RAIN_HEAL := 2      # Hujan Penyembuh: heal/giliran
+	# — TUNING ARENA: §6.1 bilang 3/giliran; arena menunjukkan sustain
+	# boss terlalu besar (total heal efektif > HP boss sendiri).
+const HEALING_RAIN_TURNS := 2     # Hujan Penyembuh: durasi (giliran)
+const HEALING_HP := 4             # Penyembuhan: heal instan
+	# — TUNING ARENA: §6.1 bilang 6; diturunkan ke 4 (alasan sama).
+const SOUL_SUTURE_DMG := 3        # Jahitan Jiwa: damage
+const SOUL_SUTURE_MADNESS := 4    # Jahitan Jiwa: Madness total (3 dari
+	# _enemy_hit_player + 1 tambahan)
+const STATUE_REGEN_HP := 2        # Patung Hidup: heal
+const STATUE_REGEN_TURNS := 2     # Patung Hidup: giliran jauh berturut-turut
+const STATUE_RADIUS := 3          # Patung Hidup: radius pemain (Chebyshev)
+const BOSS_HARVEST_GOLD := 80     # Drop Harvest Priest: gold
+const BOSS_GUARDIAN_GOLD := 60    # Drop Bos Guardian: gold (+ Mata Gargoyle)
+
 const SEFIRAH_REST_MADNESS := 30   # Sefirah rest: Madness -30
 const SEFIRAH_ANCHOR_MADNESS := 15 # Visit Anchor: Madness -15
 const LOSE_HP_RESTORE_FRAC := 0.5  # Lose: HP restores 50% on returning to the village
@@ -439,6 +470,8 @@ var passive_label: Label
 var passive_scroll: ScrollContainer  # passive list scrolls (S7 list is long)
 var intent_label: Label
 var targeting_label: Label  # baris status di atas deret icon: ABILITY / targeting hint / Spirit Vision aktif
+var boss_bar: ProgressBar  # Ronde D (§6): Boss HP bar di atas layar (header)
+var boss_bar_label: Label  # Ronde D: nama boss + HP di atas bar-nya
 var end_panel: PanelContainer
 var end_title: Label
 var end_text: Label
@@ -688,7 +721,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -762,7 +795,7 @@ func _parse_args() -> void:
 				"autotest-projectiles", "autotest-dungeon-hud",
 				"autotest-status-effects",
 				"autotest-admin", "autotest-battle-walk",
-				"autotest-round-a", "autotest-round-b", "autotest-round-c", "autotest-save-migration",
+				"autotest-round-a", "autotest-round-b", "autotest-round-c", "autotest-round-d", "autotest-save-migration",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -783,7 +816,7 @@ func _parse_args() -> void:
 				"screenshot-battle-dash", "screenshot-creation",
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
-				"screenshot-ui-dungeon", "screenshot-round-c"]:
+				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge"]:
 			autotest_mode = clean
 
 
@@ -1047,6 +1080,17 @@ func _spawn_enemy(etype: String, pos: Vector2i) -> Dictionary:
 		"telegraph": {},  # {"skill": id, "target": Vector2i} — dieksekusi giliran berikut
 		"used_once": {},  # skill_id 1x/pertarungan yang sudah dipakai
 		"doom_next": false,  # Ramalan Maut: serangan berikut pasti kena +2 dmg
+		# Ronde D — Boss (§6): "boss" = Bos Beyonder/Monster (bar HP
+		# boss + Slumber/Foulness dilemahkan + drop boss). Harvester
+		# SELALU boss (tipe-nya); Stone Guardian hanya boss di kontrak
+		# elite (di-set start_game). "rain_turns" = sisa Hujan
+		# Penyembuh; "harvest_timer" = giliran sejak Panen Strike
+		# terakhir; "statue_turns" = giliran jauh berturut-turut
+		# (Patung Hidup Guardian).
+		"boss": etype == "harvester",
+		"rain_turns": 0,
+		"harvest_timer": 0,
+		"statue_turns": 0,
 		"fled_illusion": false,  # Brigand sudah lari dari Ilusi (1x/pertarungan)
 		"fake": false,  # Ilusi Rogue Magician: Magician palsu HP 1
 		"revealed": false,  # Dark Panther: sudah terlihat (didekati/menyerang)
@@ -1065,6 +1109,13 @@ func _enemy_backfill(e: Dictionary) -> Dictionary:
 	for k in fresh.keys():
 		if not e.has(k):
 			e[k] = fresh[k]
+	# Ronde D (§6.1): Harvester lama di save berjalan MENJADI Harvest
+	# Priest — namanya saja yang berubah (stat/tipe/HP yang sudah ada
+	# TIDAK disentuh, sesuai §7.2). Nama baru juga datang dari
+	# _spawn_enemy di _restore_suspend_snapshot; baris ini hanya
+	# pengaman bila dict lama membawa nama "The Harvester".
+	if str(e.get("type", "")) == "harvester" and str(e.get("name", "")) == "The Harvester":
+		e["name"] = "Harvest Priest"
 	# Musuh lama tanpa field "kind" tetap dapat kind dari ENEMY_TYPES
 	# lewat helper _enemy_kind (bukan dari dict) — tidak perlu disimpan.
 	return e
@@ -1217,7 +1268,9 @@ func start_game() -> void:
 		"ammo": int(d.get("ammo", 0)),
 		# Ronde C: debuff pemain (0 = tidak aktif) — ikut snapshot suspend.
 		"rooted": 0, "petrified": 0, "blind_attacks": 0,
-		"possessed": 0, "dirty_bite": 0, "rooted_by": ""}
+		"possessed": 0, "dirty_bite": 0, "rooted_by": "",
+		# Ronde D: Kawanan Serangga (§6.1) — −1 dmg di giliran berikut.
+		"dmg_debuff": 0}
 	# Fase 3: Torso wound lowers the effective max HP (HP clamped down).
 	_apply_torso_penalty()
 	var cid: String = str(d.get("active_contract", ""))
@@ -1247,6 +1300,13 @@ func start_game() -> void:
 		# Ronde C: _spawn_enemy — SP, cooldown, telegraph, HP 50% untuk
 		# Wounded/Dying (§4.2, §5.3).
 		enemies.append(_spawn_enemy(etype, pos))
+	# Ronde D (§6.2): di kontrak elite, Stone Guardian adalah BOS
+	# MONSTER (boss=true: bar HP boss + "Patung Hidup" + drop Mata
+	# Gargoyle). Guardian biasa (rat_infestation) TIDAK ditandai.
+	if cid == "stone_guardian_elite":
+		for e in enemies:
+			if str(e.get("type", "")) == "stone_guardian":
+				e["boss"] = true
 	turn = 1
 	phase = "player"
 	spirit_buff = false
@@ -1337,7 +1397,7 @@ func start_game() -> void:
 		_log("A Wraith's gaze chills you: +%d Madness. (Seeing it)" % mad_gain)
 	_update_hud()
 	board.queue_redraw()
-	# Fase 4 (§2.5): baris pre-fight Harvester — popup sekali saat dungeon
+	# Fase 4 (§2.5): baris pre-fight Harvest Priest — popup sekali saat dungeon
 	# dimulai (game turn-based, popup tidak butuh pause logic).
 	if cid == "face_the_harvester":
 		_show_popup("THE HARVESTER", GameStory.HARVESTER_LINE, "story_beat", "BEGIN THE FIGHT")
@@ -2060,6 +2120,19 @@ func _enemy_dodges_ranged(e: Dictionary) -> bool:
 	return false
 
 
+# Ronde D — Kawanan Serangga (§6.1): pemain −1 dmg di giliran
+# berikut. Dipakai serangan langsung pemain (senjata, Paper Dagger,
+# Air Bullet) — BUKAN api tile / Thorn Snare. Debuff dipakai sekali
+# (serangan pertama yang mendarat) atau hangus di akhir giliran
+# (lihat _end_player_turn).
+func _swarm_weakened_dmg(dmg: int) -> int:
+	if int(player.get("dmg_debuff", 0)) > 0:
+		player["dmg_debuff"] = 0
+		_log("The swarm still clouds your aim (−1).")
+		return maxi(dmg - 1, 1)
+	return dmg
+
+
 func _player_attack(e: Dictionary) -> void:
 	if phase != "player":
 		return
@@ -2097,6 +2170,8 @@ func _player_attack(e: Dictionary) -> void:
 	if int(player.get("petrified", 0)) > 0:
 		dmg = maxi(dmg - 1, 1)
 		_log("Your limbs are stone — your strike is weak (−1).")
+	# Ronde D — Kawanan Serangga (§6.1): −1 dmg di giliran berikut.
+	dmg = _swarm_weakened_dmg(dmg)
 	# Ronde B — musuh yang tertidur (Slumber Charm) bangun bila kena damage.
 	_wake_if_sleeping(e)
 	# Pisau Perak: +2 damage vs Roh (Wraith) — ATURAN GAME, bukan kanon.
@@ -2390,9 +2465,26 @@ func _grant_loot(e: Dictionary) -> void:
 			loot_gold += g3
 			_log("Loot: +%d gold." % g3)
 		"stone_guardian":
-			var g4 := randi_range(15, 20)
-			loot_gold += g4
-			_log("Loot: +%d gold." % g4)
+			# Ronde D (§6.2): Bos Monster menjatuhkan 1 pasang Mata
+			# Gargoyle + 60 gold; guardian biasa tetap 15–20 gold.
+			if _is_boss(e):
+				loot_items["gargoyle_eyes"] = int(loot_items.get("gargoyle_eyes", 0)) + 1
+				loot_gold += BOSS_GUARDIAN_GOLD
+				_log("Loot: Gargoyle Eyes x1 + %d gold." % BOSS_GUARDIAN_GOLD)
+			else:
+				var g4 := randi_range(15, 20)
+				loot_gold += g4
+				_log("Loot: +%d gold." % g4)
+		# Ronde D (§6.1): Harvest Priest menjatuhkan characteristic-nya
+		# + 80 gold. Characteristic itu bisa disegel jadi Benih Panen
+		# (§3.3, Ronde B) atau dijual 150 gold. Magician Characteristic
+		# untuk potion S7 TIDAK lagi dari boss ini — tetap dari Rogue
+		# Magician / Dying Magician (lihat "beyonder_liar_s7" /
+		# "beyonder_magician" di atas).
+		"harvester":
+			loot_characteristics.append("characteristic_harvest_priest")
+			loot_gold += BOSS_HARVEST_GOLD
+			_log("Loot: Harvest Priest Beyonder Characteristic settles! (+%d gold.)" % BOSS_HARVEST_GOLD)
 		# Ronde C (DESIGN §4.2): 3 musuh baru — bahan utama 50%, kalau
 		# tidak dapat bahan utama, dapat hasil sampingan (daging/jus).
 		"hornacis_goat":
@@ -3190,7 +3282,7 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 		_end_player_turn()
 		return
 	# Fase 3: Arm/Pain reduce Paper Dagger damage.
-	var dmg := _ranged_dmg_vs(e, _wound_melee_damage(int(GameData.ABILITIES["paper_dagger"]["damage"])))
+	var dmg := _swarm_weakened_dmg(_ranged_dmg_vs(e, _wound_melee_damage(int(GameData.ABILITIES["paper_dagger"]["damage"]))))
 	_wake_if_sleeping(e)
 	e["hp"] -= dmg
 	_log("Paper Dagger! A paper dagger strikes %s: -%d HP." % [e["name"], dmg])
@@ -3240,7 +3332,7 @@ func _execute_air_bullet(e: Dictionary) -> void:
 		_end_player_turn()
 		return
 	# Fase 3: Air Bullet is not reduced by arm wounds, but Pain still applies.
-	var dmg := _ranged_dmg_vs(e, maxi(int(GameData.ABILITIES["air_bullet"]["damage"]) - _pain_damage_penalty(), 1))
+	var dmg := _swarm_weakened_dmg(_ranged_dmg_vs(e, maxi(int(GameData.ABILITIES["air_bullet"]["damage"]) - _pain_damage_penalty(), 1)))
 	_wake_if_sleeping(e)
 	e["hp"] -= dmg
 	_log("Air Bullet! A blast of air slams into %s: -%d HP. (A distant blast echoes...)" % [e["name"], dmg])
@@ -3537,6 +3629,9 @@ func _end_player_turn() -> void:
 			player["rooted_by"] = ""
 	if int(player.get("petrified", 0)) > 0:
 		player["petrified"] = int(player.get("petrified", 0)) - 1
+	# Ronde D: Kawanan Serangga hanya berlaku untuk giliran berikut —
+	# bila pemain tidak menyerang, debuff hangus di akhir giliran.
+	player["dmg_debuff"] = 0
 	_close_move_preview()
 	# Stage 3 (Clown): turn ends with HP <25% without fleeing.
 	_on_clown_turn_ended()
@@ -3594,10 +3689,20 @@ func _enemy_target(e: Dictionary) -> Vector2i:
 
 
 # --- Ronde C: skill musuh (DESIGN §5) ---------------------------------------
-# Skill per tipe (daftar dari GameData.ENEMY_SKILLS). Harvester TIDAK
-# punya skill di ronde ini — boss dikerjakan Ronde D (§6), bukan di sini.
+# Skill per tipe (daftar dari GameData.ENEMY_SKILLS). Ronde D (§6.1):
+# Harvest Priest punya skill kanon Mother + FASE: HP > 50% = Lilitan
+# Duri + Kawanan Serangga + Hujan (+ Penyembuhan); HP < 50% = tambah
+# Jahitan Jiwa + Penyembuhan lebih sering (naik prioritas). Panen
+# Strike TIDAK ada di daftar ini — siklusnya diatur harvest_timer
+# (lihat _enemy_try_telegraph).
 func _enemy_skill_list(e: Dictionary) -> Array:
 	match str(e.get("type", "")):
+		"harvester":
+			# Fase pertarungan (§6.1): di bawah 50% HP, Jahitan Jiwa
+			# masuk + Penyembuhan naik prioritas (lebih sering).
+			if int(e.get("hp", 0)) * 2 < int(e.get("max_hp", 1)):
+				return ["soul_suture", "healing", "thorn_bind", "swarm_bite", "healing_rain"]
+			return ["thorn_bind", "swarm_bite", "healing_rain", "healing"]
 		"brigand":
 			return ["sand_throw"]
 		"lavos_squid":
@@ -3722,6 +3827,18 @@ func _enemy_melee_dmg(e: Dictionary) -> int:
 func _enemy_try_telegraph(e: Dictionary) -> bool:
 	if not (e.get("telegraph", {}) as Dictionary).is_empty():
 		return false
+	# Ronde D (§6.1): SIKLUS PANEN — Harvest Priest mengangkat sabitnya
+	# 1 giliran SEBELUM Panen Strike mendarat. Timer naik tiap giliran
+	# musuh (lihat _enemy_act); telegraph saat timer mencapai
+	# siklus−1, jadi strike mendarat tepat di giliran ke-5 (fase 1)
+	# / ke-3 (fase 2, HP < 50%). Hanya bila pemain dalam jarak 2 —
+	# bila pemain menjauh, siklus menunggu (timer tidak reset).
+	if str(e.get("type", "")) == "harvester":
+		var cycle := BOSS_HARVEST_CYCLE_P2 if int(e.get("hp", 0)) * 2 < int(e.get("max_hp", 1)) else BOSS_HARVEST_CYCLE_P1
+		if int(e.get("harvest_timer", 0)) >= cycle - 1 and chebyshev(e["pos"], player["pos"]) <= 2:
+			e["telegraph"] = {"skill": "harvest_strike", "target": player["pos"]}
+			_log("Harvest Priest raises his scythe — he is about to harvest! (Paper Figurine blocks it fully — or step beyond 2 tiles.)")
+			return true
 	var skills := _enemy_skill_list(e)
 	var cd: Dictionary = e.get("cd", {})
 	var used: Dictionary = e.get("used_once", {})
@@ -3732,6 +3849,9 @@ func _enemy_try_telegraph(e: Dictionary) -> bool:
 		if bool(sdef.get("once", false)) and bool(used.get(skill_id, false)):
 			continue
 		if int(e.get("sp", 0)) < int(sdef.get("sp_cost", 0)):
+			continue
+		# Ronde D: Penyembuhan tidak ditelegraph bila HP sudah penuh.
+		if skill_id == "healing" and int(e.get("hp", 0)) >= int(e.get("max_hp", 1)):
 			continue
 		# Syarat khusus: Tawa Gila hanya saat HP < 50%; Ilusi hanya bila
 		# belum ada Magician palsu di papan.
@@ -3939,6 +4059,66 @@ func _enemy_execute_telegraph(e: Dictionary) -> bool:
 				_enemy_hit_player(e, 4, true)
 			else:
 				_log("The panther pounces — but you are already beyond its leap.")
+		# --- Ronde D: skill kanon Mother S7 Harvest Priest (§6.1) --------
+		"thorn_bind":
+			# Duri menjerat TILE yang disorot saat telegraph — pemain
+			# yang sudah pindah dari tile itu lolos (counter desain).
+			if player["pos"] == target and chebyshev(e["pos"], player["pos"]) <= 3:
+				player["rooted"] = 1
+				player["rooted_by"] = "thorns"
+				_enemy_hit_player(e, THORN_BIND_DMG, false)
+				_log("Thorns burst from the ground and wrap your legs! You cannot move for 1 turn (you can still attack).")
+			else:
+				_log("Thorns burst from the empty tile where you stood — you moved away in time!")
+		"swarm_bite":
+			if chebyshev(e["pos"], player["pos"]) <= 3:
+				var bit := _enemy_hit_player(e, SWARM_BITE_DMG, false)
+				if bit:
+					player["dmg_debuff"] = 1
+					_log("The swarm bites and clouds your aim — your attacks deal −1 damage on your next turn.")
+			else:
+				_log("The swarm buzzes past — you are already out of reach.")
+		"healing_rain":
+			# Hujan 2 giliran: boss heal 3 HP/giliran (tick di
+			# _start_player_turn) + SEMUA api tile padam — counter
+			# langsung Flame Controlling pemain.
+			e["rain_turns"] = HEALING_RAIN_TURNS
+			var doused := flames.size() + enemy_flames.size()
+			flames.clear()
+			enemy_flames.clear()
+			_log("Dark clouds gather — healing rain falls! (The boss heals %d HP/turn for %d turns; %d fire tile%s doused.)" % [
+				HEALING_RAIN_HEAL, HEALING_RAIN_TURNS, doused, "s" if doused != 1 else ""])
+		"healing":
+			e["hp"] = mini(int(e.get("hp", 0)) + HEALING_HP, int(e.get("max_hp", 1)))
+			_log("Green light gathers in the Harvest Priest's hands — he heals %d HP!" % HEALING_HP)
+		"soul_suture":
+			# Serangan JIWA: menembus Paper Figurine (boneka tak punya
+			# jiwa), TIDAK menembus Damage Transfer — aturan yang sama
+			# seperti Wraith (§4.2). Madness total +4: +3 dari
+			# _enemy_hit_player (HIT_MADNESS) + 1 tambahan di sini.
+			if chebyshev(e["pos"], player["pos"]) <= 3:
+				var stitched := _enemy_hit_player(e, SOUL_SUTURE_DMG, false, true)
+				if stitched:
+					var extra := _gain_madness(SOUL_SUTURE_MADNESS - HIT_MADNESS)
+					_log("Soul Suture stitches your soul! (+%d %s — it pierces the Paper Figurine.)" % [
+						extra + HIT_MADNESS, _sanity_word()])
+			else:
+				_log("The soul-stitch reaches for you — but you are already out of reach.")
+		"harvest_strike":
+			# Jurus khas (§6.1): siklus selesai di sini — timer reset
+			# walau strike meleset / ditahan (siklusnya sudah lewat).
+			e["harvest_timer"] = 0
+			if chebyshev(e["pos"], player["pos"]) <= 2:
+				var reaped := _enemy_hit_player(e, HARVEST_STRIKE_DMG, false)
+				if reaped:
+					e["hp"] = mini(int(e.get("hp", 0)) + HARVEST_STRIKE_HEAL, int(e.get("max_hp", 1)))
+					var hm := _gain_madness(HARVEST_STRIKE_MADNESS - HIT_MADNESS)
+					_log("The scythe HARVESTS you! The Harvest Priest heals %d HP. (+%d %s)" % [
+						HARVEST_STRIKE_HEAL, hm + HIT_MADNESS, _sanity_word()])
+				else:
+					_log("The harvest falls on the figurine — nothing is reaped.")
+			else:
+				_log("The scythe sweeps empty air — you stepped beyond its reach!")
 	return true
 
 
@@ -3949,6 +4129,27 @@ func _enemy_act(e: Dictionary) -> void:
 	# hanya umpan HP 1 yang hilang saat diserang.
 	if bool(e.get("fake", false)):
 		return
+	# Ronde D (§6.1): SIKLUS PANEN — timer naik tiap giliran musuh
+	# boss, TERMASUK giliran ia mengeksekusi telegraph / menyerang
+	# (bukan hanya giliran ia memilih skill) — jadi Panen Strike
+	# mendarat tepat tiap 5 giliran (fase 1) / 3 giliran (fase 2).
+	# Telegraph-nya diputuskan di _enemy_try_telegraph.
+	if etype == "harvester":
+		e["harvest_timer"] = int(e.get("harvest_timer", 0)) + 1
+	# Ronde D (§6.2): PATUNG HIDUP — Bos Guardian yang tidak didekati
+	# pemain (radius 3) selama 2 giliran memulihkan diri 2 HP. Hitung
+	# di tiap giliran musuh (sebelum cek slow — patung "tidur" juga di
+	# giliran ia diam); mendekat mereset hitungan.
+	if etype == "stone_guardian" and _is_boss(e):
+		if chebyshev(e["pos"], player["pos"]) > STATUE_RADIUS:
+			e["statue_turns"] = int(e.get("statue_turns", 0)) + 1
+			if int(e.get("statue_turns", 0)) >= STATUE_REGEN_TURNS:
+				e["statue_turns"] = 0
+				if int(e.get("hp", 0)) < int(e.get("max_hp", 1)):
+					e["hp"] = mini(int(e.get("hp", 0)) + STATUE_REGEN_HP, int(e.get("max_hp", 1)))
+					_log("The Stone Guardian sleeps like a statue — it recovers %d HP. (Come closer to stop it.)" % STATUE_REGEN_HP)
+		else:
+			e["statue_turns"] = 0
 	# Ronde B: status charm/artifact — musuh yang tertidur / pasif /
 	# kehilangan giliran / terakar tidak beraksi giliran ini.
 	if int(e.get("sleep", 0)) > 0:
@@ -4114,6 +4315,17 @@ func _start_player_turn() -> void:
 				_kill_enemy(e)
 	if _check_end():
 		return
+	# Ronde D — Hujan Penyembuh (§6.1): boss heal 3 HP/giliran selama
+	# 2 giliran (rain_turns di-set saat skill dieksekusi; tick di awal
+	# giliran pemain — 2 tick penuh walau boss tidur/terakar).
+	for e4 in enemies.duplicate():
+		if str(e4.get("type", "")) == "harvester" and int(e4.get("rain_turns", 0)) > 0:
+			e4["rain_turns"] = int(e4.get("rain_turns", 0)) - 1
+			if int(e4.get("hp", 0)) < int(e4.get("max_hp", 1)):
+				e4["hp"] = mini(int(e4.get("hp", 0)) + HEALING_RAIN_HEAL, int(e4.get("max_hp", 1)))
+				_log("Healing rain falls on the Harvest Priest: +%d HP." % HEALING_RAIN_HEAL)
+			else:
+				_log("Healing rain falls — the Harvest Priest is already whole.")
 	# Ronde C — Kutukan Bulan Purnama (§4.2): Wraith yang belum melukaimu
 	# kelaparan −1 HP/giliran. Aura Kegilaan Dying Magician: pemain
 	# bersebelahan +2 Madness/giliran.
@@ -4350,7 +4562,7 @@ func _win() -> void:
 	# pilihan ending (reward sudah diberikan di atas).
 	if cid == "face_the_harvester" and bool((_story().get("flags", {}) as Dictionary).get("q7_won", false)) \
 			and str(_story().get("ending", "")) == "":
-		_log("The Harvester is dead. The harvest lies at your feet.")
+		_log("The Harvest Priest is dead. The harvest lies at your feet.")
 		_update_hud()
 		board.queue_redraw()
 		_show_ending_choice()
@@ -4677,12 +4889,12 @@ func _story_on_contract_win(cid: String) -> String:
 	if q == "q6" and cid == "descend_backlund_ruins":
 		s["harvested"] = int(s.get("harvested", 0)) + 1
 		s["quest"] = "q7"
-		return "Story: the way down is open. Next: Face the Harvester."
+		return "Story: the way down is open. Next: Hadapi Harvest Priest."
 	if q == "q7" and cid == "face_the_harvester":
 		var flags: Dictionary = s.get("flags", {})
 		flags["q7_won"] = true
 		s["flags"] = flags
-		return "Story: the Harvester is dead."
+		return "Story: the Harvest Priest is dead."
 	return ""
 
 
@@ -4767,7 +4979,7 @@ func _show_ending_choice() -> void:
 		trust_line = "The church trusts you — Sergeant Dunn will vouch for you."
 	else:
 		trust_line = "You kept what you found. The church will not take you — Dunn told you so."
-	var text := ("Sergeant Dunn: \"%s\"\n\nThe Harvester is dead. His harvest lies at your feet — %d stolen characteristics, and his own. The church will want them. Or they could be yours.\n\nYou hold %d characteristics in total. %s" % [
+	var text := ("Sergeant Dunn: \"%s\"\n\nThe Harvest Priest is dead. His harvest lies at your feet — %d stolen characteristics, and his own. The church will want them. Or they could be yours.\n\nYou hold %d characteristics in total. %s" % [
 		GameStory.DUNN_ENDING_LINE, harvested, held, trust_line])
 	if GameStory.ending_a_available(s):
 		_ending_primary = "A"
@@ -4902,6 +5114,8 @@ func _build_suspend_snapshot() -> Dictionary:
 			"blind_attacks": int(player.get("blind_attacks", 0)),
 			"possessed": int(player.get("possessed", 0)),
 			"dirty_bite": int(player.get("dirty_bite", 0)),
+			# Ronde D: Kawanan Serangga (−1 dmg giliran berikut).
+			"dmg_debuff": int(player.get("dmg_debuff", 0)),
 			"rooted_by": str(player.get("rooted_by", ""))},
 		"enemies": [],
 		"walls": [], "water": [], "torches": [],
@@ -4950,7 +5164,13 @@ func _build_suspend_snapshot() -> Dictionary:
 			"revealed_until": int(e.get("revealed_until", 0)),
 			"hurt_player": bool(e.get("hurt_player", false)),
 			"bleed_turns": int(e.get("bleed_turns", 0)),
-			"poison_stacks": int(e.get("poison_stacks", 0))})
+			"poison_stacks": int(e.get("poison_stacks", 0)),
+			# Ronde D: field boss ikut snapshot (telegraph Panen /
+			# hujan / siklus tidak boleh hilang saat resume).
+			"boss": bool(e.get("boss", false)),
+			"rain_turns": int(e.get("rain_turns", 0)),
+			"harvest_timer": int(e.get("harvest_timer", 0)),
+			"statue_turns": int(e.get("statue_turns", 0))})
 	for t in walls.keys():
 		(snap["walls"] as Array).append([t.x, t.y])
 	for t in water.keys():
@@ -5017,6 +5237,8 @@ func _restore_suspend_snapshot(snap: Dictionary) -> bool:
 		"blind_attacks": int(pd.get("blind_attacks", 0)),
 		"possessed": int(pd.get("possessed", 0)),
 		"dirty_bite": int(pd.get("dirty_bite", 0)),
+		# Ronde D: Kawanan Serangga (snapshot lama backfill 0).
+		"dmg_debuff": int(pd.get("dmg_debuff", 0)),
 		"rooted_by": str(pd.get("rooted_by", ""))}
 	_apply_torso_penalty()
 	enemies = []
@@ -5049,6 +5271,12 @@ func _restore_suspend_snapshot(snap: Dictionary) -> bool:
 		ne["hurt_player"] = bool(ed.get("hurt_player", false))
 		ne["bleed_turns"] = int(ed.get("bleed_turns", 0))
 		ne["poison_stacks"] = int(ed.get("poison_stacks", 0))
+		# Ronde D: field boss (snapshot lama backfill dari _spawn_enemy
+		# via _enemy_backfill — harvester lama tetap boss=true).
+		ne["boss"] = bool(ed.get("boss", bool(ne.get("boss", false))))
+		ne["rain_turns"] = int(ed.get("rain_turns", 0))
+		ne["harvest_timer"] = int(ed.get("harvest_timer", 0))
+		ne["statue_turns"] = int(ed.get("statue_turns", 0))
 		enemies.append(_enemy_backfill(ne))
 	turn = int(snap.get("turn", 1))
 	phase = "player"
@@ -5816,6 +6044,9 @@ func _update_hud() -> void:
 					continue
 				var kind_label: String = str(GameData.ENEMY_KIND_LABELS.get(_enemy_kind(e), ""))
 				var cell := "[%s] %s HP %d/%d" % [kind_label, _short_enemy_name(str(e["name"])), maxi(int(e["hp"]), 0), int(e["max_hp"])]
+				# Ronde D: boss ditandai ★ BOSS di FOES.
+				if _is_boss(e):
+					cell = "★ BOSS " + cell
 				if int(e.get("max_sp", 0)) > 0:
 					cell += " · SP %d/%d" % [int(e.get("sp", 0)), int(e.get("max_sp", 0))]
 				if int(e.get("burning", 0)) > 0:
@@ -5832,6 +6063,23 @@ func _update_hud() -> void:
 		# wraps to 2 if needed. Font stays 14 px — the UI minimum
 		# (UI-DESIGN.md §2); the old shrink-to-11 loop is gone.
 		enemy_status.add_theme_font_size_override("font_size", 14)
+	# Ronde D — Boss HP bar (§6): boss pertama yang hidup di papan.
+	# Bar + label disembunyikan bila tidak ada boss (dungeon biasa).
+	if boss_bar != null and boss_bar_label != null:
+		var boss_e = null
+		for e in enemies:
+			if _is_boss(e):
+				boss_e = e
+				break
+		if boss_e == null:
+			boss_bar.visible = false
+			boss_bar_label.visible = false
+		else:
+			boss_bar.visible = true
+			boss_bar_label.visible = true
+			boss_bar.value = 100.0 * maxi(int(boss_e.get("hp", 0)), 0) / maxi(int(boss_e.get("max_hp", 1)), 1)
+			boss_bar_label.text = "★ BOSS · %s · %d/%d" % [
+				str(boss_e.get("name", "")), maxi(int(boss_e.get("hp", 0)), 0), int(boss_e.get("max_hp", 1))]
 	# Fase 3: wounds block + ITEMS row.
 	if wound_label != null:
 		wound_label.text = _wound_block_text()
@@ -6843,6 +7091,31 @@ func _build_dungeon_hud() -> void:
 	header_div.position = Vector2(16, 34)
 	header_div.size = Vector2(768, 10)
 	dungeon_hud.add_child(header_div)
+
+	# Ronde D (§6): BOSS HP BAR — strip di atas papan, tepat di bawah
+	# divider header (y 46..74, x 240..640, tengah papan). BUKAN di
+	# baris header: judul dungeon (x16..616) + badge TESTER (x684) +
+	# Fullscreen (x886) + Turn (x1064) sudah memenuhi header — label
+	# di sana menimpa teks judul (tertangkap di screenshot pertama).
+	# Strip ini hanya menutupi baris dinding atas papan (y44..108):
+	# baris itu SELALU dinding pembatas — obor hanya di tile lantai
+	# yang terjangkau, musuh/pemain tidak pernah spawn di sana — jadi
+	# tidak ada yang tertutup. Polanya sama seperti overlay LOG di
+	# kiri bawah papan. Hanya terlihat bila ada boss hidup di papan
+	# (lihat _update_hud). Label PARCHMENT (terang) — BLOOD_TEXT
+	# gelap tidak terbaca di atas bar merah + dinding gelap.
+	boss_bar_label = _make_label("", 13, UITheme.PARCHMENT)
+	boss_bar_label.position = Vector2(240, 46)
+	boss_bar_label.size = Vector2(400, 16)
+	boss_bar_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	boss_bar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_bar_label.visible = false
+	dungeon_hud.add_child(boss_bar_label)
+	boss_bar = _make_bar(UITheme.BLOOD)
+	boss_bar.position = Vector2(240, 62)
+	boss_bar.size = Vector2(400, 12)
+	boss_bar.visible = false
+	dungeon_hud.add_child(boss_bar)
 
 	# Mode Admin/Tester: badge di header (Ronde UI — dulu di vitals_box,
 	# memanjangkan bar bawah; sekarang di samping tombol fullscreen).
@@ -9397,7 +9670,7 @@ func _refresh_contracts() -> void:
 
 
 # "Reward: 40 gold + Lavos Blood x1" — the same line the old card showed;
-# a contract with no items (Face the Harvester) shows gold only.
+# a contract with no items (Hadapi Harvest Priest) shows gold only.
 func _contract_reward_line(contract_id: String) -> String:
 	var ct: Dictionary = GameData.CONTRACTS[contract_id]
 	var items := _items_text(_scaled_contract_reward_items(contract_id))
@@ -9415,6 +9688,9 @@ func _contract_gate_seq(contract_id: String) -> int:
 	if contract_id == "hunt_magician":
 		return 8
 	if contract_id == "hunt_mistwood":
+		return 8
+	# Ronde D (§6.2): kontrak elite Bos Guardian butuh Sequence 8+.
+	if contract_id == "stone_guardian_elite":
 		return 8
 	if contract_id in ["descend_backlund_ruins", "face_the_harvester"]:
 		return 7
@@ -10133,9 +10409,12 @@ func _apply_artifact_battle_start() -> void:
 			_log("Wild Growth! Roots clutch your feet — you cannot move on the first turn.")
 
 
-# Musuh boss (untuk Slumber / Foulness yang dilemahkan vs boss).
+# Musuh boss (untuk Slumber / Foulness yang dilemahkan vs boss +
+# bar HP boss + drop boss). Harvest Priest SELALU boss (tipe-nya);
+# Stone Guardian hanya boss di kontrak elite (flag "boss" di-set
+# start_game; dict lama tanpa flag tetap dikenali lewat tipe).
 func _is_boss(e: Dictionary) -> bool:
-	return str(e.get("type", "")) == "harvester"
+	return str(e.get("type", "")) == "harvester" or bool(e.get("boss", false))
 
 
 # Tidur berakhir bila musuh kena damage ("Bangun bila kena damage").
@@ -10732,7 +11011,7 @@ func _take_screenshot() -> void:
 		save_state.save()
 		_on_continue()
 	elif autotest_mode == "screenshot-harvester":
-		# Fase 4: dungeon backlund_ruins + Harvester di board (popup
+		# Fase 4: dungeon backlund_ruins + Harvest Priest di board (popup
 		# pre-fight ditutup supaya board terlihat).
 		save_state.data["sequence"] = 7
 		save_state.data["max_hp"] = 30
@@ -11366,6 +11645,73 @@ func _take_screenshot() -> void:
 		enemies.append(mag_rc)
 		_update_hud()
 		board.queue_redraw()
+	elif autotest_mode == "screenshot-round-d":
+		# Ronde D: Backlund Ruins (face_the_harvester, S7) — Harvest
+		# Priest sedang telegraph PANEN STRIKE (tile pemain merah +
+		# "!" di atas boss) + Boss HP bar di atas layar + ★ BOSS di
+		# FOES. Wraith tersembunyi (cold spot).
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		var _st_rd: Dictionary = save_state.data.get("story", {})
+		_st_rd["quest"] = "q7"
+		save_state.data["active_contract"] = "face_the_harvester"
+		start_game()
+		popup_panel.visible = false
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		for e in enemies:
+			if str(e.get("type", "")) == "harvester":
+				var spot := _find_free_tile_near(2)
+				if spot.x >= 0:
+					e["pos"] = spot
+				e["harvest_timer"] = BOSS_HARVEST_CYCLE_P1 - 1
+				e["telegraph"] = {"skill": "harvest_strike", "target": player["pos"]}
+				_log("Harvest Priest raises his scythe — he is about to harvest! (Paper Figurine blocks it fully — or step beyond 2 tiles.)")
+		_update_hud()
+		board.queue_redraw()
+	elif autotest_mode == "screenshot-round-d-guardian":
+		# Ronde D: kontrak elite (stone_guardian_elite, S8) — Bos
+		# Guardian sedang telegraph TATAPAN MEMBATU (tile pemain merah
+		# + "!") + Boss HP bar + ★ BOSS di FOES. Brigand diparkir jauh.
+		save_state.data["sequence"] = 8
+		save_state.data["max_hp"] = 25
+		save_state.data["hp"] = 25
+		save_state.data["max_sp"] = 12
+		save_state.data["sp"] = 12
+		save_state.data["active_contract"] = "stone_guardian_elite"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		for e in enemies:
+			if str(e.get("type", "")) == "stone_guardian":
+				var los := Vector2i(-1, -1)
+				for t in _reachable_floor_tiles(player["pos"]):
+					if chebyshev(player["pos"], t) == 3 and _has_line_of_sight(t, player["pos"]):
+						los = t
+						break
+				if los.x >= 0:
+					e["pos"] = los
+				e["telegraph"] = {"skill": "petrify_gaze", "target": player["pos"]}
+				_log("The Stone Guardian's eyes burn red — it is about to petrify you! (Break line of sight.)")
+		_update_hud()
+		board.queue_redraw()
+	elif autotest_mode == "screenshot-round-d-forge":
+		# Ronde D: Forge — 1 Benih Panen SUDAH tersegel (dari
+		# characteristic boss) + 1 characteristic boss lagi di tangan
+		# (baris segel Benih Panen aktif) — bukti end-to-end boss →
+		# characteristic → Benih Panen.
+		save_state.add_gold(200)
+		var chd: Dictionary = save_state.data.get("characteristics", {})
+		chd["characteristic_harvest_priest"] = 1
+		save_state.data["characteristics"] = chd
+		_seal_artifact("characteristic_harvest_priest", "benih_panen")
+		var chd2: Dictionary = save_state.data.get("characteristics", {})
+		chd2["characteristic_harvest_priest"] = 1
+		save_state.data["characteristics"] = chd2
+		show_screen("forge")
 	elif autotest_mode == "screenshot-wounds":
 		# Fase 3: dungeon with wounds live — Leg Wounded (bleeding),
 		# Torso Severe, Arm Wounded; bandages + sedative in the ITEMS row.
@@ -11569,6 +11915,16 @@ func _take_screenshot() -> void:
 			sc.scroll_vertical = 100000
 		await get_tree().process_frame
 		await get_tree().process_frame
+	if autotest_mode == "screenshot-round-d-forge":
+		# Ronde D: scroll ke bawah setelah layout settle (pola
+		# screenshot-contracts) — baris segel Benih Panen + Benih
+		# Panen yang sudah tersegel ada di bawah; itulah yang
+		# diverifikasi shot ini.
+		var scf: ScrollContainer = screen_scrolls.get("forge", null)
+		if scf != null:
+			scf.scroll_vertical = 100000
+		await get_tree().process_frame
+		await get_tree().process_frame
 	var img := get_viewport().get_texture().get_image()
 	var path := "/tmp/lotm-shot.png"
 	if autotest_mode == "screenshot-title":
@@ -11653,6 +12009,12 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-ui-dungeon.png"
 	elif autotest_mode == "screenshot-round-c":
 		path = "/tmp/lotm-shot-round-c.png"
+	elif autotest_mode == "screenshot-round-d":
+		path = "/tmp/lotm-shot-round-d.png"
+	elif autotest_mode == "screenshot-round-d-guardian":
+		path = "/tmp/lotm-shot-round-d-guardian.png"
+	elif autotest_mode == "screenshot-round-d-forge":
+		path = "/tmp/lotm-shot-round-d-forge.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -11869,7 +12231,23 @@ func _autotest_round_a() -> void:
 	_take_contract("rat_nest")
 	start_game()
 	player["madness"] = 0
+	# Ronde D: dua sumber flake pre-existing di langkah ini (terbukti
+	# di base 5f6b0cb: gagal 2/6 run) — asersi TIDAK diubah, hanya setup:
+	# (a) bulan purnama (20%/ekspedisi) membuat Wraith kelaparan −1 HP
+	# di _start_player_turn setelah serangan (HP 10, bukan 11);
+	# (b) log_lines hanya menyimpan 5 entri terakhir — baris "Silver"
+	# terdorong keluar oleh log fase musuh (jumlah barisnya acak).
+	# Matikan bulan + sisakan hanya Wraith di papan supaya fase musuh
+	# hanya mencatat 1 baris dan "Silver" tetap dalam jendela log.
+	full_moon = false
 	var wraith = enemies[0]
+	enemies = [wraith]
+	# (c) serangan balasan Wraith bisa menggulung luka (30%) dan
+	# _apply_wound mencatat 1 baris log — cukup untuk mendorong
+	# "Silver" keluar dari jendela 5 entri. Matikan luka untuk
+	# langkah ini saja (fase musuh jalan sinkron di dalam
+	# _player_attack, jadi dikembalikan tepat sesudahnya).
+	wounds_enabled = false
 	wraith["type"] = "wraith"
 	wraith["name"] = "Wraith"
 	wraith["hp"] = 18
@@ -11881,6 +12259,7 @@ func _autotest_round_a() -> void:
 	# tanpa bonus damage (Spirit Vision +3 akan mengubah angka tes).
 	wraith["revealed_until"] = turn + 1
 	_player_attack(wraith)
+	wounds_enabled = true
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if int(wraith.get("hp", -1)) != 11:
@@ -12545,7 +12924,7 @@ func _autotest_round_b() -> void:
 	_execute_charm("charm_foulness", foe11c)
 	if int(foe11c.get("skip_next", -1)) != 1:
 		fails.append("(11) Foulness skip_next=%s (expected 1)" % str(foe11c.get("skip_next")))
-	var boss11 := {"type": "harvester", "name": "Harvester", "pos": Vector2i(5, 5), "hp": 24, "dmg": 6}
+	var boss11 := {"type": "harvester", "name": "Harvest Priest", "pos": Vector2i(5, 5), "hp": 26, "dmg": 5}
 	_execute_charm("charm_foulness", boss11)
 	# Foulness terakhir sudah terpakai — beri 1 lagi untuk tes boss.
 	save_state.add_item("poison_hemlock", 1)
@@ -13924,6 +14303,629 @@ func _autotest_dungeon_hud() -> void:
 		get_tree().quit(1)
 
 
+# --autotest-round-d (Ronde D: Boss, 8 Des 2026).
+# (a) stat boss: Harvest Priest 26/5, SP 14 regen 2, Beyonder, boss.
+# (b) daftar skill per fase (HP > 50% / < 50%); Panen Strike BUKAN
+#     di daftar — siklus harvest_timer.
+# (c) eksekusi tiap skill (telegraph manual + _enemy_act): Lilitan
+#     Duri (tepat tile vs meleset), Kawanan Serangga (−1 dmg giliran
+#     berikut + hangus), Hujan Penyembuh (api padam + tick hujan),
+#     Penyembuhan (cap), Jahitan Jiwa (tembus Figurine, TIDAK tembus
+#     Damage Transfer), Panen Strike (siklus 5/3, Figurine menahan
+#     penuh, meleset di luar jarak 2).
+# (d) drop boss: characteristic + 80 gold.
+# (e) arena 10 run S7 (win-rate > 50%) + end-to-end: menang -> save
+#     punya characteristic -> segel di Forge -> Benih Panen.
+# (f) Bos Guardian: _is_boss, Patung Hidup, skill tetap, drop Mata
+#     Gargoyle + 60 gold (biasa 15–20, tanpa mata), gate 8, kontrak
+#     elite spawn boss.
+# (g) kontrak "Hadapi Harvest Priest" (ID face_the_harvester tetap,
+#     gate 7, bisa diambil S7, tampil di kartu q7).
+# (h) migrasi save: snapshot lama (tanpa field boss) -> Harvest Priest
+#     (nama lama "The Harvester" -> "Harvest Priest", HP/dmg dipertahankan).
+# (i) Boss HP bar: terlihat bila ada boss, tersembunyi bila tidak.
+# (j) tanpa regresi: Rogue/Dying Magician tetap drop Magician
+#     Characteristic; boss TIDAK drop itu; resep S7 tetap memakainya.
+# (k) FOES: tag ★ BOSS.
+func _autotest_round_d() -> void:
+	var fails: Array[String] = []
+	seed(20261208)
+
+	# (a) Stat boss Harvest Priest.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var priest := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 3))
+	enemies = [priest]
+	phase = "player"
+	turn = 1
+	if str(priest.get("name", "")) != "Harvest Priest":
+		fails.append("(a) boss name=%s (expected Harvest Priest)" % str(priest.get("name")))
+	if int(priest.get("hp", -1)) != 26 or int(priest.get("max_hp", -1)) != 26:
+		fails.append("(a) boss HP=%s/%s (expected 26/26)" % [str(priest.get("hp")), str(priest.get("max_hp"))])
+	if int(priest.get("dmg", -1)) != 5:
+		fails.append("(a) boss dmg=%s (expected 5)" % str(priest.get("dmg")))
+	if int(priest.get("sp", -1)) != 14 or int(priest.get("max_sp", -1)) != 14 or int(priest.get("sp_regen", -1)) != 2:
+		fails.append("(a) boss SP=%s/%s regen=%s (expected 14/14/2)" % [str(priest.get("sp")), str(priest.get("max_sp")), str(priest.get("sp_regen"))])
+	if _enemy_kind(priest) != "beyonder":
+		fails.append("(a) boss kind=%s (expected beyonder)" % str(_enemy_kind(priest)))
+	if not bool(priest.get("boss", false)) or not _is_boss(priest):
+		fails.append("(a) boss flag=%s / _is_boss=%s (expected true/true)" % [str(priest.get("boss")), str(_is_boss(priest))])
+	if str(GameData.ITEMS["characteristic_harvest_priest"]["name"]) != "Harvest Priest Beyonder Characteristic":
+		fails.append("(a) characteristic item name changed")
+	if int(GameData.ITEMS["characteristic_harvest_priest"]["sell"]) != 150:
+		fails.append("(a) characteristic sell=%s (expected 150)" % str(GameData.ITEMS["characteristic_harvest_priest"]["sell"]))
+	if int(GameData.ITEMS["gargoyle_eyes"]["sell"]) != 30:
+		fails.append("(a) gargoyle_eyes sell=%s (expected 30)" % str(GameData.ITEMS["gargoyle_eyes"]["sell"]))
+
+	# (b) Daftar skill per fase.
+	priest["hp"] = 26
+	if _enemy_skill_list(priest) != ["thorn_bind", "swarm_bite", "healing_rain", "healing"]:
+		fails.append("(b) phase-1 skill list=%s" % str(_enemy_skill_list(priest)))
+	priest["hp"] = 12
+	if _enemy_skill_list(priest) != ["soul_suture", "healing", "thorn_bind", "swarm_bite", "healing_rain"]:
+		fails.append("(b) phase-2 skill list=%s" % str(_enemy_skill_list(priest)))
+	if _enemy_skill_list(priest).has("harvest_strike"):
+		fails.append("(b) harvest_strike must NOT be in the skill list (cycle-managed)")
+	priest["hp"] = 26
+
+	# (c1) Lilitan Duri — tepat di tile pemain: 3 dmg + root 1.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c1 := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c1["telegraph"] = {"skill": "thorn_bind", "target": player["pos"]}
+	enemies = [boss_c1]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c1)
+	if int(player.get("hp", -1)) != 27:
+		fails.append("(c1) Lilitan Duri HP=%s (expected 27)" % str(player.get("hp")))
+	if int(player.get("rooted", -1)) != 1 or str(player.get("rooted_by", "")) != "thorns":
+		fails.append("(c1) Lilitan Duri rooted=%s by=%s (expected 1/thorns)" % [str(player.get("rooted")), str(player.get("rooted_by"))])
+	# (c1b) Lilitan Duri — pemain sudah pindah dari tile sorot: meleset.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c1b := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c1b["telegraph"] = {"skill": "thorn_bind", "target": Vector2i(8, 4)}
+	enemies = [boss_c1b]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c1b)
+	if int(player.get("hp", -1)) != 30 or int(player.get("rooted", -1)) != 0:
+		fails.append("(c1b) Lilitan Duri off-tile HP=%s rooted=%s (expected 30/0)" % [str(player.get("hp")), str(player.get("rooted"))])
+
+	# (c2) Kawanan Serangga — 2 dmg + −1 dmg giliran berikut.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c2 := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c2["telegraph"] = {"skill": "swarm_bite", "target": player["pos"]}
+	enemies = [boss_c2]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c2)
+	if int(player.get("hp", -1)) != 28:
+		fails.append("(c2) Kawanan Serangga HP=%s (expected 28)" % str(player.get("hp")))
+	if int(player.get("dmg_debuff", -1)) != 1:
+		fails.append("(c2) Kawanan Serangga dmg_debuff=%s (expected 1)" % str(player.get("dmg_debuff")))
+	# Debuff memotong serangan berikut −1 lalu habis (belati vs brigand 8 HP).
+	# Baseline diukur DENGAN debuff dibersihkan dulu — gigitan di atas
+	# sudah memasang dmg_debuff=1, jadi serangan pertama tanpa clear
+	# akan ikut terpotong dan baseline-nya salah.
+	var brig_sw := _spawn_enemy("brigand", Vector2i(5, 5))
+	enemies = [brig_sw]
+	phase = "player"
+	player["dmg_debuff"] = 0
+	_player_attack(brig_sw)
+	var dmg1 := 8 - int(brig_sw.get("hp", 0))
+	brig_sw["hp"] = 8
+	phase = "player"
+	player["dmg_debuff"] = 1
+	_player_attack(brig_sw)
+	var dmg2 := 8 - int(brig_sw.get("hp", 0))
+	if dmg2 != maxi(dmg1 - 1, 1):
+		fails.append("(c2) swarm melee dmg2=%d (expected %d = dmg1 %d - 1)" % [dmg2, maxi(dmg1 - 1, 1), dmg1])
+	if int(player.get("dmg_debuff", -1)) != 0:
+		fails.append("(c2) swarm debuff not consumed after attack")
+	if not _status_log_has("clouds your aim"):
+		fails.append("(c2) no swarm-weakened log")
+	# Debuff hangus bila giliran berakhir tanpa menyerang.
+	player["dmg_debuff"] = 1
+	_end_player_turn()
+	if int(player.get("dmg_debuff", -1)) != 0:
+		fails.append("(c2) swarm debuff not expired at end of turn")
+
+	# (c3) Hujan Penyembuh — api padam + hujan 2 giliran (+2 HP/tick).
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c3 := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c3["hp"] = 20
+	boss_c3["telegraph"] = {"skill": "healing_rain", "target": boss_c3["pos"]}
+	enemies = [boss_c3]
+	flames = {Vector2i(5, 5): 2}
+	enemy_flames = {Vector2i(6, 6): {"turns": 2, "dmg": 2}}
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c3)
+	if int(boss_c3.get("rain_turns", -1)) != 2:
+		fails.append("(c3) Hujan rain_turns=%s (expected 2)" % str(boss_c3.get("rain_turns")))
+	if not flames.is_empty() or not enemy_flames.is_empty():
+		fails.append("(c3) Hujan did not douse all fire")
+	_start_player_turn()
+	if int(boss_c3.get("hp", -1)) != 22 or int(boss_c3.get("rain_turns", -1)) != 1:
+		fails.append("(c3) Hujan tick 1 HP=%s rain=%s (expected 22/1)" % [str(boss_c3.get("hp")), str(boss_c3.get("rain_turns"))])
+	_start_player_turn()
+	if int(boss_c3.get("hp", -1)) != 24 or int(boss_c3.get("rain_turns", -1)) != 0:
+		fails.append("(c3) Hujan tick 2 HP=%s rain=%s (expected 24/0)" % [str(boss_c3.get("hp")), str(boss_c3.get("rain_turns"))])
+	_start_player_turn()
+	if int(boss_c3.get("hp", -1)) != 24:
+		fails.append("(c3) Hujan tick 3 HP=%s (expected 24, rain over)" % str(boss_c3.get("hp")))
+
+	# (c4) Penyembuhan — heal 4, cap di max HP.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c4 := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c4["hp"] = 24
+	boss_c4["telegraph"] = {"skill": "healing", "target": boss_c4["pos"]}
+	enemies = [boss_c4]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c4)
+	if int(boss_c4.get("hp", -1)) != 26:
+		fails.append("(c4) Penyembuhan HP=%s (expected 26, capped from 24+4)" % str(boss_c4.get("hp")))
+
+	# (c5) Jahitan Jiwa — 3 dmg + Madness +4; tembus Figurine.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c5 := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c5["telegraph"] = {"skill": "soul_suture", "target": player["pos"]}
+	enemies = [boss_c5]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c5)
+	if int(player.get("hp", -1)) != 27 or int(player.get("madness", -1)) != 4:
+		fails.append("(c5) Jahitan Jiwa HP=%s Madness=%s (expected 27/4)" % [str(player.get("hp")), str(player.get("madness"))])
+	# Figurine TIDAK menahan serangan jiwa (boneka tak punya jiwa).
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	figurine_active = true
+	var boss_c5b := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c5b["telegraph"] = {"skill": "soul_suture", "target": player["pos"]}
+	enemies = [boss_c5b]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c5b)
+	if int(player.get("hp", -1)) != 27 or int(player.get("madness", -1)) != 4:
+		fails.append("(c5b) Jahitan Jiwa vs Figurine HP=%s Madness=%s (expected 27/4)" % [str(player.get("hp")), str(player.get("madness"))])
+	if not figurine_active:
+		fails.append("(c5b) soul attack consumed the Figurine (must pierce it)")
+	figurine_active = false
+	# Damage Transfer MENAHAN serangan jiwa fatal (sisa 1 HP).
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 2
+	player["madness"] = 0
+	damage_transfer_active = true
+	var boss_c5c := _spawn_enemy("harvester", Vector2i(5, 5))
+	boss_c5c["telegraph"] = {"skill": "soul_suture", "target": player["pos"]}
+	enemies = [boss_c5c]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c5c)
+	if int(player.get("hp", -1)) != 1 or int(player.get("madness", -1)) != 3:
+		fails.append("(c5c) Jahitan Jiwa vs DT HP=%s Madness=%s (expected 1/3)" % [str(player.get("hp")), str(player.get("madness"))])
+	if damage_transfer_active:
+		fails.append("(c5c) Damage Transfer not consumed by the soul attack")
+	damage_transfer_active = false
+
+	# (c6) Panen Strike — siklus fase 1 (TUNING ARENA: 5 giliran):
+	# telegraph giliran ke-4, mendarat giliran ke-5 (6 dmg + boss heal
+	# 4 + Madness +5). Giliran 2–3 boss menyerang melee biasa.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	player["sequence"] = 9  # Seer: tanpa Body Control dodge (25%) — melee deterministik (pola (a1) Ronde C)
+	var boss_c6 := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 2))
+	boss_c6["hp"] = 20
+	boss_c6["cd"] = {"thorn_bind": 99, "swarm_bite": 99, "healing_rain": 99, "healing": 99, "soul_suture": 99}
+	enemies = [boss_c6]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c6)
+	if int(boss_c6.get("harvest_timer", -1)) != 1:
+		fails.append("(c6) harvest timer after turn 1=%s (expected 1)" % str(boss_c6.get("harvest_timer")))
+	if not (boss_c6.get("telegraph", {}) as Dictionary).is_empty():
+		fails.append("(c6) harvest telegraphed on turn 1 (too early)")
+	_enemy_act(boss_c6)
+	if int(player.get("hp", -1)) != 25 or int(player.get("madness", -1)) != 3:
+		fails.append("(c6) turn-2 melee HP=%s Madness=%s (expected 25/3)" % [str(player.get("hp")), str(player.get("madness"))])
+	_enemy_act(boss_c6)
+	if int(player.get("hp", -1)) != 20 or int(player.get("madness", -1)) != 6:
+		fails.append("(c6) turn-3 melee HP=%s Madness=%s (expected 20/6)" % [str(player.get("hp")), str(player.get("madness"))])
+	if not (boss_c6.get("telegraph", {}) as Dictionary).is_empty():
+		fails.append("(c6) harvest telegraphed on turn 3 (too early, cycle is 5)")
+	_enemy_act(boss_c6)
+	if str((boss_c6.get("telegraph", {}) as Dictionary).get("skill", "")) != "harvest_strike":
+		fails.append("(c6) no harvest telegraph on turn 4 (telegraph=%s)" % str(boss_c6.get("telegraph")))
+	if not _status_log_has("raises his scythe"):
+		fails.append("(c6) no harvest telegraph log")
+	_enemy_act(boss_c6)
+	if int(player.get("hp", -1)) != 14:
+		fails.append("(c6) Panen Strike HP=%s (expected 14, 20-6)" % str(player.get("hp")))
+	if int(boss_c6.get("hp", -1)) != 24:
+		fails.append("(c6) Panen Strike boss HP=%s (expected 24, 20+4)" % str(boss_c6.get("hp")))
+	if int(player.get("madness", -1)) != 11:
+		fails.append("(c6) Panen Strike Madness=%s (expected 11, 6+5)" % str(player.get("madness")))
+	if int(boss_c6.get("harvest_timer", -1)) != 0:
+		fails.append("(c6) harvest timer not reset after strike (=%s)" % str(boss_c6.get("harvest_timer")))
+	# (c6b) Figurine menahan Panen Strike PENUH (tanpa heal/madness).
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	figurine_active = true
+	var boss_c6b := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 2))
+	boss_c6b["hp"] = 20
+	boss_c6b["harvest_timer"] = BOSS_HARVEST_CYCLE_P1 - 1
+	boss_c6b["cd"] = {"thorn_bind": 99, "swarm_bite": 99, "healing_rain": 99, "healing": 99, "soul_suture": 99}
+	enemies = [boss_c6b]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c6b)
+	if str((boss_c6b.get("telegraph", {}) as Dictionary).get("skill", "")) != "harvest_strike":
+		fails.append("(c6b) no harvest telegraph with timer preset (telegraph=%s)" % str(boss_c6b.get("telegraph")))
+	_enemy_act(boss_c6b)
+	if int(player.get("hp", -1)) != 30 or int(boss_c6b.get("hp", -1)) != 20 or int(player.get("madness", -1)) != 0:
+		fails.append("(c6b) Figurine vs Panen HP=%s boss=%s Madness=%s (expected 30/20/0)" % [str(player.get("hp")), str(boss_c6b.get("hp")), str(player.get("madness"))])
+	if figurine_active:
+		fails.append("(c6b) Figurine not consumed by Panen Strike")
+	if not _status_log_has("figurine"):
+		fails.append("(c6b) no figurine-block log for Panen Strike")
+	figurine_active = false
+	# (c6c) Keluar dari jarak 2 sebelum strike mendarat: meleset.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c6c := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 2))
+	boss_c6c["hp"] = 20
+	boss_c6c["harvest_timer"] = BOSS_HARVEST_CYCLE_P1 - 1
+	boss_c6c["cd"] = {"thorn_bind": 99, "swarm_bite": 99, "healing_rain": 99, "healing": 99, "soul_suture": 99}
+	enemies = [boss_c6c]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c6c)
+	var far_tile := _status_free_tile_at(boss_c6c["pos"], 5)
+	if far_tile.x < 0:
+		fails.append("(c6c) no free tile at distance 5 for the dodge test")
+	else:
+		player["pos"] = far_tile
+		_enemy_act(boss_c6c)
+		if int(player.get("hp", -1)) != 30 or int(boss_c6c.get("hp", -1)) != 20:
+			fails.append("(c6c) Panen Strike out-of-range HP=%s boss=%s (expected 30/20)" % [str(player.get("hp")), str(boss_c6c.get("hp"))])
+		if int(boss_c6c.get("harvest_timer", -1)) != 0:
+			fails.append("(c6c) harvest timer not reset after missed strike (=%s)" % str(boss_c6c.get("harvest_timer")))
+		if not _status_log_has("empty air"):
+			fails.append("(c6c) no miss log for out-of-range Panen Strike")
+	# (c6d) Siklus fase 2 (HP < 50%): telegraph giliran ke-2, mendarat ke-3.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var boss_c6d := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 2))
+	boss_c6d["hp"] = 12
+	boss_c6d["cd"] = {"thorn_bind": 99, "swarm_bite": 99, "healing_rain": 99, "healing": 99, "soul_suture": 99}
+	enemies = [boss_c6d]
+	phase = "player"
+	turn = 1
+	_enemy_act(boss_c6d)
+	_enemy_act(boss_c6d)
+	if str((boss_c6d.get("telegraph", {}) as Dictionary).get("skill", "")) != "harvest_strike":
+		fails.append("(c6d) phase-2 harvest telegraph not on turn 2 (telegraph=%s)" % str(boss_c6d.get("telegraph")))
+	_enemy_act(boss_c6d)
+	if int(player.get("hp", -1)) != 24 or int(boss_c6d.get("hp", -1)) != 16 or int(player.get("madness", -1)) != 5:
+		fails.append("(c6d) phase-2 Panen HP=%s boss=%s Madness=%s (expected 24/16/5)" % [str(player.get("hp")), str(boss_c6d.get("hp")), str(player.get("madness"))])
+
+	# (d) Drop boss: characteristic + 80 gold, tanpa Magician Characteristic.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	var boss_d := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 3))
+	enemies = [boss_d]
+	phase = "player"
+	turn = 1
+	loot_gold = 0
+	loot_items = {}
+	loot_characteristics = []
+	_kill_enemy(boss_d)
+	if not loot_characteristics.has("characteristic_harvest_priest"):
+		fails.append("(d) boss drop has no Harvest Priest Characteristic (loot=%s)" % str(loot_characteristics))
+	if loot_characteristics.has("characteristic_magician"):
+		fails.append("(d) boss still drops Magician Characteristic (must not)")
+	if loot_gold != BOSS_HARVEST_GOLD:
+		fails.append("(d) boss gold=%d (expected %d)" % [loot_gold, BOSS_HARVEST_GOLD])
+
+	# (e) Arena 10 run S7 vs boss + end-to-end Forge.
+	var wins := 0
+	var stuck_any := false
+	var e2e_done := false
+	for i in range(10):
+		var r: Dictionary = await _balance_s7_fight(["harvester", "wraith"], "face_the_harvester")
+		if bool(r.get("win", false)):
+			wins += 1
+			if not e2e_done:
+				e2e_done = true
+				var ch_e: Dictionary = save_state.data.get("characteristics", {})
+				if int(ch_e.get("characteristic_harvest_priest", 0)) < 1:
+					fails.append("(e) won arena but save has no Harvest Priest Characteristic (chars=%s)" % str(ch_e))
+				else:
+					save_state.add_gold(100)
+					_seal_artifact("characteristic_harvest_priest", "benih_panen")
+					var has_benih := false
+					var benih_grade := -1
+					for a in (save_state.data.get("artifacts", []) as Array):
+						if str((a as Dictionary).get("id", "")) == "benih_panen":
+							has_benih = true
+							benih_grade = int((a as Dictionary).get("grade", -1))
+					if not has_benih:
+						fails.append("(e) Benih Panen not sealed from boss characteristic (artifacts=%s)" % str(save_state.data.get("artifacts", [])))
+					elif benih_grade != 2:
+						fails.append("(e) Benih Panen grade=%d (expected 2)" % benih_grade)
+		if bool(r.get("stuck", false)):
+			stuck_any = true
+	if wins <= 5:
+		fails.append("(e) boss arena wins=%d/10 (expected > 5 as S7)" % wins)
+	if stuck_any:
+		fails.append("(e) boss arena got stuck in at least one run")
+
+	# (f) Bos Guardian.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	var guard_b := _spawn_enemy("stone_guardian", _status_free_tile_at(player["pos"], 3))
+	guard_b["boss"] = true
+	enemies = [guard_b]
+	phase = "player"
+	turn = 1
+	if not _is_boss(guard_b):
+		fails.append("(f) elite guardian _is_boss false")
+	if _enemy_skill_list(guard_b) != ["petrify_gaze"]:
+		fails.append("(f) guardian skill list=%s (expected [petrify_gaze])" % str(_enemy_skill_list(guard_b)))
+	_update_hud()
+	if not str(enemy_status.text).contains("★ BOSS"):
+		fails.append("(f) FOES has no ★ BOSS tag (text='%s')" % str(enemy_status.text))
+	if not boss_bar.visible or not str(boss_bar_label.text).contains("Stone Guardian"):
+		fails.append("(f) boss bar visible=%s label='%s' (expected true/Stone Guardian)" % [str(boss_bar.visible), str(boss_bar_label.text)])
+	# Patung Hidup: jauh 2 giliran -> +2 HP.
+	var guard_f := _spawn_enemy("stone_guardian", _status_free_tile_at(player["pos"], 5))
+	guard_f["boss"] = true
+	guard_f["hp"] = 20
+	enemies = [guard_f]
+	_enemy_act(guard_f)
+	_enemy_act(guard_f)
+	if int(guard_f.get("hp", -1)) != 22:
+		fails.append("(f) Patung Hidup HP=%s (expected 22 after 2 turns far)" % str(guard_f.get("hp")))
+	if int(guard_f.get("statue_turns", -1)) != 0:
+		fails.append("(f) statue_turns=%s after regen (expected 0)" % str(guard_f.get("statue_turns")))
+	# Patung Hidup: dekat -> tidak regen.
+	var guard_n := _spawn_enemy("stone_guardian", _status_free_tile_at(player["pos"], 2))
+	guard_n["boss"] = true
+	guard_n["hp"] = 20
+	enemies = [guard_n]
+	_enemy_act(guard_n)
+	_enemy_act(guard_n)
+	if int(guard_n.get("hp", -1)) != 20:
+		fails.append("(f) Patung Hidup healed while near (HP=%s)" % str(guard_n.get("hp")))
+	# Drop bos vs biasa.
+	loot_gold = 0
+	loot_items = {}
+	loot_characteristics = []
+	_kill_enemy(guard_b)
+	if int(loot_items.get("gargoyle_eyes", 0)) != 1:
+		fails.append("(f) boss guardian drop eyes=%s (expected 1)" % str(loot_items.get("gargoyle_eyes", 0)))
+	if loot_gold != BOSS_GUARDIAN_GOLD:
+		fails.append("(f) boss guardian gold=%d (expected %d)" % [loot_gold, BOSS_GUARDIAN_GOLD])
+	loot_gold = 0
+	loot_items = {}
+	loot_characteristics = []
+	var guard_nb := _spawn_enemy("stone_guardian", _status_free_tile_at(player["pos"], 3))
+	enemies = [guard_nb]
+	_kill_enemy(guard_nb)
+	if loot_items.has("gargoyle_eyes"):
+		fails.append("(f) normal guardian dropped Gargoyle Eyes (boss only)")
+	if loot_gold < 15 or loot_gold > 20:
+		fails.append("(f) normal guardian gold=%d (expected 15-20)" % loot_gold)
+	# Gate 8 + kontrak elite.
+	if _contract_gate_seq("stone_guardian_elite") != 8:
+		fails.append("(f) elite gate=%d (expected 8)" % _contract_gate_seq("stone_guardian_elite"))
+	if str(GameData.CONTRACTS["stone_guardian_elite"]["name"]) != "Bersihkan Penjaga Batu":
+		fails.append("(f) elite contract name=%s" % str(GameData.CONTRACTS["stone_guardian_elite"]["name"]))
+	if int(GameData.CONTRACTS["stone_guardian_elite"]["reward_gold"]) != 60:
+		fails.append("(f) elite reward=%s (expected 60)" % str(GameData.CONTRACTS["stone_guardian_elite"]["reward_gold"]))
+	save_state.data["sequence"] = 9
+	save_state.data["active_contract"] = ""
+	_take_contract("stone_guardian_elite")
+	if str(save_state.data.get("active_contract", "")) == "stone_guardian_elite":
+		fails.append("(f) S9 took the elite contract (gate 8 must block)")
+	save_state.data["sequence"] = 8
+	_take_contract("stone_guardian_elite")
+	if str(save_state.data.get("active_contract", "")) != "stone_guardian_elite":
+		fails.append("(f) S8 could not take the elite contract")
+	# start_game elite -> guardian boss di reruntuhan.
+	save_state.data["sequence"] = 8
+	save_state.data["active_contract"] = "stone_guardian_elite"
+	start_game()
+	var elite_boss := false
+	for e in enemies:
+		if str(e.get("type", "")) == "stone_guardian" and bool(e.get("boss", false)):
+			elite_boss = true
+	if not elite_boss:
+		fails.append("(f) elite start_game guardian not boss")
+
+	# (g) Kontrak "Hadapi Harvest Priest" (ID tetap face_the_harvester).
+	if not GameData.CONTRACTS.has("face_the_harvester"):
+		fails.append("(g) contract id face_the_harvester gone")
+	if str(GameData.CONTRACTS["face_the_harvester"]["name"]) != "Hadapi Harvest Priest":
+		fails.append("(g) contract name=%s (expected Hadapi Harvest Priest)" % str(GameData.CONTRACTS["face_the_harvester"]["name"]))
+	if _contract_gate_seq("face_the_harvester") != 7:
+		fails.append("(g) contract gate=%d (expected 7)" % _contract_gate_seq("face_the_harvester"))
+	var st_g: Dictionary = save_state.data.get("story", {})
+	st_g["quest"] = "q7"
+	save_state.data["story"] = st_g
+	save_state.data["sequence"] = 7
+	save_state.data["active_contract"] = ""
+	_refresh_contracts()
+	if not _contracts_shows("Hadapi Harvest Priest"):
+		fails.append("(g) Q7 card 'Hadapi Harvest Priest' not shown")
+	_take_contract("face_the_harvester")
+	if str(save_state.data.get("active_contract", "")) != "face_the_harvester":
+		fails.append("(g) S7 could not take face_the_harvester")
+
+	# (h) Migrasi save: snapshot lama (tanpa field boss) -> Harvest Priest.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	player["madness"] = 0
+	player["dmg_debuff"] = 1
+	var boss_m := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 3))
+	boss_m["rain_turns"] = 1
+	boss_m["harvest_timer"] = 2
+	boss_m["hp"] = 18
+	enemies = [boss_m]
+	phase = "player"
+	turn = 1
+	var snap_h := _build_suspend_snapshot()
+	for e_old in (snap_h["enemies"] as Array):
+		var ed: Dictionary = e_old
+		ed["name"] = "The Harvester"
+		for k in ["boss", "rain_turns", "harvest_timer", "statue_turns"]:
+			ed.erase(k)
+	var pd_h: Dictionary = snap_h["player"]
+	pd_h.erase("dmg_debuff")
+	if not _restore_suspend_snapshot(snap_h):
+		fails.append("(h) old boss snapshot failed to restore")
+	elif enemies.is_empty():
+		fails.append("(h) old boss snapshot restored 0 enemies")
+	else:
+		var rb: Dictionary = enemies[0]
+		if str(rb.get("name", "")) != "Harvest Priest":
+			fails.append("(h) restored boss name=%s (expected Harvest Priest)" % str(rb.get("name")))
+		if str(rb.get("type", "")) != "harvester":
+			fails.append("(h) restored boss type=%s" % str(rb.get("type")))
+		if int(rb.get("hp", -1)) != 18:
+			fails.append("(h) restored boss HP=%s (expected 18, preserved)" % str(rb.get("hp")))
+		if int(rb.get("dmg", -1)) != 5:
+			fails.append("(h) restored boss dmg=%s (expected 5)" % str(rb.get("dmg")))
+		if not bool(rb.get("boss", false)):
+			fails.append("(h) restored boss flag false (expected true)")
+		if int(rb.get("rain_turns", -1)) != 0 or int(rb.get("harvest_timer", -1)) != 0:
+			fails.append("(h) restored boss rain/harvest=%s/%s (expected 0/0 backfill)" % [str(rb.get("rain_turns")), str(rb.get("harvest_timer"))])
+		if int(player.get("dmg_debuff", -1)) != 0:
+			fails.append("(h) restored player dmg_debuff=%s (expected 0 backfill)" % str(player.get("dmg_debuff")))
+
+	# (i) Boss HP bar: tersembunyi tanpa boss, terlihat dengan boss.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	_update_hud()
+	if boss_bar.visible:
+		fails.append("(i) boss bar visible with no boss")
+	var priest_i := _spawn_enemy("harvester", _status_free_tile_at(player["pos"], 3))
+	enemies = [priest_i]
+	_update_hud()
+	if not boss_bar.visible:
+		fails.append("(i) boss bar hidden with boss present")
+	if not str(boss_bar_label.text).contains("Harvest Priest") or not str(boss_bar_label.text).contains("26/26"):
+		fails.append("(i) boss bar label='%s' (expected Harvest Priest 26/26)" % str(boss_bar_label.text))
+	if int(boss_bar.value) != 100:
+		fails.append("(i) boss bar value=%s (expected 100)" % str(boss_bar.value))
+	enemies = []
+	_update_hud()
+	if boss_bar.visible:
+		fails.append("(i) boss bar still visible after boss gone")
+
+	# (j) Tanpa regresi: Rogue/Dying Magician tetap drop Magician
+	# Characteristic; resep S7 tetap memakainya.
+	_status_setup_s7()
+	wounds_enabled = false
+	full_moon = false
+	player["pos"] = Vector2i(5, 4)
+	player["hp"] = 30
+	var rogue_j := _spawn_enemy("beyonder_liar_s7", _status_free_tile_at(player["pos"], 3))
+	enemies = [rogue_j]
+	phase = "player"
+	turn = 1
+	loot_gold = 0
+	loot_items = {}
+	loot_characteristics = []
+	_kill_enemy(rogue_j)
+	if not loot_characteristics.has("characteristic_magician"):
+		fails.append("(j) Rogue Magician no longer drops Magician Characteristic")
+	var dying_j := _spawn_enemy("beyonder_magician", _status_free_tile_at(player["pos"], 3))
+	enemies = [dying_j]
+	loot_characteristics = []
+	_kill_enemy(dying_j)
+	if not loot_characteristics.has("characteristic_magician"):
+		fails.append("(j) Dying Magician no longer drops Magician Characteristic")
+	if not str(GameData.RECIPES["potion_s7"]).contains("characteristic_magician"):
+		fails.append("(j) S7 recipe no longer uses Magician Characteristic")
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-round-d: PASS - Harvest Priest 26/5 SP 14/2 Beyonder boss; skill lists phase 1/2 (harvest_strike cycle-managed); Lilitan Duri hit/miss by tile, Kawanan Serangga -1 dmg next turn + expiry, Hujan Penyembuh douses fire + 2 HP x2 ticks, Penyembuhan 4 capped, Jahitan Jiwa 3 dmg +4 Madness (pierces Figurine, not Damage Transfer), Panen Strike cycle 5/3 (Figurine blocks fully, out-of-range misses); drop characteristic + 80 gold; arena 10 runs wins=%d/10 (> 50%%) + win -> characteristic -> Forge Benih Panen Grade 2; Bos Guardian (Patung Hidup +2 after 2 turns far, eyes + 60 gold, gate 8, elite contract); contract 'Hadapi Harvest Priest' (id face_the_harvester, gate 7); old-snapshot migration to Harvest Priest; boss HP bar show/hide; FOES ★ BOSS; Rogue/Dying Magician still drop Magician Characteristic." % wins)
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-round-d: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
 func _run_autotest() -> void:
 	if autotest_mode == "autotest-story":
 		await _autotest_story()
@@ -13975,6 +14977,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-round-c":
 		await _autotest_round_c()
+		return
+
+	if autotest_mode == "autotest-round-d":
+		await _autotest_round_d()
 		return
 
 	if autotest_mode == "autotest-save-migration":
@@ -14989,13 +15995,13 @@ func _autotest_balance() -> void:
 		total_f += 10
 		lines.append("  %-18s avg wounds/fight %5.2f" % [etype, float(w_sum) / 10.0])
 	lines.append("  OVERALL avg wounds/fight: %.2f (target: a normal dungeon leaves 0-2 wounds)" % (float(total_w) / float(total_f)))
-	# --- Fase 4: S7 arena variant — scripted Magician vs Q6 mix + Harvester ---
+	# --- Fase 4: S7 arena variant — scripted Magician vs Q6 mix + Harvest Priest ---
 	# Pass/fail = winnability (bukan target HP): 0/10 menang = finale
 	# tidak bisa dimenangkan pemain scripted -> FAIL. Angka dilaporkan apa adanya.
 	lines.append("S7 ARENA — scripted S7 player (Air Bullet + Substitute + Damage Transfer + Illusion lure), 10 runs each:")
 	var s7_mixes: Array = [
 		["Q6 mix (Guardian 30 + Rogue Magician 24 = 54 HP)", ["stone_guardian", "beyonder_liar_s7"], "descend_backlund_ruins"],
-		["Q7 Harvester (Harvester 24 + Wraith 18 = 42 HP)", ["harvester", "wraith"], "face_the_harvester"],
+		["Q7 Harvest Priest (Harvest Priest 26 + Wraith 18 = 44 HP)", ["harvester", "wraith"], "face_the_harvester"],
 	]
 	for mix in s7_mixes:
 		var wins7 := 0
@@ -18245,6 +19251,14 @@ func _autotest_projectiles() -> void:
 			# on the wound roll (30% x 40% torso). The slash + damage
 			# are what this step proves, not the wound system.
 			wounds_enabled = false
+			# Ronde D: Lempar Pasir (20% telegraph) juga membuat langkah
+			# ini flake — brigand yang men-telegraph tidak menyerang
+			# melee (tanpa damage/slash). Cooldown-kan skillnya supaya
+			# ia menyerang melee secara deterministik, seperti yang
+			# diklaim komentar di atas ("no Body Control dodge, so the
+			# hit is deterministic"). Asersi TIDAK diubah; hanya setup.
+			# Terbukti pre-existing: di base 5f6b0cb gagal 3/5 run.
+			brig["cd"] = {"sand_throw": 99}
 			var sl4: int = board.slashes_spawned
 			var php: int = int(player["hp"])
 			_enemy_act(brig)
@@ -18714,7 +19728,7 @@ func _balance_s7_fight(types: Array, contract_id: String) -> Dictionary:
 	save_state.add_item("sedative", 4)
 	save_state.data["active_contract"] = contract_id
 	start_game()
-	popup_panel.visible = false  # dismiss the Harvester pre-fight popup
+	popup_panel.visible = false  # dismiss the Harvest Priest pre-fight popup
 	enemies = []
 	for i in range(types.size()):
 		var lt: Dictionary = GameData.ENEMY_TYPES[types[i]]
@@ -19013,7 +20027,7 @@ func _autotest_story() -> void:
 		fails.append("(6) Q6 card missing at q6")
 	elif not b6.disabled:
 		fails.append("(6) Q6 TAKE button enabled below S7")
-	if _contracts_shows("Face the Harvester"):
+	if _contracts_shows("Hadapi Harvest Priest"):
 		fails.append("(6) Q7 card visible at q6 (expected hidden until q7)")
 	# (7) Surrender: 2x Seer + 1x Clown di tangan; S9 -> Seer dulu.
 	var ch: Dictionary = save_state.data.get("characteristics", {})
@@ -19137,7 +20151,7 @@ func _autotest_ending() -> void:
 		fails.append("(1) face_the_harvester could not be taken at S7")
 	else:
 		start_game()
-		popup_panel.visible = false  # dismiss the Harvester pre-fight popup
+		popup_panel.visible = false  # dismiss the Harvest Priest pre-fight popup
 		var res: Dictionary = await _s7_play_current_dungeon()
 		if not bool(res.get("won", false)):
 			fails.append("(1) Q7 not winnable by the scripted S7 player (stuck=%s, hp=%d)" % [

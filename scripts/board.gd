@@ -249,7 +249,7 @@ const SLASH_COLORS := {
 	"lavos_squid": Color(0.25, 0.75, 0.80),     # tentakel teal
 	"rat": Color(0.65, 0.48, 0.30),             # gigitan cokelat
 	"stone_guardian": Color(0.70, 0.70, 0.75),  # hantaman batu abu-abu
-	"harvester": Color(0.55, 0.30, 0.75),       # sabit ungu gelap
+	"harvester": Color(0.30, 0.50, 0.30),       # sabit hijau panen (Harvest Priest)
 	"hornacis_goat": Color(0.75, 0.55, 0.30),   # tandukan cokelat
 	"mist_treant": Color(0.45, 0.60, 0.35),     # akar hijau zaitun
 	"dark_panther": Color(0.35, 0.30, 0.45),    # cakar ungu gelap
@@ -596,9 +596,10 @@ func _draw_units() -> void:
 				body = Color(0.5, 0.5, 0.55)
 				letter = "G"
 			elif etype == "harvester":
-				# Fase 4: dark purple — satu-satunya musuh dengan warna ini.
-				body = Color(0.45, 0.25, 0.65)
-				letter = "H"
+				# Ronde D: Harvest Priest — hijau panen, huruf "P".
+				# (Sprite asli: jubah hijau-emas + sabit hitam.)
+				body = Color(0.32, 0.48, 0.30)
+				letter = "P"
 			elif etype == "hornacis_goat":
 				body = Color(0.55, 0.40, 0.25)
 				letter = "K"

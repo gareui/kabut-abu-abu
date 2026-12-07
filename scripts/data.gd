@@ -100,6 +100,10 @@ const ITEMS := {
 	# jalur segelnya (Benih Panen); boss drop-nya BUKAN bagian ronde ini.
 	"characteristic_harvest_priest": {"name": "Harvest Priest Beyonder Characteristic", "desc": "Condensed from a fallen Harvest Priest (Mother S7). Seal it into the Benih Panen artifact — or sell it for 150 gold.",
 		"buy": 0, "sell": 150},
+	# Ronde D (§6.2): Mata Gargoyle — drop Bos Monster Stone Guardian
+	# (kontrak elite). v1: bahan ritual/charm (ekspansi); jual 30 gold.
+	"gargoyle_eyes": {"name": "Gargoyle Eyes", "desc": "A pair of gargoyle eyes — a ritual ingredient (for a later expansion; for now, sell them).",
+		"buy": 0, "sell": 30},
 	# --- Hasil brew (tidak dijual di toko) ---
 	"potion_s9": {"name": "Seer Potion (S9)", "desc": "Sequence 9 Seer Pathway potion. Drink to become a Seer.",
 		"buy": 0, "sell": 0},
@@ -375,13 +379,26 @@ const CONTRACTS := {
 		"story": "q6",
 	},
 	"face_the_harvester": {
-		"name": "Face the Harvester",
-		"desc": "The wild Magician who gathers characteristics the way other men gather coin. A fair fight — Magician against Magician. End it. (Story — Act 3)",
+		"name": "Hadapi Harvest Priest",
+		"desc": "A wild Harvest Priest of the Mother pathway gathers Beyonder characteristics the way other men gather coin — for a ritual no church would bless. He is Sequence 7, like you, but he heals, he roots, and his scythe harvests. End it. (Story — Act 3)",
 		"reward_gold": 120,
 		"reward_items": {},
 		"dungeon": "backlund_ruins",
 		"enemies": ["harvester", "wraith"],
 		"story": "q7",
+	},
+	# Ronde D (DESIGN §6.2): kontrak elite Bos Monster — Stone Guardian
+	# sebagai Six-Winged Gargoyle (Bos Monster, bukan guardian biasa).
+	# Butuh Sequence 8+ (gate di _contract_gate_seq); guardian di sini
+	# adalah BOSS (boss=true di start_game): "Patung Hidup" + drop Mata
+	# Gargoyle. Guardian biasa (rat_infestation) TIDAK berubah.
+	"stone_guardian_elite": {
+		"name": "Bersihkan Penjaga Batu",
+		"desc": "Nighthawks: a Stone Guardian stirs beneath the ruins — older and meaner than the ones in the rat nests. It sleeps like a statue and wakes hungry. Only a Clown or better should take this. For Sequence 8+.",
+		"reward_gold": 60,
+		"reward_items": {},
+		"dungeon": "reruntuhan",
+		"enemies": ["stone_guardian", "brigand", "brigand"],
 	},
 	# Ronde C (DESIGN §4.2): perburuan 3 musuh baru di Backlund Ruins —
 	# Kambing Hornacis (bahan utama S8), Mist Treant + Dark Panther
@@ -708,14 +725,20 @@ const ENEMY_TYPES := {
 		"drops": {},
 		"desc": "An ancient stone guardian. Slow but hits hard — moves every other enemy turn. Falls → 15–20 gold.",
 	},
-	# Fase 4: The Harvester (§2.5 desain) — stat SALINAN Rogue Magician,
-	# bukan stat baru. Magician liar, Sequence 7 = Sequence pemain:
-	# duel adil, bukan Beyonder terluka/sekarat.
+	# Ronde D (DESIGN §6.1 — Keputusan 9 DIPUTUSKAN): Harvest Priest,
+	# Bos Beyonder Mother S7 — PENGGANTI Harvester (Fool S7). HP 26 /
+	# dmg dasar 5 (sabit) / SP 14 regen +2. Skill kanon Mother yang
+	# diterjemahkan + dilemahkan ada di ENEMY_SKILLS (semua ditelegraph
+	# 1 giliran). Drop: Harvest Priest Characteristic + 80 gold (lihat
+	# _grant_loot). Magician Characteristic untuk potion S7 TETAP dari
+	# Rogue Magician / Dying Magician — boss TIDAK lagi sumbernya.
+	# Nama "Harvester" pensiun; ID internal musuh ("harvester") dan
+	# kontrak ("face_the_harvester") TIDAK berubah (keamanan save).
 	"harvester": {
-		"name": "The Harvester", "hp": 24, "dmg": 6, "slow": false,
+		"name": "Harvest Priest", "hp": 26, "dmg": 5, "slow": false,
 		"kind": "beyonder",
-		"drops": {"characteristic_magician": 1},
-		"desc": "A wild Magician who gathers Beyonder Characteristics the way other men gather coin — to force an advancement the church would never grant him. He is your own Sequence, and he is not wounded, not dying. This one is a fair fight.",
+		"drops": {"characteristic_harvest_priest": 1},
+		"desc": "A wild Harvest Priest (Mother S7) — a priest of the harvest who reaps Beyonder characteristics for a ritual no church would bless. He heals, he roots, and his black scythe harvests. Falls → 1 Harvest Priest Beyonder Characteristic + 80 gold.",
 	},
 	# Ronde C (DESIGN §4.2): 3 musuh baru — bahan utama potion S8/S7.
 	# Kambing Hornacis (Binatang, HP 10/dmg 3): drop Kristal Tanduk
@@ -809,6 +832,33 @@ const ENEMY_SKILLS := {
 	"shadow_pounce": {"name": "Terjangan Bayangan", "chance": 0.30, "cooldown": 3, "sp_cost": 0,
 		"range": 3, "icon": "🐾", "once": false,
 		"desc": "The panther leaps up to 3 tiles: 4 damage. It does not dodge while telegraphing."},
+	# Ronde D (DESIGN §6.1): skill kanon Mother S7 Harvest Priest —
+	# SEMUA dilemahkan + selalu ditelegraph 1 giliran (§5.1). Fase:
+	# HP > 50% = thorn_bind + swarm_bite + healing_rain (+ healing);
+	# HP < 50% = + soul_suture + Panen Strike tiap 3 giliran +
+	# healing lebih sering (lihat _enemy_skill_list). harvest_strike
+	# TIDAK ada di _enemy_skill_list — siklusnya diatur harvest_timer
+	# di _enemy_act/_enemy_try_telegraph (telegraph 1 giliran sebelum
+	# giliran ke-4 / ke-3); entri di sini supaya FOES menampilkan
+	# namanya saat ditelegraph + _enemy_execute_telegraph mengenalinya.
+	"thorn_bind": {"name": "Lilitan Duri", "chance": 1.0, "cooldown": 3, "sp_cost": 3,
+		"range": 3, "icon": "!", "once": false,
+		"desc": "Thorns snare your tile (range 3): 3 damage + you cannot move for 1 turn. Step off the marked tile to avoid it."},
+	"swarm_bite": {"name": "Kawanan Serangga", "chance": 1.0, "cooldown": 2, "sp_cost": 2,
+		"range": 3, "icon": "!", "once": false,
+		"desc": "A swarm bites: 2 damage + your attacks deal −1 damage on your next turn."},
+	"healing_rain": {"name": "Hujan Penyembuh", "chance": 1.0, "cooldown": 4, "sp_cost": 4,
+		"range": 99, "icon": "!", "once": false,
+		"desc": "Rain for 2 turns: the boss heals 3 HP/turn, and every fire tile goes out."},
+	"healing": {"name": "Penyembuhan", "chance": 1.0, "cooldown": 4, "sp_cost": 3,
+		"range": 99, "icon": "!", "once": false,
+		"desc": "Green light gathers — the boss heals 6 HP."},
+	"soul_suture": {"name": "Jahitan Jiwa", "chance": 1.0, "cooldown": 4, "sp_cost": 4,
+		"range": 3, "icon": "!", "once": false,
+		"desc": "A soul-stitch: 3 damage + Madness +4. Pierces the Paper Figurine (a soul attack) — Damage Transfer still stops it."},
+	"harvest_strike": {"name": "Panen Strike", "chance": 1.0, "cooldown": 0, "sp_cost": 0,
+		"range": 2, "icon": "!", "once": false,
+		"desc": "The scythe harvests: 6 damage + the boss heals 4 HP + Madness +5. Paper Figurine blocks it fully — or step beyond 2 tiles."},
 }
 
 

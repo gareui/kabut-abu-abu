@@ -500,6 +500,122 @@ disorot merah). Boss (§6) dan hit-pause/gating (Ronde E) TIDAK disentuh.
   overlap/teks terpotong. Rasa visual di HP Klein TIDAK terverifikasi
   headless.
 
+## Ronde D — Boss: Harvest Priest + Bos Guardian (8 Dec 2026, tag `round-d`)
+
+Dokumen otoritas: `../redesign-manusia-biasa/DESIGN.md` §6, §8
+(Keputusan 9 DIPUTUSKAN: Harvest Priest Mother S7).
+
+- **Harvest Priest, Bos Beyonder Mother S7 (pengganti Harvester):**
+  HP 26 / dmg dasar 5 (sabit) / SP 14 regen +2. Skill kanon Mother
+  yang diterjemahkan + dilemahkan, SEMUA ditelegraph 1 giliran
+  (pola Ronde C: "!" + sorot tile + log) dengan cooldown + biaya SP:
+  Lilitan Duri (3 dmg + root 1 giliran, jarak 3, cd 3, 3 SP —
+  hanya menjerat TILE yang disorot, pemain yang pindah lolos);
+  Kawanan Serangga (2 dmg + pemain −1 dmg di giliran berikut, cd 2,
+  2 SP — berlaku untuk serangan langsung: senjata, Paper Dagger,
+  Air Bullet; hangus bila giliran berakhir tanpa menyerang);
+  Hujan Penyembuh (hujan 2 giliran: boss heal + semua api tile
+  padam, cd 4, 4 SP — counter langsung Flame Controlling);
+  Penyembuhan (heal instan, cd 4, 3 SP — tidak ditelegraph bila HP
+  sudah penuh); Jahitan Jiwa (3 dmg + Madness +4, menembus Paper
+  Figurine tapi TIDAK menembus Damage Transfer, cd 4, 4 SP — aturan
+  yang sama seperti Serangan Jiwa Wraith); Panen Strike (jurus khas:
+  6 dmg + boss heal 4 + Madness +5, telegraph 1 giliran sebelumnya
+  dengan teks "Harvest Priest mengangkat sabitnya — ia akan
+  memanen!" + tile pemain disorot; counter: Paper Figurine menahan
+  penuh / keluar dari jarak 2 / bunuh dulu). Fase: HP > 50% =
+  Lilitan + Kawanan + Hujan (+ Penyembuhan); HP < 50% = tambah
+  Jahitan Jiwa + Panen Strike lebih sering + Penyembuhan naik
+  prioritas. Drop: Harvest Priest Characteristic ×1 + 80 gold.
+  Characteristic itu bisa disegel jadi Benih Panen di Forge
+  (mengaktifkan sumber yang menunggu sejak Ronde B) atau dijual
+  150 gold. Magician Characteristic untuk potion S7 TETAP dari
+  Rogue Magician / Dying Magician — boss TIDAK lagi sumbernya.
+- **Kontrak:** tampil sebagai "Hadapi Harvest Priest"; ID internal
+  kontrak `face_the_harvester` TIDAK BERUBAH (keamanan save).
+  Teks cerita diperbarui (q7, baris Dunn, epilog A, baris pre-fight
+  "THE HARVEST PRIEST") — ID internal musuh `"harvester"` juga
+  tetap; hanya nama tampilannya yang pensiun.
+- **Stone Guardian → Bos Monster (Six-Winged Gargoyle):** HP 30
+  tetap, dmg 4, semua trait §4.2 (Kulit Batu, Tatapan Membatu,
+  kebal Racun/Bleed, kebal Ilusi); tambahan "Patung Hidup": bila
+  tidak ada pemain dalam radius 3 tile selama 2 giliran, regen
+  2 HP. Kontrak elite baru "Bersihkan Penjaga Batu" (gate
+  Sequence 8, reward 60 gold, dungeon reruntuhan); drop 1 pasang
+  Mata Gargoyle (v1: jual 30 gold — bahan ritual untuk ekspansi
+  nanti) + 60 gold. Guardian biasa tetap 15–20 gold, tanpa mata.
+- **Boss HP bar + presentasi:** bar merah + label "★ BOSS · Nama ·
+  HP/max" + tag "★ BOSS" di panel FOES. Penempatan bar: strip di
+  atas papan, tepat di bawah divider header — BUKAN di baris header
+  (judul + badge TESTER + Fullscreen + Turn sudah memenuhi header;
+  percobaan pertama menimpa teks judul — tertangkap di screenshot
+  dan dipindah). Strip hanya menutupi baris dinding atas papan
+  (obor hanya di tile lantai, musuh/pemain tidak pernah spawn di
+  sana). Label PARCHMENT terang — BLOOD_TEXT gelap tidak terbaca
+  di atas bar merah + dinding gelap (juga tertangkap di screenshot).
+- **Visual baru:** sprite Harvest Priest digambar LANGSUNG di kanvas
+  20×28 (`sprites/_staging/draw_round_d_priest.py`, palet Frenk,
+  audit PASS — menggantikan `sprites/enemy/harvester_idle.png` di
+  tempat yang sama, `.import` lama tetap valid) + `.import`
+  di-generate ulang via editor headless (`.gitignore` TIDAK diubah):
+  pendeta berjubah hijau-emas + sabit panen hitam. Warna fallback
+  huruf/slash Harvester di `board.gd` diubah ungu → hijau panen.
+- **Save kompatibel:** save/suspend lama tetap termuat; Harvester
+  lama di save berjalan menjadi Harvest Priest (nama baru dari
+  `_spawn_enemy`; `_enemy_backfill` juga mengganti nama lama "The
+  Harvester" bila ditemui); kontrak `face_the_harvester` yang sudah
+  selesai/berjalan tidak rusak; field boss baru (`boss`,
+  `rain_turns`, `harvest_timer`, `statue_turns`, `dmg_debuff`
+  pemain) ikut snapshot suspend + backfill 0 untuk snapshot lama.
+- **TUNING ARENA (menyimpang dari angka §6.1 — angka desain memang
+  untuk di-tune lewat arena):** dengan angka §6.1 apa adanya
+  (Panen tiap 4 giliran, Hujan +3/giliran, Penyembuhan 6), arena
+  boss S7 hanya menang 4/10 di stream `autotest-balance`
+  (8/10 di stream `autotest-round-d`) — sustain boss terlalu besar
+  (total heal efektif melebihi HP boss sendiri). Diturunkan:
+  Panen Strike fase 1 tiap 4 → **5 giliran** (fase 2 tetap 3),
+  Hujan Penyembuh +3 → **+2 HP/giliran**, Penyembuhan 6 → **4 HP**.
+  HP 26, dmg Panen 6, dan heal Panen 4 TIDAK diubah — jurus khas
+  tetap menakutkan. Hasil setelah tuning: arena boss 10/10 di
+  LIMA stream independen (4 seed `autotest-round-d` + mix Q7
+  `autotest-balance`: rata-rata 16,2 giliran, sisa HP rata-rata
+  9,3/30 — menang, tapi tidak gratis). Skill pemain TIDAK pernah
+  di-nerf (prinsip lama). Rasa boss di HP Klein tetap belum
+  terverifikasi headless — playtest-nya yang menentukan.
+- **Quirk pre-existing yang TIDAK diperbaiki (di luar cakupan,
+  sama seperti Ronde C):** regen SP di `_start_player_turn`
+  di-cap `PLAYER_MAX_SP` = 10, bukan `max_sp` pemain.
+- **Flake pre-existing yang ditemukan & diperbaiki ronde ini
+  (setup tes SAJA — asersi TIDAK diubah, TIDAK dilonggarkan):**
+  - `autotest-projectiles` (4): Lempar Pasir Brigand (20%
+    telegraph) membuat brigand men-telegraph alih-alih menyerang
+    melee — tesnya tidak memakai seed, jadi gagal ~20% run.
+    Terbukti di base `5f6b0cb`: gagal 3/5 run. Perbaikan: skill
+    brigand di-cooldown-kan di setup (pola yang sama dipakai
+    `autotest-round-d` untuk siklus Panen) — kini PASS 6/6.
+  - `autotest-round-a` (7): dua sumber — (a) bulan purnama
+    (20%/ekspedisi) membuat Wraith kelaparan −1 HP setelah
+    serangan (HP 10, bukan 11); (b) `log_lines` hanya menyimpan
+    5 entri terakhir — baris "Silver" terdorong keluar oleh log
+    fase musuh (termasuk 1 baris bila serangan balasan menggulung
+    luka, 30%). Terbukti di base `5f6b0cb`: gagal 2/6 run.
+    Perbaikan: `full_moon = false` + hanya Wraith di papan +
+    `wounds_enabled = false` selama langkah itu (dikembalikan
+    tepat sesudah serangan) — kini PASS 8/8.
+- **Verification:** check-only 0 error semua script (main/board/data/
+  state/story/dialogue/ui_theme); **39/39 autotest PASS** (sweep
+  penuh, termasuk `--autotest-round-d` baru + kedua flake di atas);
+  screenshot Xvfb 1280×720 dibaca langsung: `screenshot-round-d`
+  (Harvest Priest telegraph Panen Strike: "!" + tile merah pemain +
+  bar HP boss + ★ BOSS di FOES + cold spot Wraith), `screenshot-
+  round-d-guardian` (Bos Guardian telegraph Tatapan Membatu + bar
+  HP boss + ★ BOSS di FOES), `screenshot-round-d-forge` (Forge:
+  baris segel "Harvest Priest Beyonder Characteristic x1 →
+  Benih Panen (Grade 2)" + "Only from the Harvest Priest boss
+  (Round D)" + 1 Benih Panen sudah tersegel "2-657 (Grade 2)") —
+  tanpa overlap/teks terpotong. Rasa boss di HP Klein TIDAK
+  terverifikasi headless.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"
@@ -513,7 +629,7 @@ disorot merah). Boss (§6) dan hit-pause/gating (Ronde E) TIDAK disentuh.
   contract (60 gold + characteristic). Q5: talk to Dunn + Mara (Act
   3). Q6: Descend to the Backlund Ruins — Stone Guardian + Rogue
   Magician (100 gold + characteristic; Magician S7 required). Q7:
-  Face the Harvester — Harvester + Wraith (120 gold, no items). Story
+  Hadapi Harvest Priest — Harvest Priest + Wraith (120 gold, no items). Story
   contracts only appear on the board when their quest is active, and
   the S7 gate blocks Q6/Q7 below Magician. Ignoring the story changes
   nothing — the progression autotest still runs S9→S8→S7 with the
@@ -1502,6 +1618,11 @@ $GODOT --headless --path . -- --autotest-status-effects
 $GODOT --headless --path . -- --autotest-title-menu
 $GODOT --headless --path . -- --autotest-admin
 $GODOT --headless --path . -- --autotest-battle-walk
+$GODOT --headless --path . -- --autotest-round-a
+$GODOT --headless --path . -- --autotest-round-b
+$GODOT --headless --path . -- --autotest-round-c
+$GODOT --headless --path . -- --autotest-round-d
+$GODOT --headless --path . -- --autotest-save-migration
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-village-walk
@@ -1528,6 +1649,10 @@ $GODOT --headless --path . -- --autotest-battle-walk
 #                             xvfb-run $GODOT --path . -- --screenshot-ending
 #                             xvfb-run $GODOT --path . -- --screenshot-suspend
 #                             xvfb-run $GODOT --path . -- --screenshot-harvester
+#                             xvfb-run $GODOT --path . -- --screenshot-round-c
+#                             xvfb-run $GODOT --path . -- --screenshot-round-d
+#                             xvfb-run $GODOT --path . -- --screenshot-round-d-guardian
+#                             xvfb-run $GODOT --path . -- --screenshot-round-d-forge
 #                             xvfb-run $GODOT --path . -- --screenshot-flaming-jump
 ```
 

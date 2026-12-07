@@ -249,6 +249,9 @@ const RECIPES := {
 # Aturan lore: musuh Beyonder liar selalu se-Sequence dengan pemain (lihat
 # _scaled_liar_type di main.gd); karakteristik Sequence yang lebih tinggi
 # hanya pernah datang dari Beyonder yang terluka/sekarat, bukan duel adil.
+# Ronde C (DESIGN §4.2): kontrak "hunt_mistwood" — 3 musuh baru
+# (Kambing Hornacis, Mist Treant, Dark Panther) di Backlund Ruins;
+# hadiahnya bahan suplemen S7 + emas (bahan utama mereka = drop 50%).
 const CONTRACTS := {
 	"clear_ruins": {
 		"name": "Clear the Ruins",
@@ -379,6 +382,18 @@ const CONTRACTS := {
 		"dungeon": "backlund_ruins",
 		"enemies": ["harvester", "wraith"],
 		"story": "q7",
+	},
+	# Ronde C (DESIGN §4.2): perburuan 3 musuh baru di Backlund Ruins —
+	# Kambing Hornacis (bahan utama S8), Mist Treant + Dark Panther
+	# (bahan utama S7). Butuh Sequence 8+ (gate di _contract_gate_seq):
+	# bahan-bahan ini baru relevan setelah pemain jadi Clown.
+	"hunt_mistwood": {
+		"name": "Hunt the Mistwood Beasts",
+		"desc": "Nighthawks: strange beasts stir in the mistwood beneath Backlund — a horned goat, a walking tree, a shadow-panther. Their parts are potion ingredients. Hunt them. For Clowns and above.",
+		"reward_gold": 60,
+		"reward_items": {"mist_treant_juice": 1},
+		"dungeon": "backlund_ruins",
+		"enemies": ["hornacis_goat", "mist_treant", "dark_panther"],
 	},
 }
 
@@ -622,16 +637,23 @@ const MADNESS_TIERS := [
 const ENEMY_TYPES := {
 	"brigand": {
 		"name": "Brigand", "hp": 8, "dmg": 2, "slow": false,
+		# Ronde C (DESIGN §4.1–§4.2): "kind" = tipe kanon musuh.
+		# human | beast | sea | stone | plant | spirit | beyonder.
+		# Dipakai trait (§4.2) + aturan interaksi tipe (§4.3, ATURAN
+		# GAME — bukan klaim kanon) + ikon tipe di panel FOES.
+		"kind": "human",
 		"drops": {},
 		"desc": "Human. Weak, fast — moves every turn. Falls → 5–10 gold.",
 	},
 	"wraith": {
 		"name": "Wraith", "hp": 18, "dmg": 3, "slow": true,
+		"kind": "spirit",
 		"drops": {"star_crystal": 1},
 		"desc": "A spirit. Strong, slow — moves every other enemy turn. Seeing it: +5 Madness. Falls → 10–15 gold + 50% Star Crystal.",
 	},
 	"beyonder_liar": {
 		"name": "Rogue Seer", "hp": 12, "dmg": 3, "slow": false,
+		"kind": "beyonder",
 		"drops": {"characteristic_seer": 1},
 		"desc": "A rogue Sequence 9 (Seer) Beyonder — your own Sequence, gone rogue. Greedy like a Brigand — moves every turn. Falls → drops 1 Seer Beyonder Characteristic.",
 	},
@@ -640,11 +662,13 @@ const ENEMY_TYPES := {
 	# Sequence 7 rogue a Rogue Magician. Same stats as the matching tier.
 	"beyonder_liar_s8": {
 		"name": "Rogue Clown", "hp": 16, "dmg": 4, "slow": false,
+		"kind": "beyonder",
 		"drops": {"characteristic_clown": 1},
 		"desc": "A rogue Sequence 8 (Clown) Beyonder. Stronger than the S9 rogue — moves every turn. Falls → drops 1 Clown Beyonder Characteristic.",
 	},
 	"beyonder_liar_s7": {
 		"name": "Rogue Magician", "hp": 24, "dmg": 6, "slow": false,
+		"kind": "beyonder",
 		"drops": {"characteristic_magician": 1},
 		"desc": "A rogue Sequence 7 (Magician) Beyonder. The toughest rogue — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
 	},
@@ -655,27 +679,32 @@ const ENEMY_TYPES := {
 	# (bahan tidak dijual di toko).
 	"beyonder_clown": {
 		"name": "Wounded Clown Beyonder", "hp": 16, "dmg": 4, "slow": false,
+		"kind": "beyonder",
 		"drops": {"characteristic_clown": 1},
 		"desc": "A Sequence 8 (Clown) Beyonder, gravely wounded after a clash with the Nighthawks, half-mad — a shadow of a healthy Sequence 8; that is why a Seer can finish him. Falls → drops 1 Clown Beyonder Characteristic.",
 	},
 	"beyonder_magician": {
 		"name": "Dying Magician Beyonder", "hp": 24, "dmg": 6, "slow": false,
+		"kind": "beyonder",
 		"drops": {"characteristic_magician": 1},
 		"desc": "A Sequence 7 (Magician) Beyonder, dying and on the edge of losing control; that is why a Clown can hunt him. The toughest foe in Phase 1 — moves every turn. Falls → drops 1 Magician Beyonder Characteristic.",
 	},
 	"lavos_squid": {
 		"name": "Lavos Squid", "hp": 10, "dmg": 2, "slow": true,
+		"kind": "sea",
 		"drops": {"lavos_blood": 1},
 		"desc": "A dungeon monster — the source of Lavos Squid blood (main ingredient of the Seer S9 potion). Slow like a Wraith. Falls → 1 Lavos Squid Blood.",
 	},
 	# Fase 2: musuh baru untuk kontrak rat_infestation.
 	"rat": {
 		"name": "Sewer Rat", "hp": 4, "dmg": 1, "slow": false,
+		"kind": "beast",
 		"drops": {},
 		"desc": "A sewer rat. Weak and quick — moves every turn. Falls → 2–4 gold.",
 	},
 	"stone_guardian": {
 		"name": "Stone Guardian", "hp": 30, "dmg": 4, "slow": true,
+		"kind": "stone",
 		"drops": {},
 		"desc": "An ancient stone guardian. Slow but hits hard — moves every other enemy turn. Falls → 15–20 gold.",
 	},
@@ -684,7 +713,114 @@ const ENEMY_TYPES := {
 	# duel adil, bukan Beyonder terluka/sekarat.
 	"harvester": {
 		"name": "The Harvester", "hp": 24, "dmg": 6, "slow": false,
+		"kind": "beyonder",
 		"drops": {"characteristic_magician": 1},
 		"desc": "A wild Magician who gathers Beyonder Characteristics the way other men gather coin — to force an advancement the church would never grant him. He is your own Sequence, and he is not wounded, not dying. This one is a fair fight.",
 	},
+	# Ronde C (DESIGN §4.2): 3 musuh baru — bahan utama potion S8/S7.
+	# Kambing Hornacis (Binatang, HP 10/dmg 3): drop Kristal Tanduk
+	# Hornacis 50% / daging (food). Mist Treant (Tumbuhan, HP 14/dmg 2,
+	# lambat): drop Akar Sejati Mist Treant 50% / Jus Mist Treant.
+	# Dark Panther (Binatang, HP 12/dmg 4, cepat): drop Cairan Tulang
+	# Dark Panther 50%. Spawn: kontrak hunt_mistwood (Backlund Ruins).
+	"hornacis_goat": {
+		"name": "Hornacis Goat", "hp": 10, "dmg": 3, "slow": false,
+		"kind": "beast",
+		"drops": {"hornacis_crystal": 1},
+		"desc": "A mountain goat of the Hornacis — its mature horn crystal is the main ingredient of the Clown S8 potion. Falls → 50% Hornacis Horn Crystal, otherwise meat (food).",
+	},
+	"mist_treant": {
+		"name": "Mist Treant", "hp": 14, "dmg": 2, "slow": true,
+		"kind": "plant",
+		"drops": {"mist_treant_root": 1},
+		"desc": "A living mist-tree. Its true root is the main ingredient of the Magician S7 potion. Slow, but its roots hold you fast. Falls → 50% Mist Treant True Root, otherwise Mist Treant Juice.",
+	},
+	"dark_panther": {
+		"name": "Dark Panther", "hp": 12, "dmg": 4, "slow": false,
+		"kind": "beast",
+		"drops": {"panther_bone_fluid": 1},
+		"desc": "A black panther with dark patterns — its spinal fluid is the main ingredient of the Magician S7 potion. A silent hunter: unseen beyond 3 tiles until it strikes. Falls → 50% Dark Panther Bone Fluid.",
+	},
+}
+
+
+# --- SP musuh Beyonder (Ronde C, DESIGN §5.3) ------------------------------
+# type -> [max SP, regen/turn]. Bila SP tidak cukup untuk skill -> musuh
+# memakai serangan dasar. Non-Beyonder tidak punya SP (0/0).
+const ENEMY_SP := {
+	"beyonder_liar": [6, 1],
+	"beyonder_liar_s8": [8, 1],
+	"beyonder_liar_s7": [10, 2],
+	"beyonder_clown": [4, 1],
+	"beyonder_magician": [6, 1],
+	"harvester": [14, 2],
+}
+
+
+# --- Skill musuh (Ronde C, DESIGN §5.2) -------------------------------------
+# id -> {name, chance (0.0-1.0 per giliran), cooldown (giliran), sp_cost,
+#   range (Chebyshev; 0 = diri sendiri), icon (telegraph), desc}.
+# SEMUA skill ditelegraph 1 giliran sebelumnya (main.gd) + dilemahkan
+# vs versi pemain (§5.1). Skill yang tidak ada di tabel ini tidak
+# pernah dipakai musuh. "once" = 1x per pertarungan.
+const ENEMY_SKILLS := {
+	"sand_throw": {"name": "Lempar Pasir", "chance": 0.20, "cooldown": 3, "sp_cost": 0,
+		"range": 2, "icon": "✋", "once": false,
+		"desc": "The Brigand throws sand — your next attack has a 50% chance to miss (Blind 1 turn)."},
+	"ink_spray": {"name": "Semprotan Tinta", "chance": 0.30, "cooldown": 3, "sp_cost": 0,
+		"range": 0, "icon": "!", "once": false,
+		"desc": "A 3x3 ink cloud for 2 turns: you miss 50% inside it, the squid dodges +25% inside it."},
+	"tentacle_wrap": {"name": "Lilitan Tentakel", "chance": 0.25, "cooldown": 4, "sp_cost": 0,
+		"range": 2, "icon": "!", "once": false,
+		"desc": "Tentacles hold you for 1 turn (you can still attack) + 2 damage. Breaks if the squid takes 4+ damage that turn."},
+	"petrify_gaze": {"name": "Tatapan Membatu", "chance": 0.25, "cooldown": 3, "sp_cost": 0,
+		"range": 3, "icon": "👁", "once": false,
+		"desc": "Petrified 1 turn: you cannot move and deal −1 damage. Break line of sight to avoid it."},
+	"possess": {"name": "Rasuki", "chance": 0.15, "cooldown": 4, "sp_cost": 0,
+		"range": 1, "icon": "!", "once": false,
+		"desc": "You lose control for 1 turn + Madness +5. Spirit Vision breaks the attempt; stepping beyond 1 tile avoids it."},
+	"wraith_shriek": {"name": "Jeritan Wraith", "chance": 0.20, "cooldown": 4, "sp_cost": 0,
+		"range": 2, "icon": "🔊", "once": false,
+		"desc": "Madness +4; if your Madness is 60+, you Panic for 1 turn."},
+	"doom_forecast": {"name": "Ramalan Maut", "chance": 1.0, "cooldown": 3, "sp_cost": 0,
+		"range": 1, "icon": "👁", "once": false,
+		"desc": "The Seer's next attack always hits, +2 damage."},
+	"paper_dagger_foe": {"name": "Belati Kertas", "chance": 1.0, "cooldown": 2, "sp_cost": 2,
+		"range": 3, "icon": "!", "once": false,
+		"desc": "A paper dagger flies at you: 4 damage (Wounded Clown: 3)."},
+	"mad_laughter": {"name": "Tawa Gila", "chance": 1.0, "cooldown": 0, "sp_cost": 0,
+		"range": 99, "icon": "!", "once": true,
+		"desc": "Madness +5. Once per battle, when the Clown's HP falls below 50%."},
+	"air_bullet_foe": {"name": "Air Bullet", "chance": 1.0, "cooldown": 2, "sp_cost": 3,
+		"range": 4, "icon": "!", "once": false,
+		"desc": "A blast of air: 4 damage (Dying Magician: 3)."},
+	"flame_control_foe": {"name": "Kendali Api", "chance": 1.0, "cooldown": 3, "sp_cost": 2,
+		"range": 3, "icon": "!", "once": false,
+		"desc": "Fire on your tile: 2 damage/turn x 2 turns (Dying Magician: 1)."},
+	"illusion_foe": {"name": "Ilusi", "chance": 1.0, "cooldown": 0, "sp_cost": 3,
+		"range": 99, "icon": "!", "once": true,
+		"desc": "A false Magician (HP 1) appears. Spirit Vision shows the real one."},
+	"goat_charge": {"name": "Tandukan", "chance": 0.30, "cooldown": 3, "sp_cost": 0,
+		"range": 2, "icon": "🐾", "once": false,
+		"desc": "The goat charges 2 tiles in a straight line: 3 damage + you are pushed 1 tile."},
+	"root_snare": {"name": "Akar Melilit", "chance": 0.25, "cooldown": 4, "sp_cost": 0,
+		"range": 2, "icon": "!", "once": false,
+		"desc": "Roots hold you for 2 turns (you can still attack)."},
+	"shadow_pounce": {"name": "Terjangan Bayangan", "chance": 0.30, "cooldown": 3, "sp_cost": 0,
+		"range": 3, "icon": "🐾", "once": false,
+		"desc": "The panther leaps up to 3 tiles: 4 damage. It does not dodge while telegraphing."},
+}
+
+
+# --- Label tipe musuh (Ronde C, DESIGN §4.1) --------------------------------
+# kind -> label pendek untuk panel FOES (teks, bukan ikon file — aman
+# di font fallback). Ditampilkan sebagai "[Roh]" dst. di depan nama.
+const ENEMY_KIND_LABELS := {
+	"human": "Manusia",
+	"beast": "Binatang",
+	"sea": "Makhluk Laut",
+	"stone": "Batu",
+	"plant": "Tumbuhan",
+	"spirit": "Roh",
+	"beyonder": "Beyonder",
 }

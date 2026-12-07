@@ -101,6 +101,11 @@ const SPRITE_PATHS := {
 	"sewer_rat_walk_2": "res://sprites/enemy/sewer_rat_walk_2.png",
 	"stone_guardian": "res://sprites/enemy/stone_guardian_idle.png",
 	"stone_guardian_walk_1": "res://sprites/enemy/stone_guardian_walk_1.png",
+	# Ronde C: 3 musuh baru (DESIGN §4.2) — idle saja (board fallback ke
+	# idle + bob bila walk_1 tidak ada, seperti wraith/squid/guardian).
+	"hornacis_goat": "res://sprites/enemy/hornacis_goat_idle.png",
+	"mist_treant": "res://sprites/enemy/mist_treant_idle.png",
+	"dark_panther": "res://sprites/enemy/dark_panther_idle.png",
 	# Fase 4: The Harvester — 1 idle frame (boss tidak butuh walk cycle).
 	"harvester": "res://sprites/enemy/harvester_idle.png",
 	"floor_a": "res://sprites/tiles/floor_a.png",
@@ -120,6 +125,9 @@ const ENEMY_SPRITE_KEYS := {
 	"beyonder_magician": "dying_magician", "lavos_squid": "lavos_squid",
 	"rat": "sewer_rat", "stone_guardian": "stone_guardian",
 	"harvester": "harvester",
+	# Ronde C: 3 musuh baru.
+	"hornacis_goat": "hornacis_goat", "mist_treant": "mist_treant",
+	"dark_panther": "dark_panther",
 }
 
 
@@ -242,6 +250,9 @@ const SLASH_COLORS := {
 	"rat": Color(0.65, 0.48, 0.30),             # gigitan cokelat
 	"stone_guardian": Color(0.70, 0.70, 0.75),  # hantaman batu abu-abu
 	"harvester": Color(0.55, 0.30, 0.75),       # sabit ungu gelap
+	"hornacis_goat": Color(0.75, 0.55, 0.30),   # tandukan cokelat
+	"mist_treant": Color(0.45, 0.60, 0.35),     # akar hijau zaitun
+	"dark_panther": Color(0.35, 0.30, 0.45),    # cakar ungu gelap
 }
 
 
@@ -267,6 +278,9 @@ func _draw() -> void:
 	_draw_walk_path()
 	_draw_torches()
 	_draw_flames()
+	_draw_rose_tiles()
+	_draw_ink_clouds()
+	_draw_telegraph_tiles()
 	_draw_illusion()
 	_draw_hover()
 	_draw_targeting()
@@ -486,6 +500,9 @@ func _draw_units() -> void:
 			var pfx := _unit_fx(pos)
 			var pmod: Color = pfx[0]
 			var pstretch: Vector2 = pfx[1]
+			# Ronde C: pemain Membatu (Tatapan Guardian) = keabu-abuan.
+			if int(game.player.get("petrified", 0)) > 0 and pmod == Color.WHITE:
+				pmod = Color(0.55, 0.55, 0.62)
 			if ptex != null:
 				_draw_character_sprite(c, ptex, game.player_facing < 0, pmod, bob, pstretch)
 			else:
@@ -502,10 +519,31 @@ func _draw_units() -> void:
 				draw_texture_rect(wtex, Rect2(c + Vector2(hx - 9, -26), Vector2(18, 18)), false, Color.WHITE, false)
 			_draw_hp_bar(c + Vector2(-game.TILE * 0.32, hp_dy), game.player["hp"],
 				int(game.player.get("max_hp", game.PLAYER_MAX_HP)))  # Tahap 3: max HP naik tiap Sequence
+			# Ronde C: akar melilit di kaki pemain yang terakar.
+			if int(game.player.get("rooted", 0)) > 0:
+				for k in range(3):
+					var a0 := TAU * float(k) / 3.0
+					var p0: Vector2 = c + Vector2(cos(a0), sin(a0)) * game.TILE * 0.30
+					var p1: Vector2 = c + Vector2(cos(a0 + 0.6), sin(a0 + 0.6)) * game.TILE * 0.38
+					draw_line(p0, p1, Color(0.35, 0.25, 0.12), 3.0)
 			_draw_flash_at(pos)
 			continue
 		var e: Dictionary = u["e"]
 		var etype := str(e.get("type", ""))
+		# Ronde C: musuh tersembunyi (§4.2). Wraith = "titik dingin":
+		# lingkaran biru pucat berdenyut + kepingan salju code-drawn
+		# (3 garis bersilangan) — tanpa sprite, tanpa HP bar. Dark
+		# Panther tersembunyi = tidak digambar sama sekali.
+		if game._enemy_hidden(e):
+			if etype == "wraith":
+				var pulse := 0.5 + 0.3 * sin(time * 2.0)
+				draw_circle(c, r * 0.8, Color(0.65, 0.80, 0.95, 0.25 * pulse))
+				draw_arc(c, r * 0.8, 0, TAU, 32, Color(0.75, 0.87, 1.0, 0.5 * pulse), 2.0)
+				for k in range(3):
+					var a := PI * float(k) / 3.0
+					var d := Vector2(cos(a), sin(a)) * r * 0.5
+					draw_line(c - d, c + d, Color(0.85, 0.92, 1.0, 0.8 * pulse), 2.0)
+			continue
 		var ekey: String = ENEMY_SPRITE_KEYS.get(etype, "")
 		var etex: Texture2D = _sprite_for(ekey, walk_frame) if ekey != "" else null
 		var ebob := 0.0
@@ -517,6 +555,10 @@ func _draw_units() -> void:
 		var efx := _unit_fx(pos)
 		var emod: Color = efx[0]
 		var estretch: Vector2 = efx[1]
+		# Ronde C: Magician palsu (Ilusi Rogue Magician) — dengan Spirit
+		# Vision ia tampak tembus pandang (yang asli tetap solid).
+		if bool(e.get("fake", false)) and game.spirit_buff:
+			emod = Color(1, 1, 1, 0.6)
 		if etex != null:
 			_draw_character_sprite(c, etex, flip, emod, ebob, estretch)
 		else:
@@ -557,6 +599,15 @@ func _draw_units() -> void:
 				# Fase 4: dark purple — satu-satunya musuh dengan warna ini.
 				body = Color(0.45, 0.25, 0.65)
 				letter = "H"
+			elif etype == "hornacis_goat":
+				body = Color(0.55, 0.40, 0.25)
+				letter = "K"
+			elif etype == "mist_treant":
+				body = Color(0.35, 0.45, 0.25)
+				letter = "T"
+			elif etype == "dark_panther":
+				body = Color(0.15, 0.12, 0.20)
+				letter = "P"
 			if emod != Color.WHITE:
 				body = body * 2.5
 			draw_circle(c, r, body)
@@ -564,6 +615,14 @@ func _draw_units() -> void:
 			_draw_centered_text(font, c + Vector2(0, letter_dy), letter, letter_size, Color(0.95, 0.95, 0.95))
 		_draw_hp_bar(c + Vector2(-game.TILE * 0.32, hp_dy), e["hp"], e["max_hp"])
 		_draw_status_pips(c, e, hp_dy)
+		# Ronde C: telegraph "!" kuning berdenyut di atas kepala musuh
+		# (§5.1) + Magician palsu ditandai "?" bila Spirit Vision aktif.
+		var tel_e: Dictionary = e.get("telegraph", {})
+		if not tel_e.is_empty():
+			var pulse_e := 0.7 + 0.3 * sin(time * 6.0)
+			_draw_centered_text(font, c + Vector2(0, hp_dy - 22.0), "!", int(game.TILE * 0.5), Color(1.0, 0.85, 0.2, pulse_e))
+		if bool(e.get("fake", false)) and game.spirit_buff:
+			_draw_centered_text(font, c + Vector2(0, hp_dy - 22.0), "?", int(game.TILE * 0.4), Color(0.95, 0.8, 0.3))
 		_draw_flash_at(pos)
 		# Spirit Vision aktif: cincin emas di semua musuh.
 		if game.spirit_buff:
@@ -631,7 +690,19 @@ func _draw_torches() -> void:
 
 # Api Flame Controlling: sprite flame_1/2 (siluet berbeda + bara lepas
 # di frame 2) atau tile terbakar (fallback, denyut + frame bergantian).
+# Ronde C: api MUSUH (Kendali Api Rogue/Dying Magician) digambar sama —
+# bedanya hanya damage (2 / 1 per giliran, bukan 3).
 func _draw_flames() -> void:
+	for t in game.enemy_flames.keys():
+		var frame_e := _flame_frame_at(t)
+		var tex_e: Texture2D = _sprite_for("flame_2" if frame_e == 1 else "flame_1")
+		if tex_e != null:
+			var full_e := Rect2(game.BOARD_ORIGIN + Vector2(t) * game.TILE, Vector2(game.TILE, game.TILE))
+			draw_texture_rect(tex_e, full_e, false, Color(0.85, 0.70, 1.0, 0.9), false)
+			continue
+		var r_e := _tile_rect(t)
+		draw_rect(r_e, Color(0.65, 0.35, 0.85, 0.35))
+		draw_circle(_tile_center(t), game.TILE * 0.18, Color(0.75, 0.45, 0.95, 0.8))
 	for t in game.flames.keys():
 		var frame := _flame_frame_at(t)
 		var tex: Texture2D = _sprite_for("flame_2" if frame == 1 else "flame_1")
@@ -646,6 +717,58 @@ func _draw_flames() -> void:
 			flick *= 0.85
 		draw_circle(_tile_center(t), game.TILE * flick, Color(0.95, 0.55, 0.15, 0.8))
 		draw_circle(_tile_center(t), game.TILE * flick * 0.5, Color(1.0, 0.85, 0.3, 0.9))
+
+
+# Ronde C — Human-Faced Rose (§2.4): tile petik di reruntuhan.
+# Mawar merah muda code-drawn (5 kelopak + pusat kuning + wajah kecil:
+# dua titik mata) — pemain melangkah ke tile ini untuk memetiknya.
+func _draw_rose_tiles() -> void:
+	if game.rose_tiles.is_empty():
+		return
+	for t in game.rose_tiles:
+		var c := _tile_center(t)
+		var sway := 2.0 * sin(time * 1.5 + float(t.x * 3 + t.y))
+		# Batang + daun.
+		draw_line(c + Vector2(0, 12), c + Vector2(sway, 2), Color(0.25, 0.45, 0.25), 3.0)
+		draw_circle(c + Vector2(-8, 8), 5.0, Color(0.25, 0.45, 0.25))
+		# 5 kelopak merah muda di sekitar pusat.
+		for i in range(5):
+			var a := TAU * float(i) / 5.0 - PI * 0.5
+			var pc := c + Vector2(sway, 0) + Vector2(cos(a), sin(a)) * 8.0
+			draw_circle(pc, 6.0, Color(0.85, 0.45, 0.60))
+		draw_circle(c + Vector2(sway, 0), 5.0, Color(0.95, 0.80, 0.30))
+		# Wajah mungil di pusat (dua titik mata).
+		draw_circle(c + Vector2(sway - 2, -1), 1.2, Color(0.15, 0.10, 0.10))
+		draw_circle(c + Vector2(sway + 2, -1), 1.2, Color(0.15, 0.10, 0.10))
+
+
+# Ronde C — awan tinta Squid (§5.2): gumpalan ungu-hitam tembus pandang
+# di tile awan (2 giliran). Pemain di dalam 50% meleset.
+func _draw_ink_clouds() -> void:
+	if game.ink_clouds.is_empty():
+		return
+	for t in game.ink_clouds.keys():
+		var c := _tile_center(t)
+		var wob := 1.0 + 0.06 * sin(time * 3.0 + float(t.x * 5 + t.y * 2))
+		draw_circle(c, game.TILE * 0.42 * wob, Color(0.10, 0.08, 0.22, 0.55))
+		draw_circle(c + Vector2(-8, -6), game.TILE * 0.22, Color(0.16, 0.12, 0.32, 0.6))
+		draw_circle(c + Vector2(9, 7), game.TILE * 0.20, Color(0.16, 0.12, 0.32, 0.6))
+		draw_circle(c + Vector2(7, -8), game.TILE * 0.16, Color(0.22, 0.16, 0.40, 0.6))
+
+
+# Ronde C — tile yang ditelegraph skill musuh (§5.1): sorot MERAH di
+# tile target + "!" kuning berdenyut di atas kepala musuh (yang kedua
+# digambar di _draw_units, di atas sprite musuh).
+func _draw_telegraph_tiles() -> void:
+	for e in game.enemies:
+		var tel: Dictionary = e.get("telegraph", {})
+		if tel.is_empty():
+			continue
+		var target: Vector2i = tel.get("target", e["pos"])
+		var r := _tile_rect(target)
+		var pulse := 0.45 + 0.25 * sin(time * 6.0)
+		draw_rect(r, Color(0.90, 0.15, 0.10, pulse * 0.35))
+		draw_rect(r, Color(0.90, 0.15, 0.10, pulse), false, 3.0)
 
 
 # Ilusi Magician: sprite pemain alpha 0.45 atau bayangan tembus pandang (fallback).

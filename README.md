@@ -366,6 +366,140 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   di HP Klein TIDAK terverifikasi headless — playtest: buka desa + dialog
   tiap NPC + dungeon, nilai apakah tiap karakter langsung dikenali.
 
+## Ronde C — Tipe + Skill Musuh (8 Dec 2026, tag `round-c`)
+
+Dokumen otoritas: `../redesign-manusia-biasa/DESIGN.md` §4–§5, §8.
+Semua angka skill musuh DILEMAHKAN (peluang 15–30% non-Beyonder,
+cooldown 2–4, SP untuk Beyonder liar) dan selalu ditelegraph 1 giliran
+sebelumnya (musuh berkedip + "!" kuning + baris log + tile target
+disorot merah). Boss (§6) dan hit-pause/gating (Ronde E) TIDAK disentuh.
+
+- **Trait tipe (§4.2, angka + kondisi + counter, bukan label):**
+  - Tikus: Kawanan (+1 dmg bila ada tikus lain bersebelahan); Gigitan
+    Kotor (25%/gigitan → DoT mandiri `dirty_bite`: 1 dmg/giliran × 2 —
+    BUKAN sistem Luka (terlalu berat untuk gigitan tikus) dan BUKAN
+    sistem bleed yang belum dirilis; lihat keputusan di bawah).
+  - Brigand: Manusia Biasa (Ilusi selalu menakutinya — lari 1 tile
+    menjauh DARI ILUSI, 1×/pertarungan; tidak bisa melihat menembus
+    Ilusi); Pemburu Lemah (+1 dmg bila HP pemain <25%).
+  - Stone Guardian: Kulit Batu (−1 dmg semua serangan jarak jauh,
+    kebal Racun & Bleed); Tidak Bisa Ditakuti (kebal Ilusi).
+  - Wraith: Tak Berwujud (melewati dinding — BOLEH berhenti di atas
+    tile dinding: dengan langkah 1 tile, itu satu-satunya cara menembus
+    dinding 1 tile; komentar `_wraith_step` sudah menyatakan dinding
+    bisa dilalui); Tak Terlihat (hanya "titik dingin" ❄ tanpa HP bar;
+    terlihat penuh bila Spirit Vision aktif, Mata Kristal dipakai, atau
+    1 giliran setelah ia menyerang); Serangan Jiwa (3 dmg + Madness +3,
+    menembus Paper Figurine, TIDAK menembus Damage Transfer); Kutukan
+    Bulan Purnama (ekspedisi acak 20%: Wraith +1 dmg tapi −1 HP/giliran
+    bila belum melukai pemain).
+  - Rogue Beyonder: SP (§5.3) + Akrobat Clown (25% dodge vs jarak
+    jauh); Wounded Clown mulai 50% HP, −1 dmg, tidak bisa dodge;
+    Dying Magician mulai 50% HP + Aura Kegilaan (+2 Madness/giliran
+    bila pemain bersebelahan); Rogue Seer pasif Penglihatan Roh (kebal
+    Ilusi + serangannya mengabaikan dodge pemain).
+- **3 musuh baru:** Kambing Hornacis (HP 10/dmg 3, drop Kristal Tanduk
+  50%/daging), Mist Treant (HP 14/dmg 2, lambat, Lemah Api +2 dmg, drop
+  Akar Sejati 50%/Jus), Dark Patterned Black Panther (HP 12/dmg 4,
+  cepat, Pemburu Senyap: tak terlihat di luar radius 3 sampai menyerang
+  /didekati, drop Cairan Tulang 50%). Kontrak baru `hunt_mistwood`
+  (Backlund Ruins, ketiganya, gate Sequence 8, reward 60 gold + Jus
+  Mist Treant). Human-Faced Rose: 1 tile petik per dungeon reruntuhan.
+- **Skill musuh (§5.2, 15 skill):** Brigand Lempar Pasir (Buta);
+  Squid Semprotan Tinta (awan 3×3, 2 giliran) + Lilitan Tentakel
+  (rooted 1 giliran + 2 dmg; putus bila squid kena 4+ dmg); Guardian
+  Tatapan Membatu (butuh garis pandang) + Hantaman Trisula (+2 bila
+  pemain Membatu); Wraith Rasuki (Spirit Vision mematahkan) + Jeritan
+  Wraith (Madness +4, Panik bila Madness ≥60); Seer Ramalan Maut
+  (serangan berikut pasti kena +2 dmg); Clown Belati Kertas (2 SP, 4
+  dmg) + Tawa Gila (1×/pertarungan saat HP <50%: Madness +5); Magician
+  Air Bullet (3 SP, 4 dmg) + Kendali Api (2 SP: api musuh 2 dmg/giliran
+  ×2) + Ilusi (1×/pertarungan, 3 SP: Magician palsu HP 1, hilang tanpa
+  loot saat dibunuh; Spirit Vision menandai yang asli); Wounded Clown
+  Belati Kertas (3 dmg); Dying Magician Air Bullet (3 dmg) + Kendali
+  Api (1 dmg/giliran ×2); Kambing Tandukan (charge 2 tile, 3 dmg +
+  dorong 1 tile — bug awal: loop berhenti DI ATAS tile pemain sehingga
+  selalu miss; diperbaiki); Treant Akar Melilit (rooted 2 giliran);
+  Panther Terjangan Bayangan (lompat ≤3 tile, 4 dmg).
+  Cooldown dihitung sejak telegraph; SP dipotong saat eksekusi (SP
+  habis → skill gagal → serangan dasar). SP: Seer 6/+1, Clown 8/+1,
+  Magician 10/+2, Wounded Clown 4/+1, Dying Magician 6/+1.
+- **Aturan interaksi tipe (§4.3 — ATURAN GAME, bukan klaim kanon):**
+  Api +1 dmg vs Roh, +2 vs Treant; peluru −1 dmg vs Batu (Kulit Batu;
+  Revolver Maut bypass); Racun & Bleed tidak mempan vs Batu & Roh
+  (helper `_apply_bleed_to_enemy` / `_apply_poison_to_enemy` +
+  `_status_immune`; bleed yang lolos tick 1 dmg/giliran — sistem
+  bleed/poison revisi status effect TIDAK diimpor dari branch
+  `status-revision-unreleased`, jangan sentuh branch itu).
+- **Visual baru:** cold spot Wraith (lingkaran biru pucat + kepingan
+  salju) + shimmer; "!" telegraph kuning berdenyut + sorot tile merah;
+  awan tinta; overlay Membatu (pemain keabu-abuan) + akar melilit;
+  tile mawar (5 kelopak + wajah mungil); pip SP musuh + ikon tipe
+  (`[Binatang]`, `[Tumbuhan]`, `[Roh]`, `[Beyonder]`, ...) di FOES.
+  Sprite baru digambar LANGSUNG di kanvas 20×28 (`sprites/_staging/
+  draw_round_c_enemies.py`, palet Frenk, audit PASS) + `.import`
+  di-generate via editor headless (`.gitignore` TIDAK diubah).
+- **Save kompatibel:** save/suspend lama tetap termuat; musuh yang
+  sudah spawn TIDAK diubah tipenya di tengah jalan (backfill default
+  untuk field baru); snapshot menyimpan SP/cd/telegraph/debuff baru.
+- **Arena balance (S7, 3×10 run, diukur 3×):** (a) horde: api **4,3**
+  vs base 6,6 (baseline lama api 5,0 — MEMBAIK: giliran telegraph
+  memberi tick api gratis); (b) Dying Magician + Wraith: api **7,8**
+  vs base 6,0 (lama 8,0 — kira-kira sama); (c) Guardian: api **7,0**
+  vs base 6,0 (lama 6,0 — 1 giliran lebih lambat: Tatapan Membatu +
+  Guardian lambat membuat api kadang meleset). Semua policy menang
+  10/10. Tidak ada penurunan drastis → skill musuh TIDAK diturunkan
+  lagi (prinsip dilemahkan sudah dipenuhi); skill pemain TIDAK
+  pernah di-nerf. Toleransi arena ±0,5 (terukur: api (a) 4,3–4,4,
+  (b) 7,6–7,9, (c) 7,0; selisih poison/bleed vs base sampai 0,3 —
+  noise RNG ember per-frame + roll skill; regresi ≥1 giliran tetap
+  menggagalkan tes).
+- **Regresi yang ditemukan & diperbaiki ronde ini:**
+  - Arena (b) api 0/10 STUCK: Wraith berdiri di tile dinding →
+    Flame Controlling menolak tile itu TANPA mengakhiri giliran →
+    arena act spin selamanya. Perbaikan di ACT ARENA (bukan game):
+    validasi tile api sebelum menyalakan + fall-through ke Air
+    Bullet bila gagal; policy api juga tidak lagi memprediksi
+    langkah musuh yang sedang telegraph / Wraith (langkahnya tidak
+    bisa diprediksi `_step_toward`) — (b) 10,6 → 7,8.
+  - Arena (c) api 8,0: guard terakar/membatu blanket di arena act
+    membuat pemain `_player_wait()` padahal bisa Air Bullet/flame
+    dari tempatnya — guard dipindah ke cabang gerak saja (juga di
+    `_s7_arena_act`) — (c) 8,0 → 7,0.
+  - `autotest-illusion` (b)/(c): Ilusi kini membuat Brigand lari
+    1 tile dulu (desain §4.2) sehingga timing lure bergeser — tes
+    disesuaikan (dekati sampai bersebelahan dalam ≤4 act, lalu
+    hancurkan, lalu buru pemain); flee tidak boleh berhenti di tile
+    bersebelahan Ilusi.
+  - `autotest-status-effects` (c2): `enemies[2]` di clear_ruins
+    adalah WRAITH, bukan Brigand — api +1 vs Roh membuatnya mati
+    di tick → chain spread. Tes diganti ke dict Brigand sungguhan
+    (di base tidak masalah karena api seragam).
+  - `autotest-round-a` (7) & `autotest-round-b` (10): Wraith
+    tersembunyi kini memblokir serangan — setup tes di-reveal dulu
+    via `revealed_until` (tanpa bonus damage Spirit Vision +3 yang
+    akan mengubah angka yang diuji).
+  - `autotest-scroll` "FAIL" di sweep pertama adalah artefak parsing
+    script sweep (baris diagnostik print kecocok lebih dulu) — tesnya
+    PASS di base maupun ronde ini; grep sweep diperbaiki.
+  - Screenshot: pesan bulan purnama 3 baris terpotong panel log →
+    dipendekkan ke 2 baris; "!" telegraph Magician tenggelam dalam
+    api obor → setup screenshot memilih tile tanpa obor di atasnya.
+- **Quirk pre-existing yang ditemukan (TIDAK diperbaiki — di luar
+  cakupan):** regen SP di `_start_player_turn` di-cap `PLAYER_MAX_SP`
+  = 10, bukan `max_sp` pemain (S7 = 14). Bukti: Air Bullet dari SP 14
+  → 14−3+2 di-cap 10 → SP akhir 10 (bukan 13). Asersi autotest
+  ronde-c memakai 10 dengan komentar yang menjelaskan ini.
+- **Verification:** check-only 0 error semua script (main/board/data/
+  state/story/dialogue/ui_theme); 37/37 autotest PASS (sweep penuh,
+  termasuk `--autotest-round-c` baru); screenshot Xvfb 1280×720
+  dibaca langsung (`/tmp/lotm-shot-round-c.png`): cold spot Wraith,
+  "!" + tile merah telegraph Air Bullet, kambing + treant (panther
+  tersembunyi sesuai desain, tercantum "???" di FOES), tile mawar,
+  FOES ikon tipe + pip SP, log bulan purnama 2 baris penuh — tanpa
+  overlap/teks terpotong. Rasa visual di HP Klein TIDAK terverifikasi
+  headless.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

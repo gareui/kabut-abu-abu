@@ -22,10 +22,13 @@ const ROWS := 4
 # Warna dari GrayFogTheme (duplikat literal di sini supaya _draw tidak
 # bergantung pada load order main.gd; nilainya sama persis) + tone tanah
 # hangat (ref 2 Klein: interior kayu gelap, palet HANGAT-gelap).
-const COL_GROUND := Color(0.085, 0.075, 0.105)   # tanah dasar abu-ungu gelap
-const COL_GRASS_A := Color(0.115, 0.118, 0.085)  # rumput olive gelap
-const COL_GRASS_B := Color(0.105, 0.095, 0.085)  # rumput cokelat gelap
-const COL_GRASS_C := Color(0.125, 0.125, 0.095)  # rumput sedikit terang
+# Polish round: tanah + rumput dinaikkan sedikit (+0.015-0.02) dan kolam
+# cahaya 0.16 -> 0.22 — papan terbaca agak gelap di screenshot (hue
+# TIDAK berubah, palet Frenk tetap).
+const COL_GROUND := Color(0.105, 0.093, 0.125)   # tanah dasar abu-ungu gelap
+const COL_GRASS_A := Color(0.135, 0.138, 0.100)  # rumput olive gelap
+const COL_GRASS_B := Color(0.125, 0.112, 0.098)  # rumput cokelat gelap
+const COL_GRASS_C := Color(0.145, 0.145, 0.108)  # rumput sedikit terang
 const COL_PATH := Color(0.175, 0.155, 0.125)     # jalan tanah
 const COL_PATH_IN := Color(0.205, 0.182, 0.145)  # jalan tanah (tengah)
 const COL_COBBLE_D := Color(0.130, 0.115, 0.095) # batu jalan gelap
@@ -174,9 +177,10 @@ func _draw() -> void:
 	for n in NPCS:
 		_ellipse(n, 16.0, 5.0, COL_SHADOW)
 	# --- Kolam cahaya hangat dari bangunan (bukan outline). ---
+	# Polish round: alpha 0.16 -> 0.22 (lihat atas).
 	for b in BUILDINGS:
 		var bc4: Vector2 = b["c"]
-		_soft_glow(bc4, 52.0, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.16))
+		_soft_glow(bc4, 52.0, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.22))
 	# --- Pohon di dua celah atas (tile kosong 2,0 dan 5,0). ---
 	for tx in [2.5 * TILE.x, 5.5 * TILE.x]:
 		var tc := Vector2(tx, 30)
@@ -212,8 +216,9 @@ func _draw() -> void:
 	for torch_x in [10.0, w - 10.0]:
 		var flame_h := 7.0 + _hash01(int(_t * 8.0), 5, 3) * 4.0
 		var flame_c := Vector2(torch_x, road_y - 16.0)
-		_soft_glow(flame_c, 30.0, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.14))
-		_soft_glow(flame_c, 16.0, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.10))
+		# Polish round: 0.14 -> 0.18 / 0.10 -> 0.13 (lihat atas).
+		_soft_glow(flame_c, 30.0, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.18))
+		_soft_glow(flame_c, 16.0, Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.13))
 		draw_rect(Rect2(torch_x - 1.5, road_y - 12, 3, 20), COL_WOOD_D)  # tiang
 		draw_circle(Vector2(torch_x, road_y - 16.0 - flame_h * 0.3), 4.0 + flame_h * 0.25, Color(0.85, 0.55, 0.15, 0.9))
 		draw_circle(Vector2(torch_x, road_y - 15.0), 2.5, Color(0.95, 0.80, 0.35, 0.95))

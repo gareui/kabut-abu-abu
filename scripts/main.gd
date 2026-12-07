@@ -337,6 +337,7 @@ var fullscreen_button_title: Button
 var fullscreen_button_dungeon: Button
 var shake_time := 0.0
 var shake_strength := 0.0
+var shake_duration := 0.0  # game-feel: durasi awal shake, untuk decay kuadrat
 
 # --- Screen ----------------------------------------------------------------
 var screen := "title"  # title | village | dungeon | shop | brew | contracts | sefirah
@@ -423,6 +424,7 @@ var screen_scrolls: Dictionary = {}  # screen name -> outer ScrollContainer
 var shop_scroll: ScrollContainer  # inner list scroll (shop / brew)
 var brew_scroll: ScrollContainer
 var popup_scroll: ScrollContainer  # quest-detail / confirm popup text scroll
+var popup_hint: Label  # polish round: "▼ Scroll for more" (hanya bila isi meluber)
 var dialogue_scroll: ScrollContainer
 var ending_scroll: ScrollContainer
 # Drag-scroll state (see _input): a tap is a press+release with < 24 px of
@@ -593,6 +595,13 @@ func _notification(what: int) -> void:
 
 # Screen shake (Phase 2): decays each frame; the board returns to (0,0).
 func _process(delta: float) -> void:
+	# Polish round: hint "▼ Scroll for more" di-popup harus ikut posisi
+	# scroll TERKINI — tapi ScrollContainer tidak memancarkan
+	# value_changed saat scroll diubah programatik/dengan wheel (probe:
+	# handler hanya terpanggil sekali saat popup dibuka). Jadi poll tiap
+	# frame selama popup terlihat; fungsinya murah (baca 3 float).
+	if popup_panel != null and popup_panel.visible:
+		_update_popup_hint()
 	# Village board walk/dash (Tugas 2): jalan di _process supaya token
 	# bergerak mulus + bisa di-skip dengan tap objek lain.
 	if village_board != null and screen == "village":
@@ -607,11 +616,21 @@ func _process(delta: float) -> void:
 		shake_time -= delta
 		if shake_time <= 0.0:
 			shake_time = 0.0
+			shake_duration = 0.0
 			board.position = Vector2.ZERO
 		else:
+			# Game-feel (referensi @game_feel_prompts, ditulis ulang):
+			# shake meluruh kuadrat a(t) = S·(1−t/T)², bukan konstan lalu
+			# berhenti mendadak — guncangan mengecil halus. Hanya board
+			# (scene) yang bergerak, UI tidak ikut.
+			var d := 0.0
+			if shake_duration > 0.0:
+				var r := clampf(shake_time / shake_duration, 0.0, 1.0)
+				d = r * r
+			var s := shake_strength * d
 			board.position = Vector2(
-				randf_range(-shake_strength, shake_strength),
-				randf_range(-shake_strength, shake_strength))
+				randf_range(-s, s),
+				randf_range(-s, s))
 
 
 func _parse_args() -> void:
@@ -1573,9 +1592,15 @@ func _battle_update_walk(delta: float) -> void:
 		return
 	battle_walk_t += delta * battle_walk_speed_mult
 	var frac := clampf(battle_walk_t / battle_walk_dur, 0.0, 1.0)
-	# Jalan: ease halus sepanjang gerakan (bukan linear). Dash: linear.
+	# Jalan: ease halus sepanjang gerakan (bukan linear).
+	# Dash: ease-out KUAT (referensi @game_feel_prompts, ditulis ulang):
+	# e = 1−(1−q)^2.2 — meluncur cepat di awal, mendarat lembut ke
+	# freeze 180 ms. DURASI tetap 0.09 dtk/tile (yang sudah disetujui);
+	# yang berubah hanya kurva easing-nya, bukan timing-nya.
 	var e := frac
-	if not battle_walk_dash:
+	if battle_walk_dash:
+		e = 1.0 - pow(1.0 - frac, 2.2)
+	else:
 		e = frac * frac * (3.0 - 2.0 * frac)
 	battle_walk_render_center = battle_walk_from_px.lerp(battle_walk_to_px, e)
 	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
@@ -1586,10 +1611,14 @@ func _battle_update_walk(delta: float) -> void:
 		battle_walk_frame = 1 - battle_walk_frame
 	if battle_walk_dash:
 		# Jejak afterimage emas (Pixel FX "run with after-images").
+		# Game-feel: 1 ghost tiap 0.025 dtk, fade 0.28 dtk (dulu 0.06 /
+		# 0.3) — jejak lebih rapat sehingga terbaca sebagai garis emas,
+		# bukan 2-3 bayangan putus-putus. Warna tetap emas (palet
+		# Frenk), bukan mint referensi.
 		battle_walk_ghost_t += delta * battle_walk_speed_mult
-		if battle_walk_ghost_t >= 0.06:
+		if battle_walk_ghost_t >= 0.025:
 			battle_walk_ghost_t = 0.0
-			battle_walk_ghosts.append({"center": battle_walk_render_center, "life": 0.3})
+			battle_walk_ghosts.append({"center": battle_walk_render_center, "life": 0.28})
 	if frac >= 1.0:
 		battle_walk_seg += 1
 		if battle_walk_seg >= battle_walk_path.size():
@@ -3962,6 +3991,7 @@ func _sfx(sfx_name: String) -> void:
 func _trigger_shake(strength: float, duration: float) -> void:
 	shake_strength = strength
 	shake_time = duration
+	shake_duration = duration
 
 
 func _fx_hit(tile: Vector2i, dmg: int) -> void:
@@ -3970,6 +4000,10 @@ func _fx_hit(tile: Vector2i, dmg: int) -> void:
 	board.spawn_popup(tile, "-%d" % dmg, Color(1.0, 0.35, 0.3))
 	board.flash_tile(tile, Color(1.0, 0.3, 0.25))
 	board.spawn_particles(tile, "hit")
+	# Game-feel: kilat putih + squash di unit yang kena (melee,
+	# proyektil, dan serangan musuh ke pemain — semua lewat sini).
+	board.flash_unit(tile)
+	board.squash_unit(tile)
 
 
 func _fx_miss(tile: Vector2i) -> void:
@@ -4562,7 +4596,12 @@ func _build_ending_panel() -> void:
 	ending_scroll = ScrollContainer.new()
 	ending_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	ending_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ending_scroll.custom_minimum_size = Vector2(0, 200)
+	# Polish round: 200 -> 260 -> 400 — epilog 3 paragraf (±15 baris ×
+	# 24 px) + baris stats ≈ 400 px; di 200, paragraf ke-3 + stats
+	# tersembunyi di bawah lipatan tanpa petunjuk apa pun (scrollbar-nya
+	# pun tak terlihat sebelum ronde ini). Di 260 paragraf ke-3 masih
+	# terpotong; 400 memuat semuanya, panel ≈ 628 px masih muat di 720.
+	ending_scroll.custom_minimum_size = Vector2(0, 400)
 	UITheme.style_scrollbar(ending_scroll.get_v_scroll_bar())
 	vbox.add_child(ending_scroll)
 	ending_text = _make_label("", 16, UITheme.INK, true)
@@ -4579,6 +4618,7 @@ func _build_ending_panel() -> void:
 
 	ending_panel.visible = false
 	ending_center.add_child(ending_panel)
+	_add_modal_scrim(ending_center, ending_panel)
 
 
 # --- Fase 3: Settings panel (volume sliders) --------------------------------
@@ -4633,6 +4673,7 @@ func _build_settings_panel() -> void:
 	vbox.add_child(close_button)
 	settings_panel.visible = false
 	center.add_child(settings_panel)
+	_add_modal_scrim(center, settings_panel)
 
 
 func _show_settings_popup() -> void:
@@ -4755,12 +4796,14 @@ func _build_admin_panel() -> void:
 	admin_end_button.pressed.connect(_admin_end_tester_mode)
 	vbox.add_child(admin_end_button)
 	admin_msg = _make_label("", 15, UITheme.GOLD, true)
+	admin_msg.visible = false
 	vbox.add_child(admin_msg)
 	var close_button := _make_primary_button("CLOSE")
 	close_button.pressed.connect(_hide_admin_panel)
 	vbox.add_child(close_button)
 	admin_panel.visible = false
 	center.add_child(admin_panel)
+	_add_modal_scrim(center, admin_panel)
 
 
 func _show_admin_panel() -> void:
@@ -4768,7 +4811,7 @@ func _show_admin_panel() -> void:
 	if settings_panel != null:
 		settings_panel.visible = false
 	if admin_msg != null:
-		admin_msg.text = ""
+		_set_admin_msg("")
 	_refresh_admin_panel()
 	admin_panel.visible = true
 
@@ -4806,6 +4849,27 @@ func _refresh_admin_panel() -> void:
 		admin_suspend_label.text = ""
 	if admin_end_button != null:
 		admin_end_button.visible = _tester_active() and has_run and seq == orig
+	# Polish round: label peringatan/pesan yang kosong disembunyikan —
+	# kalau tidak, ia tetap setinggi satu baris dan meninggalkan ruang
+	# mati di antara konten dan tombol CLOSE.
+	admin_suspend_label.visible = admin_suspend_label.text != ""
+	if admin_msg != null:
+		admin_msg.visible = admin_msg.text != ""
+
+
+# Polish round: pesan admin/sefirah hanya makan tempat bila ada isi.
+func _set_admin_msg(t: String) -> void:
+	if admin_msg == null:
+		return
+	admin_msg.text = t
+	admin_msg.visible = t != ""
+
+
+func _set_sefirah_msg(t: String) -> void:
+	if sefirah_msg == null:
+		return
+	sefirah_msg.text = t
+	sefirah_msg.visible = t != ""
 
 
 # Jatah gerak Sequence baru (rumus yang sama dengan _start_player_turn,
@@ -4824,25 +4888,25 @@ func _admin_switch_sequence(target: int) -> void:
 		return
 	if save_state.data.is_empty():
 		if admin_msg != null:
-			admin_msg.text = "No run loaded yet — START a new run or CONTINUE first."
+			_set_admin_msg("No run loaded yet — START a new run or CONTINUE first.")
 		return
 	var cur := int(save_state.data.get("sequence", 9))
 	if target == cur:
 		if admin_msg != null:
-			admin_msg.text = "Already %s (Sequence %d)." % [_sequence_name(cur), cur]
+			_set_admin_msg("Already %s (Sequence %d)." % [_sequence_name(cur), cur])
 		return
 	if save_state.data.get("suspended_dungeon", null) != null:
 		if admin_msg != null:
-			admin_msg.text = "Blocked: an expedition is suspended. Resume it or Abandon it first — switching now would resume that fight at the wrong Sequence."
+			_set_admin_msg("Blocked: an expedition is suspended. Resume it or Abandon it first — switching now would resume that fight at the wrong Sequence.")
 		_refresh_admin_panel()
 		return
 	if _battle_walk_busy():
 		if admin_msg != null:
-			admin_msg.text = "Wait for the move animation to finish, then switch."
+			_set_admin_msg("Wait for the move animation to finish, then switch.")
 		return
 	if screen == "dungeon" and phase != "player":
 		if admin_msg != null:
-			admin_msg.text = "Wait until your turn — switching is blocked during the enemies' turn."
+			_set_admin_msg("Wait until your turn — switching is blocked during the enemies' turn.")
 		return
 	# Catat Sequence semula SEKALI (jalan pulang).
 	if not save_state.data.has("tester_original_sequence"):
@@ -4879,9 +4943,8 @@ func _admin_switch_sequence(target: int) -> void:
 	if screen == "village":
 		_refresh_village()
 	_sfx("sequence_up")
-	if admin_msg != null:
-		admin_msg.text = "Switched to %s (Sequence %d). HP/SP full, Digestion 0%%. Switch back anytime." % [
-			_sequence_name(target), target]
+	_set_admin_msg("Switched to %s (Sequence %d). HP/SP full, Digestion 0%%. Switch back anytime." % [
+		_sequence_name(target), target])
 
 
 func _admin_end_tester_mode() -> void:
@@ -4891,9 +4954,8 @@ func _admin_end_tester_mode() -> void:
 		int(save_state.data.get("sequence", 9))))
 	var cur := int(save_state.data.get("sequence", 9))
 	if cur != orig:
-		if admin_msg != null:
-			admin_msg.text = "Switch back to %s (Sequence %d) first — that is the Sequence this run started testing from." % [
-				_sequence_name(orig), orig]
+		_set_admin_msg("Switch back to %s (Sequence %d) first — that is the Sequence this run started testing from." % [
+			_sequence_name(orig), orig])
 		return
 	save_state.data["tester_active"] = false
 	save_state.data.erase("tester_original_sequence")
@@ -4903,7 +4965,7 @@ func _admin_end_tester_mode() -> void:
 	if screen == "village":
 		_refresh_village()
 	if admin_msg != null:
-		admin_msg.text = "Tester mode off. Back to your real run — S%d %s." % [cur, _sequence_name(cur)]
+		_set_admin_msg("Tester mode off. Back to your real run — S%d %s." % [cur, _sequence_name(cur)])
 
 
 # Badge "TESTER" di semua tempat yang terlihat: tombol TESTER di title +
@@ -4983,6 +5045,7 @@ func _build_dialogue_panel() -> void:
 	btn_row.add_child(leave_button_d)
 	dialogue_panel.visible = false
 	center.add_child(dialogue_panel)
+	_add_modal_scrim(center, dialogue_panel)
 
 
 # Open the dialogue panel for an NPC. Never changes game state.
@@ -5294,13 +5357,15 @@ func _build_dungeon_hud() -> void:
 	# Status line above the icons: ABILITY normally, the targeting
 	# instruction while a target is picked, Spirit Vision while active
 	# (the old buff label lived in the right column; it is this line now).
-	targeting_label = _make_label("ABILITY", 14, UITheme.GOLD)
+	# Polish round: centered with the icons — at S9/S8 the row was glued
+	# left in a wide zone, leaving a big dead stretch on the right.
+	targeting_label = _make_label("ABILITY", 14, UITheme.GOLD, true)
 	targeting_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	targeting_label.clip_text = true
 	abilities_box.add_child(targeting_label)
 	ability_row = HBoxContainer.new()
 	ability_row.add_theme_constant_override("separation", 8)
-	ability_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	ability_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	abilities_box.add_child(ability_row)
 
 	ability_panel.add_child(_make_v_divider())
@@ -5611,7 +5676,10 @@ func _build_village_screen() -> void:
 
 	# Stats as icon chips (UI simplify round): the same 9 facts as the old
 	# paragraph, but one icon + one short value each — no wall of text.
-	var stats_card := UITheme.make_card()
+	# Polish round: frameless (the village board is frameless since
+	# Tugas 4 — the stats card was the one framed box left on the screen).
+	var stats_card := PanelContainer.new()
+	stats_card.add_theme_stylebox_override("panel", UITheme.frameless_style())
 	var stats_box := VBoxContainer.new()
 	stats_box.add_theme_constant_override("separation", 8)
 	stats_card.add_child(stats_box)
@@ -5717,6 +5785,36 @@ func _build_village_board(parent: VBoxContainer) -> void:
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.gui_input.connect(_on_village_bg_input)
 	board_wrap.add_child(bg)
+	# Polish round: token + cahayanya dibuat DI SINI (di atas latar, di
+	# BAWAH semua tombol objek) — dulu token dibuat setelah tombol, jadi
+	# ia menutupi nameplate objek yang sedang dituju (token berdiri di
+	# depan objek = tepat di atas label namanya). Nameplate adalah anak
+	# tombol, jadi sekarang selalu tergambar di atas token; token hanya
+	# kehilangan beberapa px kepala di balik tepi bawah sprite bangunan.
+	# Kolam cahaya hangat di bawah token (referensi kedua Klein): token
+	# gelap harus terbaca di atas papan gelap TANPA outline putih terang
+	# (yang dikritik penonton reel itu) — jadi cahayanya yang redup,
+	# bukan garis di sekeliling karakter.
+	village_player_light = TextureRect.new()
+	village_player_light.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	village_player_light.custom_minimum_size = Vector2(64, 64)
+	village_player_light.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_player_light.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_player_light.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_player_light.texture = _village_light_texture()
+	board_wrap.add_child(village_player_light)
+	# Token pemain (tidak menelan tap).
+	village_player_token = TextureRect.new()
+	village_player_token.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Game-feel: pivot di kaki (tengah-bawah, (20, 56)) supaya stretch
+	# dash (scale.x) melebar dari kaki, bukan dari tengah badan.
+	village_player_token.pivot_offset = Vector2(20, 56)
+	village_player_token.custom_minimum_size = Vector2(40, 56)
+	village_player_token.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_player_token.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_player_token.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_player_token.texture = _village_player_sprite(false)
+	board_wrap.add_child(village_player_token)
 	# id, nama, tile, span, sprite, primary?
 	var defs := [
 		{"id": "sefirah", "name": "Sefirah Castle", "tile": Vector2i(0, 0), "span": 2, "icon": "res://sprites/village/castle.png"},
@@ -5816,27 +5914,7 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		if stand.y >= VILLAGE_ROWS:
 			stand = tile + Vector2i(-1, 0)
 		village_object_stand[oid] = stand
-	# Kolam cahaya hangat di bawah token (referensi kedua Klein): token
-	# gelap harus terbaca di atas papan gelap TANPA outline putih terang
-	# (yang dikritik penonton reel itu) — jadi cahayanya yang redup,
-	# bukan garis di sekeliling karakter. Di bawah token, di atas latar.
-	village_player_light = TextureRect.new()
-	village_player_light.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	village_player_light.custom_minimum_size = Vector2(64, 64)
-	village_player_light.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	village_player_light.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	village_player_light.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	village_player_light.texture = _village_light_texture()
-	board_wrap.add_child(village_player_light)
-	# Token pemain (di atas tombol, tapi tidak menelan tap).
-	village_player_token = TextureRect.new()
-	village_player_token.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	village_player_token.custom_minimum_size = Vector2(40, 56)
-	village_player_token.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	village_player_token.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	village_player_token.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	village_player_token.texture = _village_player_sprite(false)
-	board_wrap.add_child(village_player_token)
+	# (Token + cahayanya sudah dibuat di atas, sebelum tombol — lihat atas.)
 	_village_snap_token()
 
 
@@ -5985,16 +6063,29 @@ func _village_update_walk(delta: float) -> void:
 		var g: Dictionary = village_ghosts[i]
 		g["life"] = float(g["life"]) - delta
 		var node := g["node"] as TextureRect
+		var glow := g.get("glow") as TextureRect
 		if float(g["life"]) <= 0.0:
 			node.queue_free()
+			if glow != null:
+				glow.queue_free()
 			village_ghosts.remove_at(i)
 		else:
 			var m := node.modulate
-			m.a = clampf(float(g["life"]) / 0.3, 0.0, 0.55)
+			m.a = clampf(float(g["life"]) / 0.28, 0.0, 0.75)
 			node.modulate = m
+			if glow != null:
+				var gm := glow.modulate
+				gm.a = clampf(float(g["life"]) / 0.28, 0.0, 0.6)
+				glow.modulate = gm
 	if village_walk_freeze > 0.0:
 		# Freeze 180 ms saat tiba (pola Pixel FX): token diam sejenak,
 		# lalu interaksi terbuka.
+		# Game-feel: squash tiba (lebar 0.8) spring back ke 1.0 selama
+		# freeze — pendaratan terasa "duduk" sebelum interaksi terbuka.
+		if village_walk_dash and village_player_token != null:
+			var ff := 1.0 - clampf(village_walk_freeze / VILLAGE_ARRIVE_FREEZE, 0.0, 1.0)
+			var fs := ff * ff * (3.0 - 2.0 * ff)
+			village_player_token.scale = Vector2(0.8 + 0.2 * fs, 1.0)
 		village_walk_freeze -= delta * village_walk_speed_mult
 		if village_walk_freeze <= 0.0:
 			village_walk_freeze = 0.0
@@ -6006,14 +6097,26 @@ func _village_update_walk(delta: float) -> void:
 		return
 	village_walk_t += delta * village_walk_speed_mult
 	var frac := clampf(village_walk_t / village_walk_dur, 0.0, 1.0)
-	# Jalan: ease halus sepanjang gerakan (bukan linear). Dash: linear,
-	# terasa cepat + jejak.
+	# Jalan: ease halus sepanjang gerakan (bukan linear).
+	# Dash: ease-out KUAT (referensi @game_feel_prompts, ditulis ulang):
+	# e = 1−(1−q)^2.2 — meluncur cepat di awal, mendarat lembut ke
+	# freeze 180 ms. DURASI tetap 0.09 dtk/tile (yang sudah disetujui).
 	var e := frac
-	if not village_walk_dash:
+	if village_walk_dash:
+		e = 1.0 - pow(1.0 - frac, 2.2)
+	else:
 		e = frac * frac * (3.0 - 2.0 * frac)
 	var pos: Vector2 = village_walk_from.lerp(village_walk_to, e)
 	village_player_token.position = pos - Vector2(20, 50)
 	_village_place_light()
+	# Game-feel: stretch di tengah dash (lebar ~1.6x) lalu squash 0.8
+	# saat tiba — pivot di kaki (pivot_offset token = (20, 56)) supaya
+	# kaki tetap di tile, badan yang melebar. Hanya dash; jalan biasa
+	# tidak berubah. Puncak 1.6 (bukan 1.7 referensi) supaya kurva
+	# nyambung mulus ke squash 0.8 di frac = 1.0.
+	if village_walk_dash and village_player_token != null:
+		var sx := 1.0 + 0.7 * sin(PI * frac) - 0.2 * frac
+		village_player_token.scale = Vector2(sx, 1.0)
 	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
 	village_walk_anim_t += delta * village_walk_speed_mult
 	var step := 0.07 if village_walk_dash else 0.11
@@ -6023,8 +6126,10 @@ func _village_update_walk(delta: float) -> void:
 		village_player_token.texture = _village_player_sprite(walking)
 	if village_walk_dash:
 		# Jejak afterimage emas (Pixel FX "run with after-images").
+		# Game-feel: 1 ghost tiap 0.025 dtk, fade 0.28 dtk (dulu 0.06 /
+		# 0.3) — jejak lebih rapat; warna tetap emas (palet Frenk).
 		village_walk_ghost_t += delta * village_walk_speed_mult
-		if village_walk_ghost_t >= 0.06:
+		if village_walk_ghost_t >= 0.025:
 			village_walk_ghost_t = 0.0
 			_village_spawn_ghost(pos)
 	if frac >= 1.0:
@@ -6044,6 +6149,21 @@ func _village_update_walk(delta: float) -> void:
 func _village_spawn_ghost(pos: Vector2) -> void:
 	if village_board == null:
 		return
+	# Polish round: tiap jejak ditemani kolam cahaya emas di bawahnya —
+	# sprite pemain (Seer abu-biru gelap) yang ditint emas saja tetap
+	# gelap di atas papan gelap; cakram cahaya inilah yang membuat jejak
+	# terbaca (pola yang sama dengan jejak battle di board.gd).
+	var gl := TextureRect.new()
+	gl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gl.custom_minimum_size = Vector2(64, 64)
+	gl.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	gl.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	gl.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	gl.texture = _village_light_texture()
+	gl.modulate = Color(1, 1, 1, 0.6)
+	gl.position = pos - Vector2(32, 54)
+	village_board.add_child(gl)
+	village_board.move_child(gl, village_player_token.get_index())
 	var g := TextureRect.new()
 	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	g.custom_minimum_size = Vector2(40, 56)
@@ -6051,17 +6171,25 @@ func _village_spawn_ghost(pos: Vector2) -> void:
 	g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	g.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	g.texture = village_player_token.texture
-	g.modulate = Color(0.788, 0.635, 0.153, 0.55)  # emas, memudar
+	# Polish round: emas TERANG (1.0, 0.88, 0.45), bukan emas gelap
+	# (0.788, 0.635, 0.153) — tint dikali (multiply) ke sprite gelap
+	# membuat jejak lama jadi noda gelap, bukan emas. Alpha 0.75.
+	g.modulate = Color(1.0, 0.88, 0.45, 0.75)
 	g.position = pos - Vector2(20, 50)
 	village_board.add_child(g)
-	# Token harus tetap di atas jejak.
-	village_board.move_child(village_player_token, village_board.get_child_count() - 1)
-	village_ghosts.append({"node": g, "life": 0.3})
+	# Jejak masuk TEPAT DI BAWAH token (bukan token naik ke atas):
+	# token dibuat di bawah tombol objek supaya nameplate selalu terbaca,
+	# dan jejak tidak boleh mengembalikannya ke atas.
+	village_board.move_child(g, village_player_token.get_index())
+	village_ghosts.append({"node": g, "glow": gl, "life": 0.28})
 
 
 func _village_clear_ghosts() -> void:
 	for g in village_ghosts:
 		(g["node"] as TextureRect).queue_free()
+		var glow := g.get("glow") as TextureRect
+		if glow != null:
+			glow.queue_free()
 	village_ghosts.clear()
 
 
@@ -6072,12 +6200,15 @@ func _village_cancel_walk() -> void:
 	_village_clear_ghosts()
 	if village_player_token != null:
 		village_player_token.texture = _village_player_sprite(false)
+		village_player_token.scale = Vector2.ONE
 
 
 # Tiba: catat (test hook) lalu jalankan interaksi objek — atau tidak ada
 # (jalan ke tile kosong). Dipanggil sekali per jalan.
 func _village_arrive(oid: String) -> void:
 	village_walk_count += 1
+	if village_player_token != null:
+		village_player_token.scale = Vector2.ONE
 	if oid == "":
 		return
 	_village_run_action(oid)
@@ -6134,8 +6265,12 @@ func _build_shop_screen() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# Inside the outer screen ScrollContainer this one reports a 0 minimum
 	# height (it can always scroll), so pin a minimum or the rows collapse.
-	scroll.custom_minimum_size = Vector2(0, 220)
+	# Polish round: 220 -> 420 — 220 hanya muat 2,5 baris dan memotong
+	# baris ke-3 di tengah huruf, sementara ~300 px di bawahnya kosong.
+	# 420 memuat 5 kartu penuh; total layar ≈ 660 px, masih muat.
+	scroll.custom_minimum_size = Vector2(0, 420)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
 	v.add_child(scroll)
 	shop_rows = VBoxContainer.new()
 	shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6203,8 +6338,12 @@ func _build_brew_screen() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	# See the shop screen: pin a minimum height or the rows collapse
 	# inside the outer screen ScrollContainer.
-	scroll.custom_minimum_size = Vector2(0, 150)
+	# Polish round: 150 -> 180 — 150 memotong kartu resep pertama di
+	# tengah baris bahan; 180 masih muat bersama BACK (konten di atas
+	# resep ≈ 520 px). Scrollbar di-style (dulu pil abu-abu default).
+	scroll.custom_minimum_size = Vector2(0, 180)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
 	v.add_child(scroll)
 	brew_rows = VBoxContainer.new()
 	brew_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -6246,6 +6385,7 @@ func _build_sefirah_screen() -> void:
 		v.add_child(ab)
 
 	sefirah_msg = _make_label("", 15, UITheme.GOLD, true)
+	sefirah_msg.visible = false
 	v.add_child(sefirah_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -6253,6 +6393,23 @@ func _build_sefirah_screen() -> void:
 
 
 # --- Dungeon end panel (win/lose) ------------------------------------
+# Polish round: scrim redup di belakang panel modal — tanpa scrim, teks
+# latar menabrak tepi popup (header Standing terpotong, teks brew
+# terpotong di tengah kata, footer title mengintip di bawah panel).
+# ColorRect 1280x720 (ukuran kanvas), MOUSE_FILTER_IGNORE (visual saja —
+# input tetap seperti sekarang), visibilitas mengikuti panel lewat sinyal
+# visibility_changed (jadi tidak ada call-site yang perlu diubah).
+func _add_modal_scrim(center: CenterContainer, panel: PanelContainer) -> void:
+	var scrim := ColorRect.new()
+	scrim.color = Color(0, 0, 0, 0.55)
+	scrim.custom_minimum_size = Vector2(1280, 720)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	scrim.visible = false
+	center.add_child(scrim)
+	center.move_child(scrim, 0)  # di belakang panel, di atas layar
+	panel.visibility_changed.connect(func() -> void: scrim.visible = panel.visible)
+
+
 func _build_end_panel() -> void:
 	# Centered via a full-rect CenterContainer: PRESET_CENTER on the panel
 	# itself mis-centers once the panel grows (its top-left lands at the
@@ -6280,6 +6437,7 @@ func _build_end_panel() -> void:
 
 	end_panel.visible = false
 	end_center.add_child(end_panel)
+	_add_modal_scrim(end_center, end_panel)
 
 
 # --- Generic popup panel (Stage 3: drink confirmation / result / losing control) ---
@@ -6306,6 +6464,7 @@ func _build_popup_panel() -> void:
 	popup_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	popup_scroll.custom_minimum_size = Vector2(0, 120)
 	UITheme.style_scrollbar(popup_scroll.get_v_scroll_bar())
+	popup_scroll.get_v_scroll_bar().value_changed.connect(_update_popup_hint)
 	vbox.add_child(popup_scroll)
 	popup_text = _make_label("", 16, UITheme.PARCHMENT, true)
 	# A bare Label inside a ScrollContainer keeps its minimum width —
@@ -6314,6 +6473,13 @@ func _build_popup_panel() -> void:
 	# the label its full width (same pattern as the dialogue panel).
 	popup_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	popup_scroll.add_child(popup_text)
+	# Polish round: petunjuk scroll — HOW TO PLAY menyembunyikan semua
+	# bullet di bawah lipatan tanpa petunjuk (scrollbar-nya tak terlihat
+	# sebelum ronde ini). Label ini hanya muncul bila isi meluber dan
+	# belum sampai bawah (pola yang sama dengan contracts_hint).
+	popup_hint = _make_label("▼ Scroll for more", 14, UITheme.TEXT_MUTED, true)
+	popup_hint.visible = false
+	vbox.add_child(popup_hint)
 	popup_primary = _make_primary_button("CONTINUE")
 	popup_primary.pressed.connect(_on_popup_primary)
 	vbox.add_child(popup_primary)
@@ -6323,11 +6489,14 @@ func _build_popup_panel() -> void:
 
 	popup_panel.visible = false
 	popup_center.add_child(popup_panel)
+	_add_modal_scrim(popup_center, popup_panel)
 
 
 # Size the popup text scroll to the wrapped text: short popups stay
 # compact, long ones (quest details, drink warnings) grow to a cap and
 # scroll instead of running off the 720 px viewport.
+# Polish round: cap 340 -> 380 — HOW TO PLAY menampilkan lebih banyak
+# isi (lebih sedikit bullet tersembunyi); total popup ≈ 570 px, muat.
 func _fit_popup_scroll() -> void:
 	if popup_scroll == null or popup_text == null:
 		return
@@ -6335,7 +6504,19 @@ func _fit_popup_scroll() -> void:
 	await get_tree().process_frame
 	var h := popup_text.size.y
 	if h > 0.0:
-		popup_scroll.custom_minimum_size.y = clampf(h, 120.0, 340.0)
+		popup_scroll.custom_minimum_size.y = clampf(h, 120.0, 380.0)
+	call_deferred("_update_popup_hint")
+
+
+# Polish round: "▼ Scroll for more" di bawah isi popup — hanya bila isi
+# meluber DAN belum sampai bawah. Dipanggil setelah layout (_fit_popup_
+# scroll) dan tiap kali scrollbar bergerak.
+func _update_popup_hint() -> void:
+	if popup_hint == null or popup_scroll == null:
+		return
+	var bar := popup_scroll.get_v_scroll_bar()
+	var maxv := bar.max_value - bar.page
+	popup_hint.visible = maxv > 4.0 and bar.value < maxv - 4.0
 
 # --- Screen engine ----------------------------------------------------------
 func show_screen(sname: String) -> void:
@@ -7054,7 +7235,7 @@ func _refresh_sefirah() -> void:
 func _on_rest_sefirah() -> void:
 	_sfx("click")
 	if bool(save_state.data.get("sefirah_rest_used", false)):
-		sefirah_msg.text = "You have already rested on this visit. Return to the village first, then come again."
+		_set_sefirah_msg("You have already rested on this visit. Return to the village first, then come again.")
 		return
 	save_state.data["madness"] = maxi(int(save_state.data.get("madness", 0)) - SEFIRAH_REST_MADNESS, 0)
 	# Fase 3: Sefirah rest heals wounds like the Inn, then restores HP.
@@ -7064,14 +7245,14 @@ func _on_rest_sefirah() -> void:
 	save_state.data["sefirah_rest_used"] = true
 	save_state.save()
 	_refresh_sefirah()
-	sefirah_msg.text = "You rest overnight at Sefirah Castle. Madness -30, HP/SP fully restored. Game saved."
+	_set_sefirah_msg("You rest overnight at Sefirah Castle. Madness -30, HP/SP fully restored. Game saved.")
 
 
 func _on_visit_anchor(anchor_id: String) -> void:
 	_sfx("click")
 	var used: Array = save_state.data.get("sefirah_anchors_used", [])
 	if used.has(anchor_id):
-		sefirah_msg.text = "You have already visited this anchor on this visit."
+		_set_sefirah_msg("You have already visited this anchor on this visit.")
 		return
 	var aname := anchor_id
 	var lost := false
@@ -7083,9 +7264,9 @@ func _on_visit_anchor(anchor_id: String) -> void:
 		# Fase 3: a lost anchor still "answers" — with the lost line.
 		var lost_line := GameDialogue.anchor_line(anchor_id, true)
 		if lost_line != "":
-			sefirah_msg.text = "%s: %s" % [GameDialogue.anchor_name(anchor_id), lost_line]
+			_set_sefirah_msg("%s: %s" % [GameDialogue.anchor_name(anchor_id), lost_line])
 		else:
-			sefirah_msg.text = "%s is already lost — there is nothing left for you to visit there." % aname
+			_set_sefirah_msg("%s is already lost — there is nothing left for you to visit there." % aname)
 		return
 	used.append(anchor_id)
 	save_state.data["sefirah_anchors_used"] = used
@@ -7095,17 +7276,17 @@ func _on_visit_anchor(anchor_id: String) -> void:
 	# Fase 4: baris ending (L3/L4/B3/B4) kalau ending sudah diambil.
 	var line := GameDialogue.anchor_line(anchor_id, false, save_state.data)
 	if line != "":
-		sefirah_msg.text = "%s: \"%s\" (Madness -15.)" % [GameDialogue.anchor_name(anchor_id), line]
+		_set_sefirah_msg("%s: \"%s\" (Madness -15.)" % [GameDialogue.anchor_name(anchor_id), line])
 	else:
-		sefirah_msg.text = "You remember %s. Your heart calms again. Madness -15." % aname
+		_set_sefirah_msg("You remember %s. Your heart calms again. Madness -15." % aname)
 
 
 func _on_save_sefirah() -> void:
 	_sfx("click")
 	if save_state.save():
-		sefirah_msg.text = "Game saved at Sefirah Castle."
+		_set_sefirah_msg("Game saved at Sefirah Castle.")
 	else:
-		sefirah_msg.text = "Failed to save the game."
+		_set_sefirah_msg("Failed to save the game.")
 
 
 # --- Automatic tests (headless) -----------------------------------------------
@@ -7892,7 +8073,14 @@ func _take_screenshot() -> void:
 		if autotest_mode in ["screenshot-abilities", "screenshot-dungeon-hud"]:
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
 			# for visual verification of the Ability panel / new HUD.
+			# Polish round: set Max HP/SP too (30/14) — the mode used to
+			# show S7 abilities with S9 vitals (20/20), unlike the
+			# autotest (which sets them) and unlike real play.
 			save_state.data["sequence"] = 7
+			save_state.data["max_hp"] = 30
+			save_state.data["hp"] = 30
+			save_state.data["max_sp"] = 14
+			save_state.data["sp"] = 14
 			save_state.add_item("paper", 3)
 			save_state.add_item("paper_figurine", 1)
 			save_state.data["madness"] = 35

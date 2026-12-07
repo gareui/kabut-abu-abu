@@ -170,6 +170,22 @@ static func card_style() -> StyleBoxFlat:
 	return s
 
 
+# Frameless card (village stats): same 12 px padding as card_style, but
+# fully transparent, no border — the village board is frameless (Tugas 4),
+# so the stats card above it should not be the one framed box on the
+# screen. The chips keep their grouping from the padding + spacing.
+static func frameless_style() -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = Color(0, 0, 0, 0)
+	s.set_border_width_all(0)
+	s.set_corner_radius_all(0)
+	s.content_margin_left = 12
+	s.content_margin_right = 12
+	s.content_margin_top = 12
+	s.content_margin_bottom = 12
+	return s
+
+
 # Thin bronze frame for a portrait / emblem (transparent fill, 1 px
 # bronze border, 4 px padding).
 static func frame_style() -> StyleBoxFlat:
@@ -331,7 +347,13 @@ static func make_divider() -> HBoxContainer:
 
 # --- Scrollbars + sliders ---------------------------------------------------------------
 # Slim bronze grabber on a deep track — replaces the default wide gray bar.
+# Polish round: the StyleBoxFlat overrides alone give the bar a 0 px
+# minimum width (no content margins, no borders), so a styled scrollbar
+# collapsed to width 0 and never rendered (proven by probe: passive
+# ScrollContainer label 122 px vs 50 px viewport, vbar size (0, 50)).
+# Pin a 10 px minimum width so the bar actually paints.
 static func style_scrollbar(bar: ScrollBar) -> void:
+	bar.custom_minimum_size = Vector2(10, 0)
 	var track := StyleBoxFlat.new()
 	track.bg_color = PANEL_DEEP
 	track.set_corner_radius_all(0)

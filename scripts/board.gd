@@ -16,8 +16,9 @@ var time := 0.0
 # filenya ada — sprite hilang = placeholder code-drawn, TIDAK PERNAH crash.
 var sprites: Dictionary = {}
 # Status Effects Langkah 1 (api): ikon pip burn di atas HP bar musuh.
-# sprites/icons/status_burn.png (12x12, api oranye redup); bila hilang,
-# fallback code-drawn (dua lingkaran api). Muat sekali di _ready.
+# sprites/icons/status_burn.png (file 12x12, api oranye redup, digambar
+# 16x16 sejak polish round); bila hilang, fallback code-drawn (dua
+# lingkaran api). Muat sekali di _ready.
 var _burn_icon: Texture2D = null
 # Fase 3 (Klein 2026-12-07): folder override sprite custom — file di sini
 # (struktur sama seperti res://sprites/, mis. custom/player/seer_idle.png)
@@ -154,21 +155,30 @@ func _sprite_for(key: String, walk_frame: int = 0) -> Texture2D:
 # Gambar sprite karakter 20x28 -> 60x84 px, kaki di baris bawah tile
 # (kepala menumpang tile di atas — benar untuk top-down). flip_x untuk
 # facing kiri. modulate untuk alpha (ilusi 0.45). bob_px = 1 px code bob.
-func _draw_character_sprite(center: Vector2, tex: Texture2D, flip_x: bool, modulate: Color, bob_px: float = 0.0) -> void:
-	var rect := Rect2(center + Vector2(-30, -54 + bob_px), Vector2(60, 84))
-	if flip_x:
-		draw_set_transform(center + Vector2(0, bob_px), 0.0, Vector2(-1, 1))
-		draw_texture_rect(tex, Rect2(Vector2(-30, -54), Vector2(60, 84)), false, modulate, false)
-		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	else:
-		draw_texture_rect(tex, rect, false, modulate, false)
+# stretch (game-feel): skala dari KAKI (pivot tengah-bawah) — dash
+# (lebar ~1.6x) dan squash saat kena hit. Default ONE = gambar sama
+# persis seperti sebelumnya (rect dihitung dari kaki, bukan dari tengah).
+func _draw_character_sprite(center: Vector2, tex: Texture2D, flip_x: bool, modulate: Color, bob_px: float = 0.0, stretch: Vector2 = Vector2.ONE) -> void:
+	var feet := center + Vector2(0, 30 + bob_px)
+	var sc := Vector2(stretch.x * (-1.0 if flip_x else 1.0), stretch.y)
+	draw_set_transform(feet, 0.0, sc)
+	draw_texture_rect(tex, Rect2(Vector2(-30, -84), Vector2(60, 84)), false, modulate, false)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # Lapisan visual Fase 2 ("juice") — murni kosmetik, tidak menyentuh logika.
 var popups: Array = []       # {pos: Vector2, text: String, color: Color, t: float, ttl: float}
 var flashes: Dictionary = {} # tile Vector2i -> {color: Color, t: float}
-var particles: Array = []    # {pos: Vector2, vel: Vector2, t: float, ttl: float, col: Color, size: float}
+var particles: Array = []    # {pos: Vector2, vel: Vector2, t: float, ttl: float, col: Color, size: float, grav: float}
 const FLASH_TTL := 0.25
 const PARTICLE_CAP := 100
+# Game-feel: kilat putih + squash saat unit kena hit (dipicu _fx_hit di
+# main.gd — melee, proyektil, dan serangan musuh ke pemain). tile ->
+# {t: float, ttl: float}; ttl disimpan per entri supaya fx_slowmo
+# (screenshot 2.5x) ikut memperlambatnya.
+var unit_flashes: Dictionary = {}
+var unit_squash: Dictionary = {}
+const UNIT_FLASH_TTL := 0.08  # referensi: 3 frame @60fps (~0.05 dtk); 0.08 supaya terbaca di turn-based
+const UNIT_SQUASH_TTL := 0.15
 
 # --- Combat FX: proyektil + tebasan (Tugas 2, 7 Des 2026) ------------------
 # Murni visual: damage sudah diterapkan main.gd SEBELUM efek diterbangkan
@@ -210,6 +220,7 @@ func _process(delta: float) -> void:
 	_update_popups(delta)
 	_update_flashes(delta)
 	_update_particles(delta)
+	_update_unit_fx(delta)
 	_update_projectiles(delta)
 	_update_slashes(delta)
 	_update_fire_embers(delta)
@@ -337,8 +348,13 @@ func _draw_hover() -> void:
 
 # Battle walk/dash (ronde ini): jejak afterimage emas selama dash —
 # sprite pemain yang sama (frame walk_1), modulate emas, alpha memudar
-# mengikuti sisa life (0.55 -> 0). Digambar SEBELUM unit, jadi token
+# mengikuti sisa life (0.8 -> 0). Digambar SEBELUM unit, jadi token
 # yang asli selalu di atas jejaknya.
+# Polish round: tint emas TERANG (1.0, 0.88, 0.45) + lingkaran cahaya
+# emas di bawah tiap jejak — tint emas gelap lama (0.788, 0.635, 0.153)
+# dikali ke sprite gelap jadi noda gelap, bukan emas, dan jejak tidak
+# terbaca di lantai dungeon yang gelap. Alpha cap 0.55 -> 0.8.
+# Timing/life (0.3) TIDAK berubah.
 func _draw_battle_ghosts() -> void:
 	if game.battle_walk_ghosts.is_empty():
 		return
@@ -348,9 +364,11 @@ func _draw_battle_ghosts() -> void:
 	if tex == null:
 		return
 	for g in game.battle_walk_ghosts:
-		var a := clampf(float(g["life"]) / 0.3, 0.0, 0.55)
+		var a := clampf(float(g["life"]) / 0.28, 0.0, 0.8)
+		draw_circle(g["center"] + Vector2(0, game.TILE * 0.28),
+			game.TILE * 0.34, Color(0.788, 0.635, 0.153, 0.22 * a))
 		_draw_character_sprite(g["center"], tex, game.player_facing < 0,
-			Color(0.788, 0.635, 0.153, a))
+			Color(1.0, 0.88, 0.45, a))
 
 
 func _draw_units() -> void:
@@ -388,10 +406,27 @@ func _draw_units() -> void:
 			var bob := 0.0
 			if ptex != null and not sprites.has(pkey + "_walk_1"):
 				bob = 1.0 if pwf == 1 else 0.0
+			# Game-feel: kilat + squash saat kena hit (dari _fx_hit).
+			var pfx := _unit_fx(pos)
+			var pmod: Color = pfx[0]
+			var pstretch: Vector2 = pfx[1]
+			# Game-feel: stretch dash — satu kurva untuk seluruh dash
+			# (frac keseluruhan, bukan per tile): lebar 1.0 -> ~1.6
+			# tengah -> 0.8 saat tiba, lalu spring back selama freeze.
+			if game.battle_walk_active and game.battle_walk_dash:
+				var f: float = game._battle_walk_frac()
+				pstretch = Vector2(1.0 + 0.7 * sin(PI * f) - 0.2 * f, 1.0)
+			elif game.battle_walk_freeze > 0.0 and game.battle_walk_dash:
+				var ff := 1.0 - clampf(game.battle_walk_freeze / game.VILLAGE_ARRIVE_FREEZE, 0.0, 1.0)
+				var fs := ff * ff * (3.0 - 2.0 * ff)
+				pstretch = Vector2(0.8 + 0.2 * fs, 1.0)
 			if ptex != null:
-				_draw_character_sprite(c, ptex, game.player_facing < 0, Color.WHITE, bob)
+				_draw_character_sprite(c, ptex, game.player_facing < 0, pmod, bob, pstretch)
 			else:
-				draw_circle(c, r, Color(0.62, 0.72, 0.92))
+				var pbody := Color(0.62, 0.72, 0.92)
+				if pmod != Color.WHITE:
+					pbody = pbody * 2.5
+				draw_circle(c, r, pbody)
 				draw_arc(c, r, 0, TAU, 32, Color(0.95, 0.95, 1.0), 2.0)
 				_draw_centered_text(font, c + Vector2(0, letter_dy), "S", letter_size, Color(0.08, 0.08, 0.14))
 			_draw_hp_bar(c + Vector2(-game.TILE * 0.32, hp_dy), game.player["hp"],
@@ -407,8 +442,12 @@ func _draw_units() -> void:
 			# Hantu/cumi/penjaga melayang, bukan berjalan: bob 2 px.
 			ebob = -2.0 if walk_frame == 1 and etype in ["wraith", "lavos_squid", "stone_guardian"] else (1.0 if walk_frame == 1 else 0.0)
 		var flip := int(e["pos"].x) > int(game.player["pos"].x)
+		# Game-feel: kilat + squash saat kena hit (dari _fx_hit).
+		var efx := _unit_fx(pos)
+		var emod: Color = efx[0]
+		var estretch: Vector2 = efx[1]
 		if etex != null:
-			_draw_character_sprite(c, etex, flip, Color.WHITE, ebob)
+			_draw_character_sprite(c, etex, flip, emod, ebob, estretch)
 		else:
 			var body := Color(0.75, 0.30, 0.20)
 			var letter := "B"
@@ -447,6 +486,8 @@ func _draw_units() -> void:
 				# Fase 4: dark purple — satu-satunya musuh dengan warna ini.
 				body = Color(0.45, 0.25, 0.65)
 				letter = "H"
+			if emod != Color.WHITE:
+				body = body * 2.5
 			draw_circle(c, r, body)
 			draw_arc(c, r, 0, TAU, 32, Color(0.15, 0.08, 0.08), 2.0)
 			_draw_centered_text(font, c + Vector2(0, letter_dy), letter, letter_size, Color(0.95, 0.95, 0.95))
@@ -462,12 +503,13 @@ func _draw_units() -> void:
 
 
 # Status Effects Langkah 1 (api): pip status di atas HP bar musuh.
-# Satu pip 12x12 (ikon status_burn.png, atau dua lingkaran api bila
-# ikon hilang) + angka sisa giliran di sampingnya. Telegraph (§4.3):
-# ikon berkedip PELAN (alpha berdenyut) — musuh ini akan menyebar api
-# bila mati. JANGAN pakai outline: cincin merah sudah dipakai Danger
-# Intuition. Langkah 2 menambah pip bleed (droplet) + racun (vial) di
-# sini, urutan tetap api -> bleed -> racun.
+# Polish round: pip 12x12 -> 16x16 + cakram gelap di belakangnya + angka
+# 11 -> 13 px — pip lama terlalu kecil di lantai dungeon gelap dan angka
+# sisa gilirannya tenggelam. Telegraph (§4.3): ikon berkedip PELAN
+# (alpha berdenyut) — musuh ini akan menyebar api bila mati. JANGAN
+# pakai outline: cincin merah sudah dipakai Danger Intuition. Langkah 2
+# menambah pip bleed (droplet) + racun (vial) di sini, urutan tetap
+# api -> bleed -> racun.
 func _draw_status_pips(c: Vector2, e: Dictionary, hp_dy: float) -> void:
 	var burning := int(e.get("burning", 0))
 	if burning <= 0:
@@ -475,15 +517,16 @@ func _draw_status_pips(c: Vector2, e: Dictionary, hp_dy: float) -> void:
 	var font := ThemeDB.fallback_font
 	var pulse := 0.65 + 0.35 * sin(time * 2.5)
 	var top := c + Vector2(-8, hp_dy - 10.0)
+	draw_circle(top, 9.0, Color(0, 0, 0, 0.55 * pulse))
 	if _burn_icon != null:
-		draw_texture_rect(_burn_icon, Rect2(top - Vector2(6, 6), Vector2(12, 12)),
+		draw_texture_rect(_burn_icon, Rect2(top - Vector2(8, 8), Vector2(16, 16)),
 			false, Color(1, 1, 1, pulse), false)
 	else:
 		# Fallback code-drawn (pola Fase 3): api oranye + inti kuning.
-		draw_circle(top, 6.0, Color(0.788, 0.416, 0.118, pulse))
-		draw_circle(top + Vector2(0, 2), 3.0, Color(0.949, 0.757, 0.306, pulse))
-	_draw_centered_text(font, top + Vector2(12, 4), str(burning),
-		11, Color(0.949, 0.757, 0.306, pulse))
+		draw_circle(top, 8.0, Color(0.788, 0.416, 0.118, pulse))
+		draw_circle(top + Vector2(0, 2), 4.0, Color(0.949, 0.757, 0.306, pulse))
+	_draw_centered_text(font, top + Vector2(15, 5), str(burning),
+		13, Color(0.949, 0.757, 0.306, pulse))
 
 
 # Obor dungeon (Flaming Jump): sprite torch_1/2 (flicker 2-frame,
@@ -660,13 +703,67 @@ func _draw_popups() -> void:
 		var frac := clampf(1.0 - float(p["t"]) / float(p["ttl"]), 0.0, 1.0)
 		var col: Color = p["color"]
 		col.a = frac
+		# Game-feel: damage number pop 120-160% (Orbiting Blades,
+		# @game_feel_prompts, ditulis ulang) — angka muncul membesar
+		# ~150% lalu mengecil ke ukuran normal dalam 0.15 dtk.
+		var base_size := int(game.TILE * 0.31)
+		var sz := base_size
+		var pt := float(p["t"])
+		if pt < 0.15:
+			var pr := 1.0 - pt / 0.15
+			sz = int(float(base_size) * (1.0 + 0.5 * pr))
 		# Naik ~42 px/dtk selama hidupnya, lalu memudar.
 		var pos: Vector2 = p["pos"] + Vector2(0, -42.0 * float(p["t"]))
-		_draw_centered_text(font, pos + Vector2(0, 6), p["text"], int(game.TILE * 0.31), col)
+		_draw_centered_text(font, pos + Vector2(0, 6), p["text"], sz, col)
 
 
 func flash_tile(tile: Vector2i, col: Color) -> void:
 	flashes[tile] = {"color": col, "t": 0.0}
+
+
+# Game-feel (referensi @game_feel_prompts, ditulis ulang): kilat putih
+# (White Flash) + squash saat unit di tile ini kena hit. Dipanggil dari
+# _fx_hit (main.gd). Kilat = modulate > 1 (sprite memutih terang);
+# squash = 1.2 lebar / 0.85 tinggi, kembali ke 1.0 dalam 0.15 dtk —
+# lebih ringan dari 1.38/0.62 referensi (pixel-art tidak boleh lembek).
+func flash_unit(tile: Vector2i) -> void:
+	var ttl := UNIT_FLASH_TTL * (2.5 if fx_slowmo else 1.0)
+	unit_flashes[tile] = {"t": 0.0, "ttl": ttl}
+
+
+func squash_unit(tile: Vector2i) -> void:
+	var ttl := UNIT_SQUASH_TTL * (2.5 if fx_slowmo else 1.0)
+	unit_squash[tile] = {"t": 0.0, "ttl": ttl}
+
+
+func _update_unit_fx(delta: float) -> void:
+	_update_unit_fx_dict(unit_flashes, delta)
+	_update_unit_fx_dict(unit_squash, delta)
+
+
+func _update_unit_fx_dict(d: Dictionary, delta: float) -> void:
+	var dead: Array = []
+	for t in d.keys():
+		var f: Dictionary = d[t]
+		f["t"] = float(f["t"]) + delta
+		if float(f["t"]) >= float(f.get("ttl", 0.1)):
+			dead.append(t)
+	for t in dead:
+		d.erase(t)
+
+
+# Kilat + squash aktif untuk unit di tile ini (dipakai _draw_units).
+# Mengembalikan [modulate, stretch]; default [WHITE, ONE].
+func _unit_fx(pos: Vector2i) -> Array:
+	var mod := Color.WHITE
+	var st := Vector2.ONE
+	if unit_flashes.has(pos):
+		mod = Color(2.5, 2.5, 2.5)
+	if unit_squash.has(pos):
+		var sf: Dictionary = unit_squash[pos]
+		var r := clampf(1.0 - float(sf["t"]) / float(sf.get("ttl", UNIT_SQUASH_TTL)), 0.0, 1.0)
+		st = Vector2(1.0 + 0.2 * r, 1.0 - 0.15 * r)
+	return [mod, st]
 
 
 func _update_flashes(delta: float) -> void:
@@ -694,9 +791,11 @@ func spawn_particles(tile: Vector2i, kind: String) -> void:
 	var count := 0
 	match kind:
 		"dust":
-			count = 4
+			# Game-feel: 5 puff (referensi Dust Kick) — dulu 4.
+			count = 5
 		"hit":
-			count = 6
+			# Game-feel: 12 spark (referensi Spark Burst) — dulu 6.
+			count = 12
 		"ember":
 			count = 10
 		_:
@@ -706,13 +805,15 @@ func spawn_particles(tile: Vector2i, kind: String) -> void:
 		if particles.size() >= PARTICLE_CAP:
 			return
 		var p := {"pos": c, "vel": Vector2.ZERO, "t": 0.0,
-			"ttl": 0.6, "col": Color.WHITE, "size": 3.0}
+			"ttl": 0.6, "col": Color.WHITE, "size": 3.0, "grav": 0.0}
 		match kind:
 			"dust":
 				p["vel"] = Vector2(randf_range(-14.0, 14.0), randf_range(-26.0, -8.0))
 				p["ttl"] = randf_range(0.5, 0.8)
 				p["col"] = Color(0.7, 0.7, 0.75, 0.8)
 				p["size"] = randf_range(3.0, 6.0)
+				# Debu jatuh pelan kembali ke lantai.
+				p["grav"] = 120.0
 			"hit":
 				var a := randf_range(0.0, TAU)
 				var sp := randf_range(60.0, 140.0)
@@ -720,11 +821,15 @@ func spawn_particles(tile: Vector2i, kind: String) -> void:
 				p["ttl"] = randf_range(0.25, 0.45)
 				p["col"] = Color(1.0, 0.85, 0.4)
 				p["size"] = randf_range(2.0, 4.0)
+				# Game-feel: spark punya gravitasi — melengkung jatuh
+				# ke lantai (referensi Spark Burst), bukan melayang lurus.
+				p["grav"] = 300.0
 			"ember":
 				p["vel"] = Vector2(randf_range(-10.0, 10.0), randf_range(-70.0, -35.0))
 				p["ttl"] = randf_range(0.6, 1.0)
 				p["col"] = Color(1.0, randf_range(0.45, 0.65), 0.15)
 				p["size"] = randf_range(2.0, 3.5)
+				p["grav"] = 0.0  # bara naik, tidak jatuh
 		particles.append(p)
 
 
@@ -735,6 +840,11 @@ func _update_particles(delta: float) -> void:
 		if float(p["t"]) >= float(p["ttl"]):
 			particles.remove_at(i)
 			continue
+		# Game-feel: gravitasi per partikel (spark jatuh, debu turun
+		# pelan, bara naik) — .get() untuk partikel lama tanpa key.
+		var g := float(p.get("grav", 0.0))
+		if g != 0.0:
+			p["vel"] = (p["vel"] as Vector2) + Vector2(0, g) * delta
 		p["pos"] = (p["pos"] as Vector2) + (p["vel"] as Vector2) * delta
 
 
@@ -754,7 +864,7 @@ func _draw_particles() -> void:
 func _spawn_particle_at(pos: Vector2, vel: Vector2, col: Color, size: float, ttl: float) -> void:
 	if particles.size() >= PARTICLE_CAP:
 		return
-	particles.append({"pos": pos, "vel": vel, "t": 0.0, "ttl": ttl, "col": col, "size": size})
+	particles.append({"pos": pos, "vel": vel, "t": 0.0, "ttl": ttl, "col": col, "size": size, "grav": 0.0})
 
 
 # Terbang dari tile penyerang ke tile target. Damage SUDAH diterapkan

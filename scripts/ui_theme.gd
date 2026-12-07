@@ -267,6 +267,30 @@ static func apply_icon_button(b: Button, primary: bool = false) -> void:
 	b.add_theme_stylebox_override("disabled", _btn_style(PANEL_DEEP, STONE, 1, false, 2, 2))
 	b.add_theme_stylebox_override("focus", _focus_style())
 	b.focus_mode = Control.FOCUS_NONE
+# Compact text button (dungeon bottom bar / village status rows): same
+# states as apply_button, but 6 px side / 2 px vertical content margins —
+# the normal 20 px / 8 px margins make a 13 px label measure ~48 px tall
+# and ~256 px wide (Ronde UI probe), which blows the 152 px bottom bar.
+# With 6/2 margins a 13 px label measures ~21 px tall.
+static func apply_small_button(b: Button, primary: bool = false) -> void:
+	var border: Color = GOLD if primary else BRONZE
+	var font_col: Color = GOLD if primary else PARCHMENT
+	b.add_theme_font_override("font", display_font())
+	b.add_theme_color_override("font_color", font_col)
+	b.add_theme_color_override("font_hover_color", GOLD)
+	b.add_theme_color_override("font_pressed_color", PARCHMENT)
+	var dis_col := STONE
+	dis_col.a = 0.5
+	b.add_theme_color_override("font_disabled_color", dis_col)
+	b.add_theme_color_override("font_focus_color", GOLD)
+	b.add_theme_stylebox_override("normal", _btn_style(PANEL, border, 2, false, 6, 2))
+	b.add_theme_stylebox_override("hover", _btn_style(PANEL_LIGHT, GOLD, 2, false, 6, 2))
+	b.add_theme_stylebox_override("pressed", _btn_style(PANEL_DEEP, border, 2, false, 6, 2))
+	b.add_theme_stylebox_override("disabled", _btn_style(PANEL_DEEP, STONE, 1, false, 6, 2))
+	b.add_theme_stylebox_override("focus", _focus_style())
+	b.focus_mode = Control.FOCUS_NONE
+
+
 # primary = the ONE main action per screen (START / Depart / DRINK /
 # TAKE / popup primary): gold border + gold text, same states otherwise.
 static func apply_button(b: Button, primary: bool = false) -> void:
@@ -392,6 +416,7 @@ static func style_slider(s: HSlider) -> void:
 	track.set_corner_radius_all(0)
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = BRONZE
+	fill.set_border_width_all(0)
 	fill.set_corner_radius_all(0)
 	s.add_theme_stylebox_override("slider", track)
 	s.add_theme_stylebox_override("grabber_area", fill)
@@ -400,3 +425,94 @@ static func style_slider(s: HSlider) -> void:
 	s.add_theme_icon_override("grabber", tex)
 	s.add_theme_icon_override("grabber_highlight", tex)
 	s.add_theme_icon_override("grabber_disabled", tex)
+
+
+# --- Bullet pips (Ronde UI, 8 Des 2026) --------------------------------------
+# Pixel bullet icon 12x20 drawn procedurally (same pattern as
+# _grabber_texture): a brass cartridge with a pointed tip. Filled =
+# brass/gold body + bright tip; empty = dark stone outline only, body
+# transparent — readable at a glance without reading "Ammo 0/6".
+# Used by the dungeon ammo row and the village weapon row.
+static func bullet_pip_texture(filled: bool) -> Texture2D:
+	var img := Image.create(12, 20, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var brass := Color(0.79, 0.64, 0.15)
+	var brass_dark := Color(0.55, 0.42, 0.29)
+	var tip := Color(0.91, 0.86, 0.75)
+	var edge := Color(0.35, 0.27, 0.18)
+	if filled:
+		# Tip (rows 0-5): pointed triangle, parchment-bright.
+		for y in range(6):
+			var half := y / 2 + 1
+			for x in range(6 - half, 6 + half):
+				img.set_pixel(x, y, tip)
+		# Body (rows 6-19): brass with dark edges + bright core.
+		for y in range(6, 20):
+			for x in range(2, 10):
+				var c := brass_dark if x <= 2 or x >= 9 else brass
+				if x >= 4 and x <= 7:
+					c = Color(0.86, 0.72, 0.30)
+				img.set_pixel(x, y, c)
+		# Rim line + base.
+		for x in range(2, 10):
+			img.set_pixel(x, 6, edge)
+			img.set_pixel(x, 19, edge)
+	else:
+		# Outline only: tip triangle + body frame in dark stone.
+		var stone := Color(0.36, 0.34, 0.32)
+		for y in range(6):
+			var half := y / 2 + 1
+			img.set_pixel(6 - half, y, stone)
+			img.set_pixel(6 + half - 1, y, stone)
+		for y in range(6, 20):
+			img.set_pixel(2, y, stone)
+			img.set_pixel(9, y, stone)
+		for x in range(2, 10):
+			img.set_pixel(x, 6, stone)
+			img.set_pixel(x, 19, stone)
+	return ImageTexture.create_from_image(img)
+
+
+# Build one bullet-pip row: `filled` filled pips + `empty` empty pips,
+# 12x20 each, 2 px apart. Returns the HBoxContainer (mouse-ignore so it
+# never blocks taps on the weapon slot it sits in).
+static func make_bullet_pips(filled: int, empty: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 2)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for i in range(filled):
+		var p := TextureRect.new()
+		p.texture = bullet_pip_texture(true)
+		p.custom_minimum_size = Vector2(12, 20)
+		p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		p.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(p)
+	for i in range(empty):
+		var p := TextureRect.new()
+		p.texture = bullet_pip_texture(false)
+		p.custom_minimum_size = Vector2(12, 20)
+		p.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		p.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(p)
+	return row
+
+
+# Framed icon slot (ref 06 skill-tree style): 1 px bronze frame on a deep
+# panel, used for shop-grid slots, charm/artifact rows and framed icons.
+# `size` is the outer slot size; the caller adds the icon as a child.
+static func make_icon_slot(size: Vector2) -> PanelContainer:
+	var slot := PanelContainer.new()
+	slot.custom_minimum_size = size
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = PANEL_DEEP
+	sb.border_color = BRONZE
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(0)
+	sb.content_margin_left = 2.0
+	sb.content_margin_right = 2.0
+	sb.content_margin_top = 2.0
+	sb.content_margin_bottom = 2.0
+	slot.add_theme_stylebox_override("panel", sb)
+	return slot

@@ -262,7 +262,9 @@ func _draw() -> void:
 		return
 	_draw_floor_and_walls()
 	_draw_water()
+	_draw_light_pools()
 	_draw_move_preview()
+	_draw_walk_path()
 	_draw_torches()
 	_draw_flames()
 	_draw_illusion()
@@ -338,8 +340,10 @@ func _draw_floor_and_walls() -> void:
 					draw_rect(r, Color(shade + floor_shade, shade + floor_shade, shade + 0.03 + floor_shade))
 
 
-# Movement preview (chess-like foreshadow): green fill + border + step
-# number on every tile the player can reach this turn (from main.gd).
+# Movement preview (chess-like foreshadow): Ronde UI (ref 01) — WHITE
+# outline + faint white fill on every tile the player can reach this
+# turn (from main.gd). Was green fill + green border; white = "bisa
+# jalan", red = "bisa serang" (hover/targeting), satu bahasa visual.
 func _draw_move_preview() -> void:
 	if game.phase != "player" or not game.move_preview_on:
 		return
@@ -354,10 +358,47 @@ func _draw_move_preview() -> void:
 			_draw_centered_text(font, _tile_center(t) + Vector2(0, game.TILE * 0.12),
 				"~" + str(int(game.move_preview[t])), size, Color(0.75, 0.9, 1.0))
 			continue
-		draw_rect(r, Color(0.35, 0.85, 0.45, 0.25))
-		draw_rect(r, Color(0.55, 0.95, 0.6), false, 2.0)
+		draw_rect(r, Color(0.95, 0.95, 0.95, 0.10))
+		draw_rect(r, Color(0.95, 0.95, 0.95), false, 2.0)
 		_draw_centered_text(font, _tile_center(t) + Vector2(0, game.TILE * 0.12),
-			str(int(game.move_preview[t])), size, Color(0.9, 1.0, 0.9))
+			str(int(game.move_preview[t])), size, Color(0.95, 0.95, 0.95))
+
+
+# Walk-path highlight (Ronde UI, Klein 8 Des 01:51 — "recognize" tujuan):
+# saat pemain mengetuk tile lalu berjalan, jalur yang ditempuh digambar
+# dengan outline putih (tujuan akhir outline emas) — feedback instan
+# bahwa tap dikenali, lalu token berjalan menyusuri jalur itu.
+func _draw_walk_path() -> void:
+	if game.battle_walk_path_show.is_empty():
+		return
+	for i in range(game.battle_walk_path_show.size()):
+		var t: Vector2i = game.battle_walk_path_show[i]
+		var r := _tile_rect(t)
+		if i == game.battle_walk_path_show.size() - 1:
+			draw_rect(r, Color(0.79, 0.64, 0.15, 0.12))
+			draw_rect(r, Color(0.79, 0.64, 0.15), false, 3.0)
+		else:
+			draw_rect(r, Color(0.95, 0.95, 0.95, 0.10))
+			draw_rect(r, Color(0.95, 0.95, 0.95), false, 2.0)
+
+
+# Warm light pools (Ronde UI, ref Stoneshard — cahaya hangat halus,
+# bukan neon): kolam cahaya emas redup di bawah tiap obor + di bawah
+# pemain, digambar di atas lantai sebelum unit — memberi kesan bloom
+# lembut tanpa shader. Alpha rendah (0.06-0.10) supaya lantai tetap gelap.
+func _draw_light_pools() -> void:
+	for t in game.torches:
+		var c := _tile_center(t)
+		var flick := 1.0 + 0.08 * sin(time * 6.0 + float(t.x * 7 + t.y * 3))
+		draw_circle(c + Vector2(0, game.TILE * 0.1), game.TILE * 1.15 * flick,
+			Color(0.95, 0.75, 0.35, 0.10))
+		draw_circle(c + Vector2(0, game.TILE * 0.1), game.TILE * 0.7 * flick,
+			Color(0.98, 0.85, 0.5, 0.08))
+	var pc := _tile_center(game.player["pos"])
+	if game.battle_walk_active:
+		pc = game.battle_walk_render_center
+	draw_circle(pc + Vector2(0, game.TILE * 0.1), game.TILE * 0.95,
+		Color(0.95, 0.8, 0.45, 0.06))
 
 
 func _draw_hover() -> void:
@@ -370,21 +411,19 @@ func _draw_hover() -> void:
 	var col := Color(0.5, 0.5, 0.55)
 	var e = game.enemy_at(t)
 	if e != null:
-		col = Color(0.9, 0.25, 0.2) if game.adjacent(game.player["pos"], t) else Color(0.5, 0.5, 0.55)
+		# Ref 01: musuh dalam jangkauan senjata = outline MERAH (serang);
+		# di luar jangkauan = abu-abu netral.
+		col = Color(0.9, 0.25, 0.2) if game.chebyshev(game.player["pos"], t) <= game._weapon_range() else Color(0.5, 0.5, 0.55)
 	elif game.adjacent(game.player["pos"], t):
-		col = Color(0.35, 0.85, 0.45)
+		# Ref 01: tile gerak = outline PUTIH (was hijau).
+		col = Color(0.95, 0.95, 0.95)
 	draw_rect(r, col, false, 2.0)
 
 
-# Battle walk/dash (ronde ini): jejak afterimage emas selama dash —
-# sprite pemain yang sama (frame walk_1), modulate emas, alpha memudar
-# mengikuti sisa life (0.8 -> 0). Digambar SEBELUM unit, jadi token
-# yang asli selalu di atas jejaknya.
-# Polish round: tint emas TERANG (1.0, 0.88, 0.45) + lingkaran cahaya
-# emas di bawah tiap jejak — tint emas gelap lama (0.788, 0.635, 0.153)
-# dikali ke sprite gelap jadi noda gelap, bukan emas, dan jejak tidak
-# terbaca di lantai dungeon yang gelap. Alpha cap 0.55 -> 0.8.
-# Timing/life (0.3) TIDAK berubah.
+# Battle walk ghosts — RETIRED di Ronde UI (Klein 8 Des 01:51): jalan
+# kaki menggantikan dash, jadi tidak ada lagi afterimage emas. Array
+# game.battle_walk_ghosts tidak pernah diisi lagi; fungsi ini tinggal
+# sebagai no-op (dipanggil _draw(), array selalu kosong).
 func _draw_battle_ghosts() -> void:
 	if game.battle_walk_ghosts.is_empty():
 		return
@@ -420,12 +459,17 @@ func _draw_units() -> void:
 		var pos: Vector2i = u["pos"]
 		var c: Vector2 = _tile_center(pos)
 		if bool(u["is_player"]):
-			# Battle walk/dash (ronde ini): selama animasi gerak, token
+			# Battle walk (Ronde UI): selama animasi gerak, token
 			# digambar di posisi RENDER (interpolasi pixel), bukan di
 			# tile logika (yang sudah pindah ke tujuan) — + frame jalan
 			# dari mesin animasi (bukan dari jam global).
-			var pwf := walk_frame
-			if game.battle_walk_active or game.battle_walk_freeze > 0.0:
+			# Ronde UI (Klein 8 Des 01:51): IDLE = SATU FRAME STATIS.
+			# Dulu pwf = walk_frame (idle <-> walk_1 tiap 0.5 dtk) —
+			# token "kedip-kedip" padahal diam. Sekarang frame idle (0)
+			# kecuali saat benar-benar berjalan; musuh TIDAK diubah
+			# (animasi gerak musuh = Ronde E, DESIGN.md §8).
+			var pwf := 0
+			if game.battle_walk_active:
 				c = game.battle_walk_render_center
 				pwf = int(game.battle_walk_frame)
 			# Pemain: sprite per Sequence (Seer/Clown/Magician) atau
@@ -437,19 +481,11 @@ func _draw_units() -> void:
 			if ptex != null and not sprites.has(pkey + "_walk_1"):
 				bob = 1.0 if pwf == 1 else 0.0
 			# Game-feel: kilat + squash saat kena hit (dari _fx_hit).
+			# (Stretch/freeze dash sudah tidak ada — Ronde UI menghapus
+			# dash pemain; _unit_fx hanya memberi kilat/squash hit.)
 			var pfx := _unit_fx(pos)
 			var pmod: Color = pfx[0]
 			var pstretch: Vector2 = pfx[1]
-			# Game-feel: stretch dash — satu kurva untuk seluruh dash
-			# (frac keseluruhan, bukan per tile): lebar 1.0 -> ~1.6
-			# tengah -> 0.8 saat tiba, lalu spring back selama freeze.
-			if game.battle_walk_active and game.battle_walk_dash:
-				var f: float = game._battle_walk_frac()
-				pstretch = Vector2(1.0 + 0.7 * sin(PI * f) - 0.2 * f, 1.0)
-			elif game.battle_walk_freeze > 0.0 and game.battle_walk_dash:
-				var ff := 1.0 - clampf(game.battle_walk_freeze / game.VILLAGE_ARRIVE_FREEZE, 0.0, 1.0)
-				var fs := ff * ff * (3.0 - 2.0 * ff)
-				pstretch = Vector2(0.8 + 0.2 * fs, 1.0)
 			if ptex != null:
 				_draw_character_sprite(c, ptex, game.player_facing < 0, pmod, bob, pstretch)
 			else:
@@ -652,7 +688,8 @@ func _draw_targeting() -> void:
 	if tid == "paper_dagger" or tid == "air_bullet":
 		for e in game.enemies:
 			if game.targeting_enemy_valid(e):
-				draw_arc(_tile_center(e["pos"]), game.TILE * 0.39, 0, TAU, 32, Color(0.95, 0.8, 0.3), 2.5)
+				# Ref 01: target serang = cincin MERAH (was emas).
+				draw_arc(_tile_center(e["pos"]), game.TILE * 0.39, 0, TAU, 32, Color(0.9, 0.25, 0.2), 2.5)
 	elif tid == "flaming_jump":
 		for t in game.flaming_jump_targets():
 			draw_rect(_tile_rect(t), Color(0.95, 0.6, 0.2), false, 2.0)

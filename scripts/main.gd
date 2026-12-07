@@ -138,13 +138,14 @@
 #     Flaming Jump untouched
 #   (under Xvfb) -- --screenshot-admin               -> admin panel on the
 #     title screen + S7 dungeon HUD after the switch (8 icons + TESTER badge)
-#   (under Xvfb) -- --screenshot-battle-dash         -> mid-dash frame in the
-#     dungeon (2-tile preview dash, gold trail visible)
+#   (under Xvfb) -- --screenshot-battle-dash         -> mid-walk frame in the
+#     dungeon (2-tile preview walk, white path highlight, gold destination)
 #   (under Xvfb) -- --screenshot-status-effects     -> S7 dungeon, a
 #     burning death has just spread: burn pips + FOES "Burning 2t" +
 #     the spread line in the log
 #   (under Xvfb) -- --screenshot-village-walk -> mid-walk frame (1 tile)
-#   (under Xvfb) -- --screenshot-village-dash -> mid-dash frame (gold trail)
+#   (under Xvfb) -- --screenshot-village-dash -> mid-walk frame (3 tiles,
+#     destination marker visible)
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
 #   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
 #   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
@@ -158,7 +159,7 @@
 #   (under Xvfb) -- --screenshot-popup              -> brew screen with the
 #     WARNING — DRINK POTION popup (digestion 50%, ritual incomplete)
 #   (under Xvfb) -- --screenshot-move               -> S9 dungeon with the
-#     movement preview open (green tiles + step numbers)
+#     movement preview open (white outline tiles + step numbers)
 #   (under Xvfb) -- --screenshot-illusion           -> S7 dungeon, illusion
 #     placed as a lure + a Brigand stepped up beside it
 #   (under Xvfb) -- --screenshot-flaming-jump       -> S7 dungeon, fire lit
@@ -180,6 +181,8 @@
 #     mid-flight, burning tile (flame frame A), same tile (flame frame B)
 #   (under Xvfb) -- --screenshot-dungeon-hud      -> S7 dungeon, new HUD,
 #     Air Bullet armed (targeting hint in the status line + gold icon frame)
+#   (under Xvfb) -- --screenshot-ui-dungeon       -> Ronde UI stress state:
+#     S7 + revolver + empty magazine + 0 bullets + 2 charms + Mata Kristal
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -189,15 +192,18 @@ extends Node2D
 const UITheme = preload("res://scripts/ui_theme.gd")
 
 # --- Board constants (landscape 1280x720) ---------------------------------
-# Board: 12x8 tiles of 60 px = 720x480 at (16, 64), ends (736, 544).
-# Dungeon HUD (Tugas 3, Stoneshard-like, tersebar): right column x 752..1264
-# (Contract + FOES + LOG + PASSIVES + wounds/items + hint); bottom bar
-# y 552..712 (160 tall) = vital bars + icon ability row + action buttons.
-# No two info blocks share one narrow column (that was the old overlap).
-const TILE := 60
+# Ronde UI (8 Des 2026): board 12x8 tiles of 64 px = 768x512 at (16, 44),
+# ends (784, 556) — papan hampir fullscreen, kolom kanan x 800..1264
+# (info + FOES + PASSIVES + CHARMS + artifact + wounds/items + hint);
+# bar bawah y 560..712 (152 tall) = vitals + hotbar ability + aksi;
+# LOG = overlay semi-transparan kiri bawah di atas baris dinding
+# (16, 493, 400x63) — baris bawah papan selalu dinding, jadi log tidak
+# menutupi lantai yang bisa dimainkan. TILE naik 60 -> 64 (semua
+# pemakaian lewat konstanta ini; sprite karakter tetap 60x84).
+const TILE := 64
 const GRID_W := 12
 const GRID_H := 8
-const BOARD_ORIGIN := Vector2(16.0, 64.0)
+const BOARD_ORIGIN := Vector2(16.0, 44.0)
 
 # --- Player constants ------------------------------------------------------
 const PLAYER_MAX_HP := 20
@@ -413,6 +419,9 @@ var village_msg: Label
 var shop_gold: Label
 var shop_rows: VBoxContainer
 var shop_msg: Label
+var shop_selected_kind := ""  # Ronde UI: "weapon"/"item" yang dipilih di grid toko
+var shop_selected_id := ""
+var shop_detail_card: PanelContainer  # kartu detail item yang dipilih (ref 05/07)
 var contracts_rows: VBoxContainer
 var contracts_msg: Label
 var brew_rows: VBoxContainer
@@ -430,6 +439,7 @@ var brew_drink_button: Button
 # --- Generic popup panel (Stage 3) ------------------------------------------
 var popup_panel: PanelContainer
 var popup_title: Label
+var popup_icon: TextureRect  # Ronde UI: ikon opsional di atas teks popup (senjata/NPC) — tersembunyi bila ""
 var popup_text: Label
 var popup_primary: Button
 var popup_secondary: Button
@@ -476,9 +486,13 @@ var village_principle_label: Label
 const VILLAGE_COLS := 8
 const VILLAGE_ROWS := 4
 const VILLAGE_TILE := Vector2(94, 60)  # 8x94=752, 4x60=240
-const VILLAGE_WALK_PER_TILE := 0.17  # detik per tile, jalan 1 tile
-const VILLAGE_DASH_PER_TILE := 0.09  # detik per tile, dash multi-tile
-const VILLAGE_ARRIVE_FREEZE := 0.18  # freeze saat tiba (dash saja)
+# Timing jalan pemain (Ronde UI, Klein 8 Des 01:51) — SATU skema untuk
+# desa + dungeon, lihat _walk_duration(). DULU: jalan 0.17 dtk/tile,
+# dash 0.09 dtk/tile + freeze 180 ms + jejak emas (VILLAGE_WALK_PER_TILE
+# / VILLAGE_DASH_PER_TILE / VILLAGE_ARRIVE_FREEZE, dihapus ronde ini).
+const WALK_PER_TILE := 0.40  # detik per tile (dasar)
+const WALK_MIN_TOTAL := 0.60  # durasi total minimum (1 tile pun 0.60 dtk)
+const WALK_MAX_TOTAL := 2.00  # durasi total maksimum (jalan jauh dicap)
 var village_board: Control
 var village_objects: Dictionary = {}  # id -> Button (objek di papan)
 var village_object_glows: Dictionary = {}  # id -> TextureRect (Tugas 4: kolam cahaya lembut di bawah objek — indikasi hover/target TANPA frame)
@@ -493,16 +507,14 @@ var village_walk_from := Vector2.ZERO  # posisi token (pusat, koordinat papan)
 var village_walk_to := Vector2.ZERO
 var village_walk_t := 0.0
 var village_walk_dur := 0.1
-var village_walk_dash := false
 var village_walk_target := ""  # id objek yang dibuka saat tiba ("" = jalan saja)
 var village_walk_target_tile := Vector2i(-1, -1)
-var village_walk_freeze := 0.0
 var village_walk_anim_t := 0.0
-var village_walk_ghost_t := 0.0
-var village_ghosts: Array = []  # {node: TextureRect, life: float}
+var village_walk_ghost_t := 0.0  # RETIRED (Ronde UI): jejak dash dihapus
+var village_ghosts: Array = []  # RETIRED (Ronde UI): selalu kosong
 var village_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
-var village_last_dash := false  # test hook: jalan terakhir adalah dash
 var village_walk_count := 0  # test hook: jalan yang selesai
+var village_dest_marker: TextureRect  # Ronde UI: marker emas di tile tujuan saat berjalan ("recognize")
 # --- Battle walk/dash (Tugas 2 ronde ini, 7 Des 2026) ---------------------
 # Gerak pemain di dungeon memakai feel yang SAMA dengan papan desa:
 # 1 tile = jalan (0.17 dtk/tile, ease smoothstep, 2-frame 0.11 dtk),
@@ -515,21 +527,19 @@ var village_walk_count := 0  # test hook: jalan yang selesai
 # setelah animasi + freeze selesai — tidak pernah di tengah jalan.
 var battle_walk_active := false
 var battle_walk_path: Array = []  # tile yang dilalui (tanpa tile awal)
+var battle_walk_path_show: Array = []  # Ronde UI: path untuk highlight papan (recognize)
 var battle_walk_seg := 0  # segmen path yang sedang dianimasikan
 var battle_walk_from_px := Vector2.ZERO  # pusat tile awal segmen (px papan)
 var battle_walk_to_px := Vector2.ZERO  # pusat tile tujuan segmen (px papan)
 var battle_walk_t := 0.0
-var battle_walk_dur := 0.1  # durasi segmen ini (per-tile)
-var battle_walk_dash := false
-var battle_walk_freeze := 0.0
+var battle_walk_dur := 0.1  # durasi segmen ini (total / jumlah tile)
 var battle_walk_anim_t := 0.0
 var battle_walk_frame := 0  # 0 = idle, 1 = walk_1 (dibaca board.gd)
 var battle_walk_render_center := Vector2.ZERO  # posisi render token saat ini
-var battle_walk_ghosts: Array = []  # {center: Vector2, life: float}
-var battle_walk_ghost_t := 0.0
+var battle_walk_ghosts: Array = []  # RETIRED (Ronde UI): selalu kosong
+var battle_walk_ghost_t := 0.0  # RETIRED (Ronde UI)
 var battle_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
 var battle_walk_count := 0  # test hook: jalan battle yang selesai
-var battle_last_dash := false  # test hook: jalan battle terakhir adalah dash
 var battle_walk_end_turn := false  # jalan ini mengakhiri giliran saat tiba
 var battle_walk_force_animated := false  # test hook: animasikan walau fast
 # Fase 4: story + endings + suspend-save (§1–§4 desain).
@@ -566,10 +576,16 @@ var tester_button_dungeon: Button
 var tester_button_settings: Button
 var tester_badge_label: Label  # "◆ TESTER — S7 Magician" di HUD dungeon
 # --- Ronde A: Human Start ----------------------------------------------------
-var weapon_label: Label  # slot senjata di HUD dungeon (vitals_box)
-var reload_button: Button  # isi ulang magasin (1 giliran)
+var weapon_button: Button  # slot senjata di HUD dungeon (vitals_box) — diketuk = popup senjata (Ronde UI)
+var reload_button: Button  # isi ulang magasin (1 giliran) — di baris ammo, bukan di aksi (Ronde UI)
+var ammo_pips_box: HBoxContainer  # pips peluru terisi/kosong (Ronde UI)
+var ammo_pack_label: Label  # "in pack: N" di baris ammo (Ronde UI)
+var _ammo_pips_key := ""  # cache: rebuild pips hanya bila (ammo, mag) berubah
 var _mad_bar_is_fear := false  # bar Madness sedang berwarna Fear?
 var village_weapon_label: Label  # senjata yang dipakai, di desa
+var village_weapon_icon: TextureRect  # ikon senjata di baris senjata desa (Ronde UI)
+var village_ammo_pips_box: HBoxContainer  # pips peluru di desa (Ronde UI)
+var _village_ammo_key := ""  # cache: rebuild pips desa hanya bila (ammo, mag) berubah
 var creation_weapon := "revolver"  # pilihan senjata di character creation
 var creation_buttons: Dictionary = {}  # weapon id -> Button
 var creation_desc: Label  # deskripsi senjata yang dipilih
@@ -577,15 +593,19 @@ var creation_start_button: Button
 var _new_game_pending: Dictionary = {}  # nilai warisan/mute menunggu creation
 # --- Ronde B: Brewing Rework + Sealed Artifact + Charms ---------------------
 var village_artifact_label: Label  # artifact yang dipakai, di desa
-var artifact_label: Label  # slot ARTIFAK di HUD dungeon (vitals_box)
+var village_artifact_icon: TextureRect  # ikon artifact di baris artifact desa (Ronde UI)
+var artifact_label: Label  # slot ARTIFAK di HUD dungeon (kolom kanan, Ronde UI)
 var artifact_icon: TextureRect  # ikon artifact yang dipakai (HUD dungeon)
+var charm_row: HBoxContainer  # deret ikon charm di kolom kanan (Ronde UI — bukan hotbar)
 var forge_rows: VBoxContainer  # daftar segel + artifact di layar Forge
 var forge_msg: Label
-var forge_scroll: ScrollContainer
+var forge_scroll: ScrollContainer  # RETIRED (Ronde UI): layar Forge single-scroll, lihat _build_forge_screen
+var forge_hint: Label  # "▼ Scroll for more" — pola contracts_hint (Ronde UI)
 var altar_rows: VBoxContainer  # daftar resep charm di layar Altar
 var altar_msg: Label
-var altar_scroll: ScrollContainer
-var charm_buttons: Dictionary = {}  # charm id -> Button (hotbar dungeon)
+var altar_scroll: ScrollContainer  # RETIRED (Ronde UI): layar Altar single-scroll, lihat _build_altar_screen
+var altar_hint: Label  # "▼ Scroll for more" — pola contracts_hint (Ronde UI)
+var charm_buttons: Dictionary = {}  # charm id -> Button (kolom kanan dungeon, Ronde UI)
 var charm_count_labels: Dictionary = {}  # charm id -> Label (jumlah + sisa)
 var _brew_pending_recipe := ""  # resep menunggu pilihan jalur (popup)
 var _forge_pending_char := ""  # characteristic menunggu pilihan artifact (popup)
@@ -619,7 +639,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -713,7 +733,8 @@ func _parse_args() -> void:
 				"screenshot-status-effects", "screenshot-admin",
 				"screenshot-battle-dash", "screenshot-creation",
 				"screenshot-human-village", "screenshot-human-dungeon",
-				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud"]:
+				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
+				"screenshot-ui-dungeon"]:
 			autotest_mode = clean
 
 
@@ -1511,14 +1532,12 @@ func _player_move(t: Vector2i, cost: int = 1) -> void:
 		player_facing = -1
 	elif t.x > int(player["pos"].x):
 		player_facing = 1
-	# Rute yang dilalui (BFS yang sama dengan move preview): 1 tile =
-	# jalan, 2 tile = dash. Wading (tujuan di air) selalu jalan, walau
-	# rutenya 2 tile — air bukan tempat berlari.
+	# Rute yang dilalui (BFS yang sama dengan move preview): semua jalan
+	# kaki dengan timing Ronde UI (Klein 8 Des 01:51) — _walk_duration().
 	var from_tile: Vector2i = player["pos"]
 	var path := _move_path_to(t)
 	if path.is_empty():
 		path = [t]
-	var dash := path.size() > 1 and not is_water(t)
 	player["pos"] = t
 	_sfx("step")
 	_log("You move.")
@@ -1527,7 +1546,6 @@ func _player_move(t: Vector2i, cost: int = 1) -> void:
 	if fast and not battle_walk_force_animated:
 		# Autotest (dan semua pemanggil scripted lama): gerak instan
 		# seperti dulu — tanpa animasi, tanpa menunggu frame.
-		battle_last_dash = dash
 		battle_walk_count += 1
 		_fx_dust(t)
 		if end_turn:
@@ -1537,24 +1555,46 @@ func _player_move(t: Vector2i, cost: int = 1) -> void:
 			_update_hud()
 			board.queue_redraw()
 		return
-	_battle_begin_walk(from_tile, path, dash, end_turn)
+	_battle_begin_walk(from_tile, path, end_turn)
 
 
-# --- Battle walk/dash (Tugas 2 ronde ini, 7 Des 2026) ----------------------
+# --- Battle walk (Ronde UI, Klein 8 Des 01:51 — jalan kaki, bukan dash) ---
 # Gerak pemain di dungeon memakai feel yang SAMA dengan papan desa
-# (VILLAGE_WALK_PER_TILE / VILLAGE_DASH_PER_TILE / VILLAGE_ARRIVE_FREEZE):
-# jalan 1 tile = ease smoothstep + 2-frame (idle <-> walk_1, step 0.11);
-# dash >1 tile = linear + jejak emas tiap 0.06 dtk (alpha 0.55, life 0.3)
-# + freeze 180 ms saat tiba. HANYA animasi: biaya move, ekonomi giliran,
-# aturan tile, dan giliran musuh TIDAK BERUBAH. Posisi logika pindah
-# langsung ke tujuan (seperti dulu); yang dianimasikan hanya posisi
-# RENDER (battle_walk_render_center, dibaca board.gd) + frame jalan.
-# Input diblokir selama animasi (_battle_walk_busy di _handle_board_tap /
-# _on_ability_button / _player_wait). _end_player_turn() dipanggil TEPAT
-# SEKALI di _battle_walk_finish(), setelah animasi + freeze selesai —
-# giliran musuh TIDAK PERNAH jalan di tengah animasi.
+# (_walk_duration): total = clamp(jarak × 0.40 dtk, 0.60 dtk, 2.00 dtk),
+# dibagi rata per segmen; 1 tile = 0.60 dtk, 2 tile = 0.80 dtk (0.40
+# dtk/segmen). Ease smoothstep sepanjang gerakan; 2-frame (idle <->
+# walk_1, step 0.11 dtk) HANYA saat berjalan — idle = frame statis
+# (board.gd: pwf = 0 saat tidak berjalan).
+# "Recognize" tujuan: saat jalan dimulai, path ditampilkan di papan
+# (battle_walk_path_show — outline putih, tujuan emas, board.gd
+# _draw_walk_path) + token sudah menghadap ke tujuan (player_facing
+# di _player_move) — feedback instan di frame yang sama.
+# HANYA animasi: biaya move, ekonomi giliran, aturan tile, dan giliran
+# musuh TIDAK BERUBAH. Posisi logika pindah langsung ke tujuan (seperti
+# dulu); yang dianimasikan hanya posisi RENDER (battle_walk_render_center,
+# dibaca board.gd) + frame jalan. Input diblokir selama animasi
+# (_battle_walk_busy di _handle_board_tap / _on_ability_button /
+# _player_wait). _end_player_turn() dipanggil TEPAT SEKALI di
+# _battle_walk_finish(), setelah animasi selesai — giliran musuh TIDAK
+# PERNAH jalan di tengah animasi.
+# DULU (sampai Ronde B): 1 tile = jalan 0.17 dtk/tile, >1 tile = dash
+# 0.09 dtk/tile (ease-out kuat) + jejak afterimage emas + freeze 180 ms
+# saat tiba + stretch/squash dash — terasa teleport (Klein: "jangan
+# teleport"). Semua itu dihapus di ronde ini; musuh TIDAK diubah
+# (animasi gerak musuh = Ronde E, DESIGN.md §8).
+# Durasi jalan pemain (Ronde UI, Klein 8 Des 01:51): total =
+# clamp(jarak × 0.40 dtk, 0.60 dtk, 2.00 dtk). 1 tile = 0.60 dtk,
+# 2 tile = 0.80 dtk, 3 tile = 1.20 dtk, 4 tile = 1.60 dtk, 5+ tile =
+# 2.00 dtk (cap). Alasan: jalan 1 tile harus tetap terlihat sebagai
+# animasi (Klein minta "1 atau 2 detik"), tapi tidak boleh menyeret
+# giliran combat; jalan jauh di desa (maks 7 tile) dicap di 2.00 dtk
+# supaya tidak berlarut. Dungeon memakai total/jumlah-tile per segmen.
+func _walk_duration(tiles: int) -> float:
+	return clampf(float(maxi(tiles, 1)) * WALK_PER_TILE, WALK_MIN_TOTAL, WALK_MAX_TOTAL)
+
+
 func _battle_walk_busy() -> bool:
-	return battle_walk_active or battle_walk_freeze > 0.0
+	return battle_walk_active
 
 
 # Pusat tile (koordinat papan) — sama dengan board._tile_center.
@@ -1615,22 +1655,20 @@ func _move_path_to(dest: Vector2i) -> Array:
 	return []
 
 
-func _battle_begin_walk(from_tile: Vector2i, path: Array, dash: bool, end_turn: bool) -> void:
+func _battle_begin_walk(from_tile: Vector2i, path: Array, end_turn: bool) -> void:
 	if path.is_empty():
 		return
 	battle_walk_path = path.duplicate()
+	battle_walk_path_show = path.duplicate()  # recognize: highlight jalur di papan
 	battle_walk_seg = 0
-	battle_walk_dash = dash
-	battle_last_dash = dash
 	battle_walk_end_turn = end_turn
 	battle_walk_from_px = _battle_tile_center(from_tile)
 	battle_walk_to_px = _battle_tile_center(path[0])
 	battle_walk_t = 0.0
-	battle_walk_dur = VILLAGE_DASH_PER_TILE if dash else VILLAGE_WALK_PER_TILE
+	# Total dibagi rata per segmen (1 tile = 0.60 dtk, 2 tile = 0.80 dtk).
+	battle_walk_dur = _walk_duration(path.size()) / float(path.size())
 	battle_walk_active = true
-	battle_walk_freeze = 0.0
 	battle_walk_anim_t = 0.0
-	battle_walk_ghost_t = 0.0
 	battle_walk_frame = 0
 	battle_walk_render_center = battle_walk_from_px
 	_update_hud()
@@ -1638,51 +1676,19 @@ func _battle_begin_walk(from_tile: Vector2i, path: Array, dash: bool, end_turn: 
 
 
 func _battle_update_walk(delta: float) -> void:
-	# Jejak dash memudar (jalan biasa tidak meninggalkan jejak).
-	for i in range(battle_walk_ghosts.size() - 1, -1, -1):
-		var g: Dictionary = battle_walk_ghosts[i]
-		g["life"] = float(g["life"]) - delta
-		if float(g["life"]) <= 0.0:
-			battle_walk_ghosts.remove_at(i)
-	if battle_walk_freeze > 0.0:
-		# Freeze 180 ms saat tiba (pola Pixel FX, sama dengan desa):
-		# token diam sejenak, lalu giliran berlanjut.
-		battle_walk_freeze -= delta * battle_walk_speed_mult
-		if battle_walk_freeze <= 0.0:
-			battle_walk_freeze = 0.0
-			_battle_walk_finish()
-		return
 	if not battle_walk_active:
 		return
 	battle_walk_t += delta * battle_walk_speed_mult
 	var frac := clampf(battle_walk_t / battle_walk_dur, 0.0, 1.0)
-	# Jalan: ease halus sepanjang gerakan (bukan linear).
-	# Dash: ease-out KUAT (referensi @game_feel_prompts, ditulis ulang):
-	# e = 1−(1−q)^2.2 — meluncur cepat di awal, mendarat lembut ke
-	# freeze 180 ms. DURASI tetap 0.09 dtk/tile (yang sudah disetujui);
-	# yang berubah hanya kurva easing-nya, bukan timing-nya.
-	var e := frac
-	if battle_walk_dash:
-		e = 1.0 - pow(1.0 - frac, 2.2)
-	else:
-		e = frac * frac * (3.0 - 2.0 * frac)
+	# Ease halus sepanjang gerakan (smoothstep) — satu kurva untuk
+	# semua jalan; tidak ada lagi ease-out dash.
+	var e := frac * frac * (3.0 - 2.0 * frac)
 	battle_walk_render_center = battle_walk_from_px.lerp(battle_walk_to_px, e)
-	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
+	# Animasi jalan 2-frame (idle <-> walk_1, step 0.11 dtk).
 	battle_walk_anim_t += delta * battle_walk_speed_mult
-	var step := 0.07 if battle_walk_dash else 0.11
-	if battle_walk_anim_t >= step:
+	if battle_walk_anim_t >= 0.11:
 		battle_walk_anim_t = 0.0
 		battle_walk_frame = 1 - battle_walk_frame
-	if battle_walk_dash:
-		# Jejak afterimage emas (Pixel FX "run with after-images").
-		# Game-feel: 1 ghost tiap 0.025 dtk, fade 0.28 dtk (dulu 0.06 /
-		# 0.3) — jejak lebih rapat sehingga terbaca sebagai garis emas,
-		# bukan 2-3 bayangan putus-putus. Warna tetap emas (palet
-		# Frenk), bukan mint referensi.
-		battle_walk_ghost_t += delta * battle_walk_speed_mult
-		if battle_walk_ghost_t >= 0.025:
-			battle_walk_ghost_t = 0.0
-			battle_walk_ghosts.append({"center": battle_walk_render_center, "life": 0.28})
 	if frac >= 1.0:
 		battle_walk_seg += 1
 		if battle_walk_seg >= battle_walk_path.size():
@@ -1690,25 +1696,21 @@ func _battle_update_walk(delta: float) -> void:
 			battle_walk_render_center = _battle_tile_center(player["pos"])
 			battle_walk_frame = 0
 			_fx_dust(player["pos"])
-			if battle_walk_dash:
-				battle_walk_freeze = VILLAGE_ARRIVE_FREEZE
-			else:
-				_battle_walk_finish()
+			_battle_walk_finish()
 		else:
 			battle_walk_from_px = _battle_tile_center(battle_walk_path[battle_walk_seg - 1])
 			battle_walk_to_px = _battle_tile_center(battle_walk_path[battle_walk_seg])
 			battle_walk_t = 0.0
-			battle_walk_dur = VILLAGE_DASH_PER_TILE if battle_walk_dash else VILLAGE_WALK_PER_TILE
+			battle_walk_dur = _walk_duration(battle_walk_path.size()) / float(battle_walk_path.size())
 
 
 # Selesai: dipanggil TEPAT SEKALI per jalan — di sinilah giliran
 # berlanjut: Body Control lanjut jalan, selebihnya _end_player_turn()
-# (giliran musuh jalan SETELAH animasi + freeze selesai, tidak pernah
-# di tengah jalan). Dua jalur masuk yang saling lepas: tiba-jalan
-# langsung, tiba-dash lewat freeze — tidak ada jalur ganda.
+# (giliran musuh jalan SETELAH animasi selesai, tidak pernah di tengah
+# jalan). Tidak ada lagi jalur lewat freeze — tiba langsung selesai.
 func _battle_walk_finish() -> void:
 	battle_walk_active = false
-	battle_walk_freeze = 0.0
+	battle_walk_path_show.clear()
 	battle_walk_frame = 0
 	battle_walk_render_center = _battle_tile_center(player["pos"])
 	battle_walk_count += 1
@@ -1726,7 +1728,7 @@ func _battle_walk_finish() -> void:
 # tanpa _end_player_turn — giliran sudah berakhir dengan sendirinya.
 func _battle_cancel_walk() -> void:
 	battle_walk_active = false
-	battle_walk_freeze = 0.0
+	battle_walk_path_show.clear()
 	battle_walk_end_turn = false
 	battle_walk_frame = 0
 	battle_walk_ghosts.clear()
@@ -1737,8 +1739,6 @@ func _battle_cancel_walk() -> void:
 # Progress jalan 0..1 (semua segmen) — dipakai screenshot polling.
 func _battle_walk_frac() -> float:
 	if battle_walk_path.is_empty():
-		return 1.0
-	if battle_walk_freeze > 0.0:
 		return 1.0
 	var seg_frac := clampf(battle_walk_t / battle_walk_dur, 0.0, 1.0)
 	return clampf((float(battle_walk_seg) + seg_frac) / float(battle_walk_path.size()), 0.0, 1.0)
@@ -1856,6 +1856,36 @@ func _reload_weapon() -> void:
 	_update_hud()
 	board.queue_redraw()
 	_end_player_turn()
+
+
+# Ronde UI: ketuk slot senjata di HUD dungeon — popup daftar senjata yang
+# dimiliki (read-only) + penjelasan ganti hanya bisa di desa.
+# KEPUTUSAN (DESIGN.md §1.2/§1.4): senjata adalah item permanen yang
+# bisa diganti kapan saja DI DESA — di dungeon TIDAK BISA ganti (bukan
+# keterbatasan UI, tapi aturan desain). Popup ini yang menjelaskan itu,
+# supaya Klein tidak lagi mencari tombol EQUIP di dungeon.
+func _on_weapon_slot_pressed() -> void:
+	_sfx("click")
+	var w: Dictionary = _weapon()
+	var lines: Array[String] = []
+	lines.append("Equipped: %s — %d dmg, range %d." % [str(w["name"]), int(w["dmg"]), int(w["range"])])
+	var mag := int(w.get("mag", 0))
+	if mag > 0:
+		lines.append("Magazine: %d/%d — %d bullets in pack." % [int(player.get("ammo", 0)), mag, save_state.get_item_count("bullet")])
+	lines.append("")
+	lines.append("Owned weapons:")
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	if owned_w.is_empty():
+		owned_w = [str(player.get("weapon", "revolver"))]
+	for wid in owned_w:
+		var wd: Dictionary = GameData.WEAPONS.get(str(wid), {})
+		if wd.is_empty():
+			continue
+		var mark := " (EQUIPPED)" if str(wid) == str(player.get("weapon", "")) else ""
+		lines.append("• %s — %d dmg, range %d%s" % [str(wd["name"]), int(wd["dmg"]), int(wd["range"]), mark])
+	lines.append("")
+	lines.append("Swap weapons only in the village — open the Shop (or the weapon panel) and press EQUIP. You cannot swap mid-dungeon.")
+	_show_popup("WEAPON", "\n".join(lines), "weapon_info", "CLOSE", "", str(w["icon"]))
 
 
 # --- Status Effects, Langkah 1: api (CapyEmber — fire spreads) -----------
@@ -4330,10 +4360,16 @@ func _drink_potion(force_result: String = "") -> void:
 
 
 # --- Generic popup panel ----------------------------------------------------
-func _show_popup(title: String, text: String, mode: String, primary_text: String, secondary_text: String = "") -> void:
+func _show_popup(title: String, text: String, mode: String, primary_text: String, secondary_text: String = "", icon_path: String = "") -> void:
 	popup_mode = mode
 	popup_title.text = title
 	popup_text.text = text
+	if popup_icon != null:
+		if icon_path != "":
+			popup_icon.texture = load(icon_path) as Texture2D
+			popup_icon.visible = true
+		else:
+			popup_icon.visible = false
 	popup_primary.text = primary_text
 	popup_primary.disabled = false  # callers (quest detail) may disable it
 	popup_secondary.visible = secondary_text != ""
@@ -4643,17 +4679,19 @@ func _log(msg: String) -> void:
 	if log_lines.size() > 5:
 		log_lines.remove_at(0)
 	if log_label != null:
-		# Show only what fits the 84 px log box (3 visual lines at 15 px,
-		# ~23 px each — 4 lines paint past the box bottom and over the
-		# WOUNDS block, because Label clip_contents does not contain
-		# wrapped text). An entry can wrap to 2 lines in the 512 px
-		# column, so trim by wrapped lines (newest last). The 5-entry
-		# history is kept; only the display is trimmed.
+		# Ronde UI: log overlay kiri bawah (400 px, 2 baris 14 px, ~52
+		# char/baris di lebar dalam 388 px) — dulu di kolom kanan 512 px.
+		# Panel overlay hanya 63 px (2 baris x 24 px + padding 12);
+		# entri ke-3 akan menumbuhkan panel melewati baris dinding,
+		# jadi tampilan dipangkas ke 2 baris. Entri bisa wrap ke 2
+		# baris, jadi trim dihitung per baris hasil wrap (terbaru
+		# terakhir). Riwayat 5 entri tetap disimpan; hanya tampilan
+		# yang dipangkas. clip_contents menahan teks di dalam panel.
 		var shown: Array[String] = []
 		var lines := 0
 		for i in range(log_lines.size() - 1, -1, -1):
-			var entry_lines := maxi(1, int(ceil(float(log_lines[i].length()) / 65.0)))
-			if lines + entry_lines > 3 and not shown.is_empty():
+			var entry_lines := maxi(1, int(ceil(float(log_lines[i].length()) / 52.0)))
+			if lines + entry_lines > 2 and not shown.is_empty():
 				break
 			shown.push_front(log_lines[i])
 			lines += entry_lines
@@ -4691,15 +4729,38 @@ func _update_hud() -> void:
 		var tier_word := "FEAR" if want_fear else "MADNESS"
 		var tier_desc: String = "panic — you flee the dungeon" if want_fear and _madness_tier_index(mad) == 4 else tier_descs[_madness_tier_index(mad)]
 		mad_tier_label.text = "%s %s — %s" % [tier_word, _madness_tier_name(mad), tier_desc]
-	# Ronde A: slot senjata di bawah bar vital.
-	if weapon_label != null:
+	# Ronde A: slot senjata di bawah bar vital. Ronde UI: slot ini tombol
+	# (ikon senjata + nama + dmg + jangkauan) — diketuk membuka popup
+	# senjata; amunisi dibaca dari pips di baris ammo (bukan teks).
+	if weapon_button != null:
 		var w: Dictionary = _weapon()
-		var wtxt := "⚔ %s · %d dmg · Rng %d" % [str(w["name"]), int(w["dmg"]), int(w["range"])]
-		if int(w.get("mag", 0)) > 0:
-			wtxt += " · Ammo %d/%d" % [int(player.get("ammo", 0)), int(w["mag"])]
-		weapon_label.text = wtxt
-	# Ronde B: slot ARTIFAK di bawah slot senjata — ikon + nama +
-	# nomor registrasi + Grade. Kabut ungu = tersegel (warna label).
+		weapon_button.text = "⚔ %s · %d dmg · Rng %d" % [str(w["name"]), int(w["dmg"]), int(w["range"])]
+		weapon_button.icon = load(str(w["icon"])) as Texture2D
+	# Ronde UI: baris ammo — pips peluru terisi/kosong + Reload + pack.
+	# Pips di-rebuild hanya bila (ammo, mag) berubah (cache key).
+	if ammo_pips_box != null:
+		var w3: Dictionary = _weapon()
+		var mag3 := int(w3.get("mag", 0))
+		var ammo3 := int(player.get("ammo", 0))
+		var key3 := "%d/%d" % [ammo3, mag3]
+		if key3 != _ammo_pips_key:
+			_ammo_pips_key = key3
+			for c in ammo_pips_box.get_children():
+				ammo_pips_box.remove_child(c)
+				c.queue_free()
+			if mag3 > 0:
+				# make_bullet_pips mengembalikan satu HBox — pindahkan
+				# anak-anaknya (pips) ke ammo_pips_box supaya
+				# get_child_count() == jumlah pips (bukan 1 kotak).
+				var pips_row := UITheme.make_bullet_pips(ammo3, mag3 - ammo3)
+				for p in pips_row.get_children():
+					pips_row.remove_child(p)
+					ammo_pips_box.add_child(p)
+				pips_row.queue_free()
+		if ammo_pack_label != null:
+			ammo_pack_label.text = "in pack: %d" % save_state.get_item_count("bullet") if mag3 > 0 else ""
+	# Ronde B: slot ARTIFAK di kolom kanan — ikon + nama + nomor
+	# registrasi + Grade. Kabut ungu = tersegel (warna label).
 	if artifact_label != null and artifact_icon != null:
 		var art_id2 := _artifact_equipped_id()
 		if art_id2 == "":
@@ -4726,11 +4787,18 @@ func _update_hud() -> void:
 			reload_button.text = "Reload"
 	# Right-column hint: while the movement preview is open it shows the
 	# preview instruction instead of the default move/attack hint.
+	# Ronde UI: magasin KOSONG tidak lagi menyuruh menembak — hint bilang
+	# Reload (1 giliran) atau pakai ability (temuan Klein 8 Des 01:28).
 	if hint_label != null:
+		var w_hint: Dictionary = _weapon()
+		var mag_hint := int(w_hint.get("mag", 0))
 		if move_preview_on:
 			hint_label.text = "Move preview: tap a highlighted tile (up to %d tile%s)." % [
 				maxi(moves_left, 1), "s" if moves_left > 1 else ""]
 			hint_label.add_theme_color_override("font_color", UITheme.GOLD)
+		elif mag_hint > 0 and int(player.get("ammo", 0)) <= 0:
+			hint_label.text = "Magazine empty — Reload (1 turn) or use an ability."
+			hint_label.add_theme_color_override("font_color", UITheme.BLOOD_TEXT)
 		elif _weapon_range() > 1:
 			hint_label.text = "Tap an adjacent tile to move, tap an enemy within range %d to shoot." % _weapon_range()
 			hint_label.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
@@ -4915,35 +4983,45 @@ func _update_passive_labels() -> void:
 		if targeting_label != null:
 			targeting_label.text = "WEAPON"
 		return
+	# Ronde UI: tiap passive SATU BARIS pendek (dipisah "\n", bukan
+	# " ".join) — baris panjang yang disambung jadi satu paragraf inilah
+	# yang terpotong di tepi kanan (temuan Klein 8 Des 01:28:
+	# "...Danger Intuition+: the nearest"). Panel 440 px muat ~70 char
+	# per baris pada 14 px; semua baris di bawah dibuat <= 70 char.
 	if seq == HUMAN_SEQUENCE:
 		passives.append("Human: no Beyonder passives — your artifact is your power.")
 	else:
-		passives.append("Danger Intuition: enemies about to attack are marked with a red ring.")
+		passives.append("Danger Intuition: enemies about to attack get a red ring.")
 	if seq <= 8:
 		passives.append("Body Control: 2 moves/turn, +25% dodge.")
-		passives.append("Danger Intuition+: the nearest enemy's intent shows below.")
+		passives.append("Danger Intuition+: nearest enemy's intent shows below.")
 	if seq <= 7:
-		passives.append("Paper as Weapon: Paper Dagger without paper.")
-		passives.append("Water Breathing + Soft Bones: water costs 1 move in the sewers (instead of your whole move).")
+		passives.append("Paper as Weapon: Paper Dagger needs no paper.")
+		passives.append("Water Breathing + Soft Bones: water costs 1 move.")
 	# Ronde B: passive dari Sealed Artifact yang dipakai (+ Fobia aktif).
 	var art_p := _artifact_equipped_id()
 	if art_p == "mata_kristal":
-		passives.append("Eye of Crystal: hidden foes visible within 4 tiles, no SP — their HP shown. Spirit Lure: Wraiths hunt you first.")
+		passives.append("Eye of Crystal: hidden foes visible within 4 tiles, no SP.")
+		passives.append("Spirit Lure: Wraiths hunt you first.")
 	elif art_p == "belati_kertas":
-		passives.append("Endless Paper Dagger: +1 move/turn. Unstoppable Laughter: 10% random action at each battle start.")
+		passives.append("Endless Paper Dagger: +1 move/turn.")
+		passives.append("Unstoppable Laughter: 10% random action at battle start.")
 	elif art_p == "topeng_pembohong":
-		passives.append("Mask of Lies: Danger Intuition — the nearest enemy's intent shows below. Emotions Overflow: +5 Madness each battle, acting −25%.")
+		passives.append("Mask of Lies: Danger Intuition+ below.")
+		passives.append("Emotions Overflow: +5 Madness/battle, acting −25%.")
 	elif art_p == "revolver_maut":
-		passives.append("Death Revolver: first attack each battle +4 damage, pierces armor. Random Phobia after each battle it is used in.")
+		passives.append("Death Revolver: first attack/battle +4 dmg, pierces armor.")
+		passives.append("Random Phobia after each battle it is used in.")
 	elif art_p == "benih_panen":
-		passives.append("Harvest Seed: Thorn Snare 1x per battle. Wild Growth: 15% cannot move on the first turn.")
+		passives.append("Harvest Seed: Thorn Snare 1x per battle.")
+		passives.append("Wild Growth: 15% cannot move on turn 1.")
 	var ph_p := _active_phobias()
 	if not ph_p.is_empty():
 		var ph_descs: Array[String] = []
 		for pid in ph_p:
 			ph_descs.append("%s (%s)" % [str(GameData.PHOBIAS[pid]["name"]), str(GameData.PHOBIAS[pid]["desc"])])
 		passives.append("Phobia: " + "; ".join(ph_descs))
-	passive_label.text = "Passive — " + " ".join(passives)
+	passive_label.text = "Passive — " + "\n".join(passives)
 	if intent_label == null:
 		return
 	# Ronde B: Topeng Pembohong memberi Danger Intuition+ walau pemain
@@ -5722,7 +5800,7 @@ func _make_vital_bar_row(icon_path: String, fill: Color) -> Array:
 	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(bar)
-	var val := _make_label("", 13, UITheme.PARCHMENT)
+	var val := _make_label("", 12, UITheme.PARCHMENT)
 	val.custom_minimum_size = Vector2(62, 0)
 	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	val.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -5738,20 +5816,30 @@ func _build_dungeon_hud() -> void:
 	dungeon_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(dungeon_hud)
 
-	dungeon_title = _make_title_label("GRAY FOG", 22, UITheme.PARCHMENT, false)
-	dungeon_title.position = Vector2(16, 10)
-	dungeon_title.size = Vector2(700, 32)
+	dungeon_title = _make_title_label("GRAY FOG", 20, UITheme.PARCHMENT, false)
+	dungeon_title.position = Vector2(16, 6)
+	dungeon_title.size = Vector2(600, 28)
 	dungeon_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(dungeon_title)
 
 	# Bronze divider under the header, framing the board's top edge.
 	var header_div := UITheme.make_divider()
-	header_div.position = Vector2(16, 56)
-	header_div.size = Vector2(720, 16)
+	header_div.position = Vector2(16, 34)
+	header_div.size = Vector2(768, 10)
 	dungeon_hud.add_child(header_div)
 
+	# Mode Admin/Tester: badge di header (Ronde UI — dulu di vitals_box,
+	# memanjangkan bar bawah; sekarang di samping tombol fullscreen).
+	tester_badge_label = _make_label("", 13, UITheme.GOLD)
+	tester_badge_label.position = Vector2(684, 8)
+	tester_badge_label.size = Vector2(194, 24)
+	tester_badge_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	tester_badge_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	tester_badge_label.visible = false
+	dungeon_hud.add_child(tester_badge_label)
+
 	turn_label = _make_label("Turn 1", 16, UITheme.PARCHMENT)
-	turn_label.position = Vector2(1064, 12)
+	turn_label.position = Vector2(1064, 6)
 	turn_label.size = Vector2(200, 28)
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -5759,29 +5847,29 @@ func _build_dungeon_hud() -> void:
 
 	# Fullscreen toggle, top-right corner (between the title and Turn).
 	fullscreen_button_dungeon = _make_button("⛶ Fullscreen", 15)
-	fullscreen_button_dungeon.position = Vector2(886, 4)
-	fullscreen_button_dungeon.size = Vector2(170, 44)
+	fullscreen_button_dungeon.position = Vector2(886, 2)
+	fullscreen_button_dungeon.size = Vector2(170, 40)
 	fullscreen_button_dungeon.pressed.connect(_toggle_fullscreen)
 	dungeon_hud.add_child(fullscreen_button_dungeon)
 
-	# --- Right column (x 752..1264): one framed panel per info block. ---
-	# Stoneshard spreads its UI to the edges instead of stacking it in one
-	# column — the old HUD put bars, tier, buff, contract, hint, log,
-	# wounds, items AND the action grid in this one column, and the
-	# passive list shared a narrow strip with the intent line (the old
-	# passive/intent overlap). Each block now has its own panel, so no
-	# two texts can ever paint over each other.
+	# --- Right column (x 800..1264, 464 wide): one framed panel per info
+	# block. Ronde UI: LOG pindah ke overlay kiri bawah (lihat bawah);
+	# ARTIFAK pindah dari bar bawah ke kolom ini; CHARMS pindah dari
+	# hotbar ke kolom ini (charm = consumable sekali pakai, seperti
+	# Bandage/Sedative yang sudah di sini — hotbar tidak lagi meluap).
+	# Budget kolom (y 48..556 = 508 px): info 28 + FOES 124 + PASSIVES
+	# 118 + CHARMS 92 + artifact 26 + wounds 44 + items 50 + hint 26.
 	dungeon_info = _make_label("", 15, UITheme.PARCHMENT)
-	dungeon_info.position = Vector2(752, 64)
-	dungeon_info.size = Vector2(512, 20)
+	dungeon_info.position = Vector2(800, 48)
+	dungeon_info.size = Vector2(464, 20)
 	dungeon_info.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(dungeon_info)
 
 	# FOES: enemy list + Danger Intuition+ intent — the intent lives next
 	# to the enemy it describes now, not under the passive list.
 	foes_panel = UITheme.make_card()
-	foes_panel.position = Vector2(752, 92)
-	foes_panel.size = Vector2(512, 112)
+	foes_panel.position = Vector2(800, 76)
+	foes_panel.size = Vector2(464, 116)
 	dungeon_hud.add_child(foes_panel)
 	var foes_v := VBoxContainer.new()
 	foes_v.add_theme_constant_override("separation", 2)
@@ -5794,24 +5882,21 @@ func _build_dungeon_hud() -> void:
 	intent_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	foes_v.add_child(intent_label)
 
-	# LOG: 3 wrapped lines max (see _log — it trims to what fits here).
-	log_panel = UITheme.make_card()
-	log_panel.position = Vector2(752, 212)
-	log_panel.size = Vector2(512, 116)
-	dungeon_hud.add_child(log_panel)
-	var log_v := VBoxContainer.new()
-	log_v.add_theme_constant_override("separation", 2)
-	log_panel.add_child(log_v)
-	log_v.add_child(_make_title_label("LOG", 14, UITheme.GOLD, false))
-	log_label = _make_label("", 15, UITheme.TEXT_MUTED)
-	log_label.clip_contents = true  # never draw over the panel below
-	log_v.add_child(log_label)
-
-	# PASSIVES: its own scroll — the S7 list is long and used to run past
-	# the viewport bottom / over the intent line.
+	# PASSIVES: its own scroll — the S7 list is long. Ronde UI: tiap
+	# passive SATU BARIS pendek ("\n" di _update_passive_labels, bukan
+	# " ".join) supaya tidak ada kalimat yang terpotong di tepi kanan;
+	# scroll tetap ada untuk artifact + phobia ekstra, dengan scrollbar
+	# bronze 10 px yang terlihat (UITheme.style_scrollbar).
 	passive_panel = UITheme.make_card()
-	passive_panel.position = Vector2(752, 336)
-	passive_panel.size = Vector2(512, 96)
+	passive_panel.position = Vector2(800, 200)
+	passive_panel.size = Vector2(464, 94)
+	# Margin vertikal 2 px (bukan 12 px kartu biasa): isi 90 px =
+	# judul 22 + scroll 66 px = 3 baris passive 14 px (63 px) —
+	# panel 94 px tetap menampilkan semua 3 baris S7 tanpa scroll.
+	var psb := UITheme.card_style()
+	psb.content_margin_top = 2
+	psb.content_margin_bottom = 2
+	passive_panel.add_theme_stylebox_override("panel", psb)
 	dungeon_hud.add_child(passive_panel)
 	var pas_v := VBoxContainer.new()
 	pas_v.add_theme_constant_override("separation", 2)
@@ -5827,17 +5912,60 @@ func _build_dungeon_hud() -> void:
 	passive_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	passive_scroll.add_child(passive_label)
 
+	# CHARMS (Ronde UI): ikon charm yang dimiliki, satu slot per jenis
+	# (ikon 44 px + jumlah di bawahnya, tooltip = nama + efek + sisa).
+	# Dibangun ulang tiap _rebuild_ability_buttons (lihat _add_charm_icon).
+	var charms_panel := UITheme.make_card()
+	charms_panel.position = Vector2(800, 302)
+	charms_panel.size = Vector2(464, 100)
+	# Margin vertikal 6 px: isi 88 px = judul 22 + slot 62 px (ikon
+	# 32 + nama 14 + jumlah 14 + sep) — label "x1 · 2 left" tetap
+	# di dalam bingkai panel (dengan margin 12 px + ikon 40 px, slot
+	# 70 px meluber 6 px dan menimpa baris artifact).
+	var csb := UITheme.card_style()
+	csb.content_margin_top = 6
+	csb.content_margin_bottom = 6
+	charms_panel.add_theme_stylebox_override("panel", csb)
+	dungeon_hud.add_child(charms_panel)
+	var ch_v := VBoxContainer.new()
+	ch_v.add_theme_constant_override("separation", 2)
+	charms_panel.add_child(ch_v)
+	ch_v.add_child(_make_title_label("CHARMS", 14, UITheme.GOLD, false))
+	charm_row = HBoxContainer.new()
+	charm_row.add_theme_constant_override("separation", 8)
+	ch_v.add_child(charm_row)
+
+	# Ronde B: slot ARTIFAK — ikon kecil + nama + nomor registrasi +
+	# Grade (kabut ungu = tersegel, lihat _update_hud). Ronde UI: pindah
+	# dari bar bawah ke kolom kanan (bar bawah tidak lagi meluap).
+	var art_row := HBoxContainer.new()
+	art_row.position = Vector2(800, 410)
+	art_row.size = Vector2(464, 20)
+	art_row.add_theme_constant_override("separation", 6)
+	dungeon_hud.add_child(art_row)
+	artifact_icon = TextureRect.new()
+	artifact_icon.custom_minimum_size = Vector2(16, 16)
+	artifact_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	artifact_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	artifact_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	artifact_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	artifact_icon.visible = false
+	art_row.add_child(artifact_icon)
+	artifact_label = _make_label("", 13, UITheme.GOLD)
+	artifact_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	art_row.add_child(artifact_label)
+
 	# Fase 3: WOUNDS block (2 compact lines) + ITEMS row (Bandage/Sedative).
 	wound_label = _make_label("", 14, UITheme.BLOOD_TEXT)
-	wound_label.position = Vector2(752, 440)
-	wound_label.size = Vector2(512, 40)
+	wound_label.position = Vector2(800, 436)
+	wound_label.size = Vector2(464, 40)
 	wound_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	wound_label.clip_text = true
 	dungeon_hud.add_child(wound_label)
 
 	var items_row := HBoxContainer.new()
-	items_row.position = Vector2(752, 484)
-	items_row.size = Vector2(512, 44)
+	items_row.position = Vector2(800, 480)
+	items_row.size = Vector2(464, 44)
 	items_row.add_theme_constant_override("separation", 8)
 	dungeon_hud.add_child(items_row)
 	bandage_button = _make_button("Use Bandage (0)", 14)
@@ -5853,28 +5981,49 @@ func _build_dungeon_hud() -> void:
 
 	hint_label = _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
 		13, UITheme.TEXT_MUTED)
-	hint_label.position = Vector2(752, 532)
-	hint_label.size = Vector2(512, 16)
+	hint_label.position = Vector2(800, 530)
+	hint_label.size = Vector2(464, 20)
 	hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(hint_label)
 
-	# --- Bottom bar (y 552..712): vital bars | icon abilities | actions. --
-	# Stoneshard's bottom bar: portrait + HP/energy bars with numbers on
-	# the left, a numbered icon hotbar in the middle, actions at the right.
-	# The board (ends y 544) stays the focus in the middle.
+	# LOG (Ronde UI): overlay semi-transparan kiri bawah di atas baris
+	# dinding papan (baris 7 selalu dinding — tidak menutupi lantai yang
+	# bisa dimainkan). MOUSE_FILTER_IGNORE di panel + label supaya tap
+	# papan tetap sampai ke _unhandled_input. 3 baris max (lihat _log).
+	log_panel = PanelContainer.new()
+	var log_style := StyleBoxFlat.new()
+	log_style.bg_color = Color(UITheme.PANEL_DEEP, 0.88)
+	log_style.border_color = UITheme.STONE
+	log_style.set_border_width_all(1)
+	log_style.set_corner_radius_all(0)
+	log_style.content_margin_left = 6.0
+	log_style.content_margin_right = 6.0
+	log_style.content_margin_top = 6.0
+	log_style.content_margin_bottom = 6.0
+	log_panel.add_theme_stylebox_override("panel", log_style)
+	log_panel.position = Vector2(16, 493)
+	log_panel.size = Vector2(400, 63)
+	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dungeon_hud.add_child(log_panel)
+	log_label = _make_label("", 14, UITheme.TEXT_MUTED)
+	log_label.clip_contents = true  # never draw over the panel below
+	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_panel.add_child(log_label)
+
+	# --- Bottom bar (y 560..712, 152 tall): vital bars | icon abilities |
+	# actions. Ronde UI: bar memendek 160 -> 152 (papan naik ke y 44);
+	# ARTIFAK + badge TESTER pindah keluar (kolom kanan / header);
+	# RELOAD pindah dari grid aksi ke baris ammo di bawah slot senjata
+	# (ikon peluru + tombol Reload berdampingan); hotbar hanya ability —
+	# charm pindah ke kolom kanan. Isi vitals_box: baris portrait 56 +
+	# tier 15 + slot senjata 22 + baris ammo 30 + seps 9 = 132 <= 136.
 	dungeon_bottom_bar = PanelContainer.new()
-	# panel_style() with 8 px top/bottom margins: the icon row's minimum
-	# height is 127 px, so 16 px margins grew the bar to 175 px and pushed
-	# it past the viewport bottom (the bar is 160 px tall by geometry).
-	# Ronde B: the ARTIFAK slot row in vitals_box added ~10 px to the
-	# bar's minimum height, so margins went 12 -> 8 to keep the bar at
-	# 160 px (bottom edge 712 < 720).
 	var bottom_style := UITheme.panel_style()
 	bottom_style.content_margin_top = 8
 	bottom_style.content_margin_bottom = 8
 	dungeon_bottom_bar.add_theme_stylebox_override("panel", bottom_style)
-	dungeon_bottom_bar.position = Vector2(16, 552)
-	dungeon_bottom_bar.size = Vector2(1248, 160)
+	dungeon_bottom_bar.position = Vector2(16, 560)
+	dungeon_bottom_bar.size = Vector2(1248, 152)
 	dungeon_hud.add_child(dungeon_bottom_bar)
 	ability_panel = HBoxContainer.new()
 	ability_panel.add_theme_constant_override("separation", 12)
@@ -5883,7 +6032,7 @@ func _build_dungeon_hud() -> void:
 	# Left: portrait + HP/SP/Madness bars (number beside each bar) + tier.
 	vitals_box = VBoxContainer.new()
 	vitals_box.custom_minimum_size = Vector2(320, 0)
-	vitals_box.add_theme_constant_override("separation", 4)
+	vitals_box.add_theme_constant_override("separation", 2)
 	vitals_box.alignment = BoxContainer.ALIGNMENT_CENTER
 	ability_panel.add_child(vitals_box)
 	var vitals_top := HBoxContainer.new()
@@ -5893,7 +6042,7 @@ func _build_dungeon_hud() -> void:
 	portrait_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
 	vitals_top.add_child(portrait_frame)
 	player_portrait = TextureRect.new()
-	player_portrait.custom_minimum_size = Vector2(48, 48)
+	player_portrait.custom_minimum_size = Vector2(44, 44)
 	player_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	player_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	player_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -5901,7 +6050,7 @@ func _build_dungeon_hud() -> void:
 	portrait_frame.add_child(player_portrait)
 	var bars_v := VBoxContainer.new()
 	bars_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bars_v.add_theme_constant_override("separation", 4)
+	bars_v.add_theme_constant_override("separation", 2)
 	vitals_top.add_child(bars_v)
 	var hp_row := _make_vital_bar_row("res://sprites/icons/heart.png", UITheme.BLOOD)
 	bars_v.add_child(hp_row[0])
@@ -5915,39 +6064,43 @@ func _build_dungeon_hud() -> void:
 	bars_v.add_child(mad_row[0])
 	mad_bar = mad_row[1]
 	mad_label = mad_row[2]
-	mad_tier_label = _make_label("", 13, UITheme.TEXT_MUTED)
+	mad_tier_label = _make_label("", 12, UITheme.TEXT_MUTED)
 	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	vitals_box.add_child(mad_tier_label)
-	# Ronde A: slot senjata di bawah bar vital (nama + dmg + jangkauan +
-	# amunisi) — selalu terlihat, supaya senjata permanen terbaca.
-	weapon_label = _make_label("", 13, UITheme.GOLD)
-	weapon_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	vitals_box.add_child(weapon_label)
-	# Ronde B: slot ARTIFAK di bawah slot senjata — ikon kecil + nama +
-	# nomor registrasi + Grade (kabut ungu = tersegel, lihat _update_hud).
-	# Ikon 16 px (bukan 20) supaya bar bawah tetap 160 px — lihat
-	# komentar margin di atas.
-	var art_row := HBoxContainer.new()
-	art_row.add_theme_constant_override("separation", 6)
-	vitals_box.add_child(art_row)
-	artifact_icon = TextureRect.new()
-	artifact_icon.custom_minimum_size = Vector2(16, 16)
-	artifact_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	artifact_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	artifact_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	artifact_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	artifact_icon.visible = false
-	art_row.add_child(artifact_icon)
-	artifact_label = _make_label("", 13, UITheme.GOLD)
-	artifact_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	art_row.add_child(artifact_label)
-	# Mode Admin/Tester (ronde ini): penanda kecil yang terlihat selama
-	# mode tes aktif — supaya run tes tidak tertukar dengan run asli.
-	# Hanya visible bila tester_active (lihat _update_tester_badges).
-	tester_badge_label = _make_label("", 13, UITheme.GOLD)
-	tester_badge_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	tester_badge_label.visible = false
-	vitals_box.add_child(tester_badge_label)
+	# Ronde A: slot senjata di bawah bar vital (nama + dmg + jangkauan).
+	# Ronde UI: slot ini TOMBOL — diketuk membuka popup daftar senjata
+	# yang dimiliki (read-only) + penjelasan ganti hanya bisa di desa
+	# (DESIGN.md §1.2/§1.4: senjata permanen, ganti HANYA di desa).
+	weapon_button = _make_button("", 13)
+	weapon_button.custom_minimum_size = Vector2(0, 22)
+	weapon_button.expand_icon = true
+	UITheme.apply_small_button(weapon_button)
+	weapon_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	weapon_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	weapon_button.pressed.connect(_on_weapon_slot_pressed)
+	vitals_box.add_child(weapon_button)
+	# Ronde UI: baris ammo — pips peluru (terisi/kosong, UITheme) +
+	# tombol Reload + "in pack: N". Reload hanya terlihat bila senjata
+	# memakai amunisi; labelnya mengikuti state (Loaded / No Bullets /
+	# Reload) di _update_hud.
+	var ammo_row := HBoxContainer.new()
+	ammo_row.add_theme_constant_override("separation", 8)
+	ammo_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	vitals_box.add_child(ammo_row)
+	ammo_pips_box = HBoxContainer.new()
+	ammo_pips_box.add_theme_constant_override("separation", 2)
+	ammo_pips_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ammo_row.add_child(ammo_pips_box)
+	reload_button = _make_button("Reload", 13)
+	reload_button.custom_minimum_size = Vector2(84, 24)
+	UITheme.apply_small_button(reload_button)
+	reload_button.pressed.connect(_reload_weapon)
+	reload_button.visible = false
+	ammo_row.add_child(reload_button)
+	ammo_pack_label = _make_label("", 13, UITheme.TEXT_MUTED)
+	ammo_pack_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	ammo_pack_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ammo_row.add_child(ammo_pack_label)
 
 	ability_panel.add_child(_make_v_divider())
 
@@ -5975,6 +6128,7 @@ func _build_dungeon_hud() -> void:
 
 	# Right: turn actions. Wait is the primary (gold); Flee is replaced by
 	# Leave Dungeon once the dungeon is cleared (same slot, same count).
+	# Ronde UI: Reload TIDAK lagi di sini (pindah ke baris ammo).
 	actions_box = VBoxContainer.new()
 	actions_box.custom_minimum_size = Vector2(240, 0)
 	actions_box.add_theme_constant_override("separation", 8)
@@ -5987,40 +6141,35 @@ func _build_dungeon_hud() -> void:
 	wait_button = _make_button("Wait", 14)
 	wait_button.custom_minimum_size = Vector2(0, 56)
 	wait_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UITheme.apply_button(wait_button, true)
+	UITheme.apply_small_button(wait_button, true)
 	wait_button.pressed.connect(_player_wait)
 	act_row1.add_child(wait_button)
 	flee_button = _make_button("Flee", 14)
 	flee_button.custom_minimum_size = Vector2(0, 56)
 	flee_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_small_button(flee_button)
 	flee_button.pressed.connect(_flee_dungeon)
 	act_row1.add_child(flee_button)
 	leave_button = _make_button("Leave Dungeon", 14)
 	leave_button.custom_minimum_size = Vector2(0, 56)
 	leave_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_small_button(leave_button)
 	leave_button.pressed.connect(_leave_dungeon)
 	leave_button.visible = false
 	act_row1.add_child(leave_button)
-	# Ronde A: Reload — isi ulang magasin (1 giliran; senapan 2).
-	# Hanya terlihat bila senjata memakai amunisi; labelnya mengikuti
-	# state (Loaded / No Bullets / Reload) di _update_hud.
-	reload_button = _make_button("Reload", 14)
-	reload_button.custom_minimum_size = Vector2(0, 56)
-	reload_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	reload_button.pressed.connect(_reload_weapon)
-	reload_button.visible = false
-	act_row1.add_child(reload_button)
 	var act_row2 := HBoxContainer.new()
 	act_row2.add_theme_constant_override("separation", 8)
 	actions_box.add_child(act_row2)
 	var restart_button := _make_button("Restart", 14)
 	restart_button.custom_minimum_size = Vector2(0, 56)
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_small_button(restart_button)
 	restart_button.pressed.connect(start_game)
 	act_row2.add_child(restart_button)
 	mute_button_dungeon = _make_button("♪ ON", 14)
 	mute_button_dungeon.custom_minimum_size = Vector2(0, 56)
 	mute_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_small_button(mute_button_dungeon)
 	mute_button_dungeon.pressed.connect(_on_toggle_mute)
 	act_row2.add_child(mute_button_dungeon)
 	# Mode Admin/Tester (ronde ini): switch Sequence di tengah dungeon
@@ -6028,6 +6177,7 @@ func _build_dungeon_hud() -> void:
 	tester_button_dungeon = _make_button("TESTER", 14)
 	tester_button_dungeon.custom_minimum_size = Vector2(0, 56)
 	tester_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_small_button(tester_button_dungeon)
 	tester_button_dungeon.pressed.connect(_show_admin_panel)
 	act_row2.add_child(tester_button_dungeon)
 
@@ -6050,17 +6200,23 @@ func _rebuild_ability_buttons() -> void:
 	for c in ability_row.get_children():
 		ability_row.remove_child(c)
 		c.queue_free()
+	if charm_row != null:
+		for c in charm_row.get_children():
+			charm_row.remove_child(c)
+			c.queue_free()
 	ability_buttons.clear()
 	ability_name_labels.clear()
 	ability_cost_labels.clear()
 	# Ronde B: ikon charm ikut di ability_row — ikut dibersihkan di sini.
+	# Ronde UI: charm pindah ke charm_row di kolom kanan (bukan hotbar).
 	charm_buttons.clear()
 	charm_count_labels.clear()
 	# Ronde A: manusia tidak punya ability — hotbar kosong (bukan Spirit
 	# Vision). _update_ability_buttons / _update_passive_labels aman
 	# dengan ability_buttons kosong.
+	var to_add: Array[String] = []
 	if _player_sequence() <= 9:
-		_add_ability_icon("spirit_vision")
+		to_add.append("spirit_vision")
 	var order := ["paper_dagger", "air_bullet", "damage_transfer", "flaming_jump",
 		"paper_figurine_substitute", "flame_controlling", "illusion"]
 	for id in order:
@@ -6069,20 +6225,30 @@ func _rebuild_ability_buttons() -> void:
 			continue  # the player's Sequence has not reached this ability yet
 		if bool(a.get("passive", false)):
 			continue
-		_add_ability_icon(id)
+		to_add.append(id)
 	# Ronde B: skill dari Sealed Artifact yang dipakai — muncul di
 	# hotbar walau Sequence pemain belum sampai (artifact memberi
 	# kekuatan Sequence asalnya). Benih Panen = Thorn Snare (sequence
 	# 99 di data — tidak pernah ditambahkan otomatis, hanya di sini).
 	var art := _artifact_equipped_id()
-	if art == "belati_kertas" and not ability_buttons.has("paper_dagger"):
-		_add_ability_icon("paper_dagger")
-	if art == "topeng_pembohong" and not ability_buttons.has("flame_controlling"):
-		_add_ability_icon("flame_controlling")
+	if art == "belati_kertas" and not to_add.has("paper_dagger"):
+		to_add.append("paper_dagger")
+	if art == "topeng_pembohong" and not to_add.has("flame_controlling"):
+		to_add.append("flame_controlling")
 	if art == "benih_panen":
-		_add_ability_icon("thorn_snare")
+		to_add.append("thorn_snare")
+	# Ronde UI: slot ability MENYUSUT bila banyak (S7 = 8 slot + 1
+	# artifact = 9). Zona ability ~614 px; 9 slot @ 64 px + sep = 640 px
+	# — dulu mendorong tombol aksi keluar viewport (temuan Klein 8 Des
+	# 01:28). Lebar slot = min(64, lantai((614 − (n−1)×8) / n)); ikon
+	# 44 px tetap muat di slot tersempit (9 slot -> 61 px).
+	var n_slots := maxi(to_add.size(), 1)
+	var slot_w := mini(64, int((614 - (n_slots - 1) * 8) / n_slots))
+	for id in to_add:
+		_add_ability_icon(id, slot_w)
 	# Ronde B: charm yang dimiliki — satu ikon per jenis charm (aksi
 	# GRATIS, sekali pakai lalu terbakar; jumlah di label bawah ikon).
+	# Ronde UI: di charm_row kolom kanan, bukan di hotbar.
 	var charm_counts := _charm_counts()
 	for cid in charm_counts.keys():
 		_add_charm_icon(str(cid))
@@ -6094,17 +6260,18 @@ func _rebuild_ability_buttons() -> void:
 # The icon Button keeps the ability id in ability_buttons (same keys the
 # autotests use); the name is always visible, so the icon reads on a phone
 # without hovering, and the full effect is the tooltip.
-func _add_ability_icon(ability_id: String) -> void:
+# slot_w: Ronde UI — lebar slot adaptif (lihat _rebuild_ability_buttons).
+func _add_ability_icon(ability_id: String, slot_w: int = 64) -> void:
 	var a: Dictionary = GameData.ABILITIES[ability_id]
 	var slot := VBoxContainer.new()
-	slot.custom_minimum_size = Vector2(64, 0)
+	slot.custom_minimum_size = Vector2(slot_w, 0)
 	slot.add_theme_constant_override("separation", 1)
 	ability_row.add_child(slot)
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
 	# 44 px = the documented minimum touch target; the 32 px icon stays
 	# crisp at this size (NEAREST), and the slot's minimum height stays
-	# inside the 160 px bottom bar (see the bar's margin note above).
+	# inside the 152 px bottom bar (see the bar's margin note above).
 	b.custom_minimum_size = Vector2(44, 44)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.expand_icon = true
@@ -6125,7 +6292,7 @@ func _add_ability_icon(ability_id: String) -> void:
 		spirit_button = b
 	var nm := _make_label(_ability_short_name(ability_id), 11, UITheme.PARCHMENT, true)
 	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	nm.custom_minimum_size = Vector2(64, 26)
+	nm.custom_minimum_size = Vector2(slot_w, 26)
 	slot.add_child(nm)
 	ability_name_labels[ability_id] = nm
 	var cost := _make_label("%d SP" % int(a["cost_sp"]), 11, UITheme.GOLD, true)
@@ -6138,15 +6305,18 @@ func _add_ability_icon(ability_id: String) -> void:
 # _add_ability_icon, tapi dari GameData.CHARMS, bukan ABILITIES).
 # Charm = aksi GRATIS di dungeon — menekan ikon tidak menghabiskan
 # giliran; charm yang butuh target meng-arm targeting seperti ability.
+# Ronde UI: slot charm pindah ke charm_row di kolom kanan (bukan hotbar)
+# — hotbar tidak lagi meluap saat charm banyak. Slot 64 px (sama dengan
+# ability) supaya label "x2 · 3 left" muat; 6 charm = 424 px <= 440 px.
 func _add_charm_icon(charm_id: String) -> void:
 	var c: Dictionary = GameData.CHARMS[charm_id]
 	var slot := VBoxContainer.new()
 	slot.custom_minimum_size = Vector2(64, 0)
 	slot.add_theme_constant_override("separation", 1)
-	ability_row.add_child(slot)
+	charm_row.add_child(slot)
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(44, 44)
+	b.custom_minimum_size = Vector2(32, 32)
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	b.expand_icon = true
 	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -6162,9 +6332,15 @@ func _add_charm_icon(charm_id: String) -> void:
 	b.pressed.connect(_on_charm_button.bind(charm_id))
 	slot.add_child(b)
 	charm_buttons[charm_id] = b
+	# Nama 1 baris (14 px): slot charm total 32+1+14+1+14 = 62 px,
+	# muat di panel CHARMS 100 px (isi 88 px dengan margin 6 px).
+	# Nama 26 px (2 baris) + ikon 44 px dulu = 86 px > isi 60 px,
+	# sehingga "x1 · 2 left" meluber keluar panel dan menimpa
+	# baris WOUNDS.
 	var nm := _make_label(_charm_short_name(charm_id), 11, UITheme.PARCHMENT, true)
-	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	nm.custom_minimum_size = Vector2(64, 26)
+	nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+	nm.clip_text = true
+	nm.custom_minimum_size = Vector2(64, 14)
 	slot.add_child(nm)
 	var count := _make_label("", 11, UITheme.GOLD, true)
 	count.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -6369,12 +6545,12 @@ func _build_village_screen() -> void:
 
 	# Stats as icon chips (UI simplify round): the same 9 facts as the old
 	# paragraph, but one icon + one short value each — no wall of text.
-	# Polish round: frameless (the village board is frameless since
-	# Tugas 4 — the stats card was the one framed box left on the screen).
-	var stats_card := PanelContainer.new()
-	stats_card.add_theme_stylebox_override("panel", UITheme.frameless_style())
+	# Ronde UI (Klein 8 Des 01:44): panel STATUS berbingkai (bukan kartu
+	# tanpa bingkai) — chip stat + baris senjata/artifact dengan ikon,
+	# tombol aksi yang jelas, dan tanpa satu pun paragraf panjang.
+	var stats_card := UITheme.make_card()
 	var stats_box := VBoxContainer.new()
-	stats_box.add_theme_constant_override("separation", 8)
+	stats_box.add_theme_constant_override("separation", 6)
 	stats_card.add_child(stats_box)
 	v.add_child(stats_card)
 	var chip_row1 := HBoxContainer.new()
@@ -6392,17 +6568,16 @@ func _build_village_screen() -> void:
 	village_seq_label = seq_chip[1]
 	village_contract_label = _make_stat_chip(chip_row2, "res://sprites/icons/contract.png")[1]
 	village_digestion_label = _make_stat_chip(chip_row2, "res://sprites/icons/potion.png")[1]
+	# Anchors + wounds share one row (Ronde UI): keduanya pendek, dan
+	# baris keempat yang lama membuat panel status terlalu tinggi.
 	var chip_row3 := HBoxContainer.new()
 	chip_row3.add_theme_constant_override("separation", 18)
 	stats_box.add_child(chip_row3)
 	village_anchor_label = _make_stat_chip(chip_row3, "res://sprites/icons/anchor.png")[1]
-	# Wounds get their own row: anchor names + a wound list together can
-	# exceed the 752 px column, and a clipped wound line would hide
-	# (bleeding) / (infected) — the two words that matter most.
-	var chip_row4 := HBoxContainer.new()
-	chip_row4.add_theme_constant_override("separation", 18)
-	stats_box.add_child(chip_row4)
-	village_wound_label = _make_stat_chip(chip_row4, "res://sprites/icons/wound.png")[1]
+	# Wounds get their own chip in the same row: a wound list can exceed
+	# the 752 px column, and a clipped wound line would hide (bleeding) /
+	# (infected) — the two words that matter most.
+	village_wound_label = _make_stat_chip(chip_row3, "res://sprites/icons/wound.png")[1]
 	# Acting principle: kept in full (it tells the player how digestion
 	# works), but as one small muted line under the chips, not inside a
 	# 9-line paragraph.
@@ -6413,13 +6588,53 @@ func _build_village_screen() -> void:
 	story_label = _make_label("", 15, UITheme.GOLD)
 	stats_box.add_child(story_label)
 
-	# Ronde A: senjata yang dipakai (teks diisi _refresh_village).
+	# Ronde A: senjata yang dipakai. Ronde UI: baris senjata — ikon +
+	# nama/dmg/range + pips peluru + tombol GANTI SENJATA (-> Shop).
+	# Ammo tidak lagi teks ("Ammo 0/6") — pips yang sama dengan dungeon.
+	var wrow := HBoxContainer.new()
+	wrow.add_theme_constant_override("separation", 8)
+	stats_box.add_child(wrow)
+	village_weapon_icon = TextureRect.new()
+	village_weapon_icon.custom_minimum_size = Vector2(24, 24)
+	village_weapon_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_weapon_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_weapon_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_weapon_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrow.add_child(village_weapon_icon)
 	village_weapon_label = _make_label("", 15, UITheme.GOLD)
-	stats_box.add_child(village_weapon_label)
+	village_weapon_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	wrow.add_child(village_weapon_label)
+	village_ammo_pips_box = HBoxContainer.new()
+	village_ammo_pips_box.add_theme_constant_override("separation", 2)
+	village_ammo_pips_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrow.add_child(village_ammo_pips_box)
+	var wswap := _make_button("GANTI SENJATA", 13)
+	wswap.custom_minimum_size = Vector2(0, 30)
+	wswap.pressed.connect(func() -> void: show_screen("shop"))
+	wrow.add_child(wswap)
 
-	# Ronde B: artifact yang dipakai (teks diisi _refresh_village).
+	# Ronde B: artifact yang dipakai. Ronde UI: baris artifact — ikon +
+	# nama/Grade + tombol LIHAT FORGE (-> layar Forge, bukan tab
+	# tersembunyi di Brew). Teks "seal one at the Forge" yang panjang
+	# diganti tombol yang jelas.
+	var arow := HBoxContainer.new()
+	arow.add_theme_constant_override("separation", 8)
+	stats_box.add_child(arow)
+	village_artifact_icon = TextureRect.new()
+	village_artifact_icon.custom_minimum_size = Vector2(24, 24)
+	village_artifact_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_artifact_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_artifact_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_artifact_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	village_artifact_icon.visible = false
+	arow.add_child(village_artifact_icon)
 	village_artifact_label = _make_label("", 15, UITheme.GOLD)
-	stats_box.add_child(village_artifact_label)
+	village_artifact_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	arow.add_child(village_artifact_label)
+	var aforged := _make_button("LIHAT FORGE", 13)
+	aforged.custom_minimum_size = Vector2(0, 30)
+	aforged.pressed.connect(func() -> void: show_screen("forge"))
+	arow.add_child(aforged)
 
 	# Tugas 2: desa sebagai PAPAN VISUAL (ala papan catur / Darkest Dungeon
 	# Hamlet) — semua fungsi desa adalah objek di atas papan, di-tap
@@ -6516,6 +6731,20 @@ func _build_village_board(parent: VBoxContainer) -> void:
 	village_player_token.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	village_player_token.texture = _village_player_sprite(false)
 	board_wrap.add_child(village_player_token)
+	# Ronde UI (Klein 8 Des 01:51 — "recognize" tujuan): marker emas di
+	# tile tujuan saat berjalan — kolam cahaya yang sama dengan cahaya
+	# token, tapi emas pekat + di atas papan; muncul saat jalan dimulai,
+	# hilang saat tiba/batal. Di bawah token (index sama dengan cahaya).
+	village_dest_marker = TextureRect.new()
+	village_dest_marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	village_dest_marker.custom_minimum_size = Vector2(64, 64)
+	village_dest_marker.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	village_dest_marker.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	village_dest_marker.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	village_dest_marker.texture = _village_light_texture()
+	village_dest_marker.modulate = Color(1.0, 0.85, 0.35, 0.9)
+	village_dest_marker.visible = false
+	board_wrap.add_child(village_dest_marker)
 	# id, nama, tile, span, sprite, primary?
 	var defs := [
 		{"id": "sefirah", "name": "Sefirah Castle", "tile": Vector2i(0, 0), "span": 2, "icon": "res://sprites/village/castle.png"},
@@ -6528,6 +6757,12 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		# panel resep charm (seperti Contract Board -> panel).
 		{"id": "altar", "name": "Altar", "tile": Vector2i(7, 1), "span": 1, "icon": "res://sprites/village/altar.png"},
 		{"id": "mara", "name": "Mara", "tile": Vector2i(0, 2), "span": 1, "icon": "res://sprites/npc/mara.png"},
+		# Ronde UI (Klein 8 Des 01:44): Forge SEBAGAI OBJEK PAPAN di
+		# (1,2), berdiri di (1,3) — dulu tersembunyi sebagai tab kecil di
+		# Brew Workshop dan Klein tidak menemukannya. Mekanik/biaya
+		# Forge TIDAK berubah; hanya discoverability (objek papan + tombol
+		# LIHAT FORGE di panel status + tombol Forge di layar Brew tetap ada).
+		{"id": "forge", "name": "Forge", "tile": Vector2i(1, 2), "span": 1, "icon": "res://sprites/village/forge.png"},
 		{"id": "thom", "name": "Thom", "tile": Vector2i(2, 2), "span": 1, "icon": "res://sprites/npc/thom.png"},
 		{"id": "dunn", "name": "Dunn", "tile": Vector2i(4, 2), "span": 1, "icon": "res://sprites/npc/dunn.png"},
 		{"id": "lena", "name": "Lena", "tile": Vector2i(6, 2), "span": 1, "icon": "res://sprites/npc/lena.png"},
@@ -6733,8 +6968,6 @@ func _village_begin_walk(dest_tile: Vector2i, oid: String) -> void:
 		return
 	if oid != "":
 		_village_set_target_glow(oid)
-	_village_clear_ghosts()
-	village_walk_freeze = 0.0
 	# Posisi sekarang (pusat token) sebagai awal — retarget mulus.
 	var cur := village_player_token.position + Vector2(20, 50)
 	var to := _village_tile_center(dest_tile)
@@ -6743,18 +6976,34 @@ func _village_begin_walk(dest_tile: Vector2i, oid: String) -> void:
 		_village_arrive(oid)
 		return
 	var dist_tiles := maxi(1, _village_chebyshev(_village_tile_of(cur), dest_tile))
-	village_walk_dash = dist_tiles > 1
-	village_last_dash = village_walk_dash
 	village_walk_from = cur
 	village_walk_to = to
 	village_walk_t = 0.0
-	village_walk_dur = float(dist_tiles) * (VILLAGE_DASH_PER_TILE if village_walk_dash else VILLAGE_WALK_PER_TILE)
+	# Ronde UI: SATU skema jalan kaki (_walk_duration) — 1 tile 0.60 dtk,
+	# 3 tile 1.20 dtk, 7 tile dicap 2.00 dtk. DULU: dash 0.09 dtk/tile +
+	# jejak emas + freeze 180 ms + stretch — dihapus.
+	village_walk_dur = _walk_duration(dist_tiles)
 	village_walk_target = oid
 	village_walk_target_tile = dest_tile
 	village_walk_active = true
 	village_walk_anim_t = 0.0
-	village_walk_ghost_t = 0.0
+	# "Recognize" tujuan: marker emas langsung terlihat di tile tujuan
+	# (frame yang sama dengan tap), lalu token berjalan ke sana.
+	_village_show_dest_marker(dest_tile)
 	_sfx("click")
+
+
+func _village_show_dest_marker(tile: Vector2i) -> void:
+	if village_dest_marker == null:
+		return
+	var c := _village_tile_center(tile)
+	village_dest_marker.position = c - Vector2(32, 32)
+	village_dest_marker.visible = true
+
+
+func _village_hide_dest_marker() -> void:
+	if village_dest_marker != null:
+		village_dest_marker.visible = false
 
 
 func _village_tile_of(pos: Vector2) -> Vector2i:
@@ -6767,146 +7016,38 @@ func _village_chebyshev(a: Vector2i, b: Vector2i) -> int:
 
 
 func _village_update_walk(delta: float) -> void:
-	# Jejak dash memudar (jalan biasa tidak meninggalkan jejak).
-	for i in range(village_ghosts.size() - 1, -1, -1):
-		var g: Dictionary = village_ghosts[i]
-		g["life"] = float(g["life"]) - delta
-		var node := g["node"] as TextureRect
-		var glow := g.get("glow") as TextureRect
-		if float(g["life"]) <= 0.0:
-			node.queue_free()
-			if glow != null:
-				glow.queue_free()
-			village_ghosts.remove_at(i)
-		else:
-			var m := node.modulate
-			m.a = clampf(float(g["life"]) / 0.28, 0.0, 0.75)
-			node.modulate = m
-			if glow != null:
-				var gm := glow.modulate
-				gm.a = clampf(float(g["life"]) / 0.28, 0.0, 0.6)
-				glow.modulate = gm
-	if village_walk_freeze > 0.0:
-		# Freeze 180 ms saat tiba (pola Pixel FX): token diam sejenak,
-		# lalu interaksi terbuka.
-		# Game-feel: squash tiba (lebar 0.8) spring back ke 1.0 selama
-		# freeze — pendaratan terasa "duduk" sebelum interaksi terbuka.
-		if village_walk_dash and village_player_token != null:
-			var ff := 1.0 - clampf(village_walk_freeze / VILLAGE_ARRIVE_FREEZE, 0.0, 1.0)
-			var fs := ff * ff * (3.0 - 2.0 * ff)
-			village_player_token.scale = Vector2(0.8 + 0.2 * fs, 1.0)
-		village_walk_freeze -= delta * village_walk_speed_mult
-		if village_walk_freeze <= 0.0:
-			village_walk_freeze = 0.0
-			var oid := village_walk_target
-			village_walk_target = ""
-			_village_arrive(oid)
-		return
 	if not village_walk_active:
 		return
 	village_walk_t += delta * village_walk_speed_mult
 	var frac := clampf(village_walk_t / village_walk_dur, 0.0, 1.0)
-	# Jalan: ease halus sepanjang gerakan (bukan linear).
-	# Dash: ease-out KUAT (referensi @game_feel_prompts, ditulis ulang):
-	# e = 1−(1−q)^2.2 — meluncur cepat di awal, mendarat lembut ke
-	# freeze 180 ms. DURASI tetap 0.09 dtk/tile (yang sudah disetujui).
-	var e := frac
-	if village_walk_dash:
-		e = 1.0 - pow(1.0 - frac, 2.2)
-	else:
-		e = frac * frac * (3.0 - 2.0 * frac)
+	# Ease halus sepanjang gerakan (smoothstep) — satu kurva untuk semua
+	# jalan; tidak ada lagi ease-out dash / stretch / freeze.
+	var e := frac * frac * (3.0 - 2.0 * frac)
 	var pos: Vector2 = village_walk_from.lerp(village_walk_to, e)
 	village_player_token.position = pos - Vector2(20, 50)
 	_village_place_light()
-	# Game-feel: stretch di tengah dash (lebar ~1.6x) lalu squash 0.8
-	# saat tiba — pivot di kaki (pivot_offset token = (20, 56)) supaya
-	# kaki tetap di tile, badan yang melebar. Hanya dash; jalan biasa
-	# tidak berubah. Puncak 1.6 (bukan 1.7 referensi) supaya kurva
-	# nyambung mulus ke squash 0.8 di frac = 1.0.
-	if village_walk_dash and village_player_token != null:
-		var sx := 1.0 + 0.7 * sin(PI * frac) - 0.2 * frac
-		village_player_token.scale = Vector2(sx, 1.0)
-	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
+	# Animasi jalan 2-frame (idle <-> walk_1, step 0.11 dtk) HANYA saat
+	# berjalan — saat diam tekstur tetap idle (tidak ada swap idle).
 	village_walk_anim_t += delta * village_walk_speed_mult
-	var step := 0.07 if village_walk_dash else 0.11
-	if village_walk_anim_t >= step:
+	if village_walk_anim_t >= 0.11:
 		village_walk_anim_t = 0.0
 		var walking := village_player_token.texture != _village_player_sprite(true)
 		village_player_token.texture = _village_player_sprite(walking)
-	if village_walk_dash:
-		# Jejak afterimage emas (Pixel FX "run with after-images").
-		# Game-feel: 1 ghost tiap 0.025 dtk, fade 0.28 dtk (dulu 0.06 /
-		# 0.3) — jejak lebih rapat; warna tetap emas (palet Frenk).
-		village_walk_ghost_t += delta * village_walk_speed_mult
-		if village_walk_ghost_t >= 0.025:
-			village_walk_ghost_t = 0.0
-			_village_spawn_ghost(pos)
 	if frac >= 1.0:
 		village_walk_active = false
 		village_player_tile = village_walk_target_tile
 		village_player_token.texture = _village_player_sprite(false)
 		_village_snap_token()
-		if village_walk_dash:
-			# Dash: freeze singkat saat tiba, lalu interaksi terbuka.
-			village_walk_freeze = VILLAGE_ARRIVE_FREEZE
-		else:
-			var oid2 := village_walk_target
-			village_walk_target = ""
-			_village_arrive(oid2)
-
-
-func _village_spawn_ghost(pos: Vector2) -> void:
-	if village_board == null:
-		return
-	# Polish round: tiap jejak ditemani kolam cahaya emas di bawahnya —
-	# sprite pemain (Seer abu-biru gelap) yang ditint emas saja tetap
-	# gelap di atas papan gelap; cakram cahaya inilah yang membuat jejak
-	# terbaca (pola yang sama dengan jejak battle di board.gd).
-	var gl := TextureRect.new()
-	gl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	gl.custom_minimum_size = Vector2(64, 64)
-	gl.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	gl.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	gl.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	gl.texture = _village_light_texture()
-	gl.modulate = Color(1, 1, 1, 0.6)
-	gl.position = pos - Vector2(32, 54)
-	village_board.add_child(gl)
-	village_board.move_child(gl, village_player_token.get_index())
-	var g := TextureRect.new()
-	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	g.custom_minimum_size = Vector2(40, 56)
-	g.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	g.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	g.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	g.texture = village_player_token.texture
-	# Polish round: emas TERANG (1.0, 0.88, 0.45), bukan emas gelap
-	# (0.788, 0.635, 0.153) — tint dikali (multiply) ke sprite gelap
-	# membuat jejak lama jadi noda gelap, bukan emas. Alpha 0.75.
-	g.modulate = Color(1.0, 0.88, 0.45, 0.75)
-	g.position = pos - Vector2(20, 50)
-	village_board.add_child(g)
-	# Jejak masuk TEPAT DI BAWAH token (bukan token naik ke atas):
-	# token dibuat di bawah tombol objek supaya nameplate selalu terbaca,
-	# dan jejak tidak boleh mengembalikannya ke atas.
-	village_board.move_child(g, village_player_token.get_index())
-	village_ghosts.append({"node": g, "glow": gl, "life": 0.28})
-
-
-func _village_clear_ghosts() -> void:
-	for g in village_ghosts:
-		(g["node"] as TextureRect).queue_free()
-		var glow := g.get("glow") as TextureRect
-		if glow != null:
-			glow.queue_free()
-	village_ghosts.clear()
+		_village_hide_dest_marker()
+		var oid2 := village_walk_target
+		village_walk_target = ""
+		_village_arrive(oid2)
 
 
 func _village_cancel_walk() -> void:
 	village_walk_active = false
-	village_walk_freeze = 0.0
 	village_walk_target = ""
-	_village_clear_ghosts()
+	_village_hide_dest_marker()
 	if village_player_token != null:
 		village_player_token.texture = _village_player_sprite(false)
 		village_player_token.scale = Vector2.ONE
@@ -6931,6 +7072,8 @@ func _village_run_action(oid: String) -> void:
 			show_screen("shop")
 		"brew":
 			show_screen("brew")
+		"forge":
+			show_screen("forge")
 		"altar":
 			show_screen("altar")
 		"inn":
@@ -6967,33 +7110,113 @@ func _show_anchor_talk(anchor_id: String) -> void:
 
 
 # --- Screen: Shop ----------------------------------------------------------
+# Ronde UI (ref 09 shop interior + ref 05 trading compare): penjual
+# terlihat (Old Thom, aset npc/thom.png yang sudah ada) + barang sebagai
+# GRID IKON + harga di bawah tiap ikon (bukan daftar teks) + kartu detail
+# item (ikon besar, nama, deskripsi, perbandingan vs EQUIPPED, Cost, tombol
+# Buy/Sell/Equip yang jelas). Mekanik/harga TIDAK berubah — hanya tampilan.
+# SATU scroll (layar): ScrollContainer dalam (shop_scroll) dihapus —
+# nested scroll membuat drag sentuh sulit (temuan Altar yang sama).
 func _build_shop_screen() -> void:
 	var v := _new_screen("shop")
 	v.add_child(_make_title_label("SHOP", 32, UITheme.PARCHMENT, true))
 	v.add_child(UITheme.make_divider())
+	# Header pedagang: portrait + nama/gelar + gold.
+	var thom_row := HBoxContainer.new()
+	thom_row.add_theme_constant_override("separation", 10)
+	v.add_child(thom_row)
+	var thom_frame := PanelContainer.new()
+	thom_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
+	thom_row.add_child(thom_frame)
+	var thom_portrait := TextureRect.new()
+	thom_portrait.custom_minimum_size = Vector2(48, 48)
+	thom_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	thom_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	thom_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	thom_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thom_portrait.texture = BoardView.load_sprite("res://sprites/npc/thom.png", BoardView.CHAR_SIZE)
+	thom_frame.add_child(thom_portrait)
+	var thom_info := VBoxContainer.new()
+	thom_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	thom_info.add_theme_constant_override("separation", 2)
+	thom_row.add_child(thom_info)
+	thom_info.add_child(_make_label("Old Thom — Shopkeeper", 16, UITheme.PARCHMENT))
+	thom_info.add_child(_make_label("Weapons, bullets & supplies. Fair prices, no haggling.", 14, UITheme.TEXT_MUTED))
 	shop_gold = _make_label("", 16, UITheme.GOLD, true)
-	v.add_child(shop_gold)
-	var scroll := ScrollContainer.new()
-	shop_scroll = scroll
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	# Inside the outer screen ScrollContainer this one reports a 0 minimum
-	# height (it can always scroll), so pin a minimum or the rows collapse.
-	# Polish round: 220 -> 420 — 220 hanya muat 2,5 baris dan memotong
-	# baris ke-3 di tengah huruf, sementara ~300 px di bawahnya kosong.
-	# 420 memuat 5 kartu penuh; total layar ≈ 660 px, masih muat.
-	scroll.custom_minimum_size = Vector2(0, 420)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
-	v.add_child(scroll)
+	shop_gold.autowrap_mode = TextServer.AUTOWRAP_OFF
+	# Label dibuat dengan teks kosong (min width ~0); tanpa min width
+	# tetap, "Gold: 50" terjepit di tepi kolom dan digit terakhir terpotong.
+	shop_gold.custom_minimum_size = Vector2(120, 0)
+	thom_row.add_child(shop_gold)
 	shop_rows = VBoxContainer.new()
 	shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_rows.add_theme_constant_override("separation", 8)
-	scroll.add_child(shop_rows)
+	v.add_child(shop_rows)
 	shop_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(shop_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
+
+
+# Satu slot grid toko (ref 09): ikon 40 px + nama + harga/jumlah di bawah.
+# Senjata memakai ikon aslinya (sprites/icons/weapon_*.png); item TIDAK
+# punya ikon di data (gap — lihat laporan) jadi memakai monogram huruf
+# pertama nama, bukan gambar dadakan.
+func _shop_slot(kind: String, id: String, icon_path: String, item_name: String, sub: String) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(140, 84)
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_button(b)
+	b.pressed.connect(_on_shop_slot_pressed.bind(kind, id))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 1)
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	# Button BUKAN container: tanpa anchor, VBox berukuran 0x0 dan
+	# teks nama terpotong di tengah ("evolve" untuk Revolver).
+	col.set_anchors_preset(Control.PRESET_FULL_RECT)
+	b.add_child(col)
+	if icon_path != "" and ResourceLoader.exists(icon_path):
+		var ic := TextureRect.new()
+		ic.custom_minimum_size = Vector2(40, 40)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.texture = load(icon_path) as Texture2D
+		col.add_child(ic)
+	else:
+		var mono := _make_label(item_name.substr(0, 1).to_upper(), 20, UITheme.GOLD, true)
+		mono.custom_minimum_size = Vector2(40, 40)
+		mono.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(mono)
+	var nm := _make_label(item_name, 13, UITheme.PARCHMENT, true)
+	nm.autowrap_mode = TextServer.AUTOWRAP_OFF
+	nm.clip_text = true
+	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(nm)
+	var sb := _make_label(sub, 11, UITheme.GOLD, true)
+	sb.autowrap_mode = TextServer.AUTOWRAP_OFF
+	sb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(sb)
+	# Slot yang dipilih = bingkai emas (ref 06: status aktif terbaca).
+	if kind == shop_selected_kind and id == shop_selected_id:
+		var sel := StyleBoxFlat.new()
+		sel.bg_color = UITheme.PANEL
+		sel.border_color = UITheme.GOLD
+		sel.set_border_width_all(2)
+		sel.set_corner_radius_all(0)
+		b.add_theme_stylebox_override("normal", sel)
+	return b
+
+
+func _on_shop_slot_pressed(kind: String, id: String) -> void:
+	_sfx("click")
+	shop_selected_kind = kind
+	shop_selected_id = id
+	_refresh_shop()
 
 
 # --- Screen: Contracts -----------------------------------------------------
@@ -7173,6 +7396,20 @@ func _build_popup_panel() -> void:
 
 	popup_title = _make_title_label("", 28, UITheme.GOLD, true)
 	vbox.add_child(popup_title)
+	# Ronde UI: ikon opsional di atas teks (senjata di popup senjata,
+	# figur NPC di popup lain) — bukan teks polos (ref 09: ikon > teks).
+	# Tersembunyi bila _show_popup dipanggil tanpa icon_path.
+	var icon_row := HBoxContainer.new()
+	icon_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(icon_row)
+	popup_icon = TextureRect.new()
+	popup_icon.custom_minimum_size = Vector2(48, 48)
+	popup_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	popup_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	popup_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	popup_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	popup_icon.visible = false
+	icon_row.add_child(popup_icon)
 	# The text lives in its own ScrollContainer (quest details are long):
 	# the title + buttons stay put, only the body scrolls — driven by the
 	# same drag-scroll handler as the screens (see _input).
@@ -7541,27 +7778,48 @@ func _refresh_village() -> void:
 	if story_label != null:
 		story_label.text = GameStory.objective_line(_story())
 
-	# Ronde A: senjata yang dipakai, di bawah Story line.
+	# Ronde A: senjata yang dipakai, di bawah Story line. Ronde UI:
+	# ikon senjata + nama/dmg/range di label; ammo sebagai pips (bukan
+	# teks "Ammo 0/6 (Bullets in pack: 0)" — pips yang sama dengan dungeon).
 	if village_weapon_label != null:
 		var vw: Dictionary = _weapon()
-		var vwtxt := "Weapon: %s · %d dmg · Range %d" % [str(vw["name"]), int(vw["dmg"]), int(vw["range"])]
-		if int(vw.get("mag", 0)) > 0:
-			vwtxt += " · Ammo %d/%d (Bullets in pack: %d)" % [
-				int(save_state.data.get("ammo", 0)), int(vw["mag"]),
-				save_state.get_item_count("bullet")]
-		village_weapon_label.text = vwtxt
+		village_weapon_label.text = "Weapon: %s · %d dmg · Range %d" % [str(vw["name"]), int(vw["dmg"]), int(vw["range"])]
+		if village_weapon_icon != null:
+			village_weapon_icon.texture = load(str(vw["icon"])) as Texture2D
+		if village_ammo_pips_box != null:
+			var vmag := int(vw.get("mag", 0))
+			var vammo := int(save_state.data.get("ammo", 0))
+			var vkey := "%d/%d" % [vammo, vmag]
+			if vkey != _village_ammo_key:
+				_village_ammo_key = vkey
+				for c in village_ammo_pips_box.get_children():
+					village_ammo_pips_box.remove_child(c)
+					c.queue_free()
+				if vmag > 0:
+					var vpips_row := UITheme.make_bullet_pips(vammo, vmag - vammo)
+					for p in vpips_row.get_children():
+						vpips_row.remove_child(p)
+						village_ammo_pips_box.add_child(p)
+					vpips_row.queue_free()
 	# Ronde B: artifact yang dipakai (nama + nomor registrasi + Grade)
-	# + Fobia aktif (dari Revolver Maut) di baris yang sama.
+	# + Fobia aktif (dari Revolver Maut) di baris yang sama. Ronde UI:
+	# ikon artifact + teks pendek ("none equipped" saja — tombol LIHAT
+	# FORGE di sebelahnya yang mengantar ke Forge, bukan kalimat panjang).
 	if village_artifact_label != null:
 		var art_id := _artifact_equipped_id()
 		var atxt := ""
 		if art_id == "":
-			atxt = "Artifact: none equipped (seal one at the Forge, in the Brew Workshop)."
+			atxt = "Artifact: none equipped"
+			if village_artifact_icon != null:
+				village_artifact_icon.visible = false
 		else:
 			var adef: Dictionary = GameData.ARTIFACTS[art_id]
 			atxt = "Artifact: %s — %s (Grade %d)" % [
 				str(adef["name"]), str(save_state.data.get("artifact_equipped", "")),
 				int(adef["grade"])]
+			if village_artifact_icon != null:
+				village_artifact_icon.texture = load(str(adef["icon"])) as Texture2D
+				village_artifact_icon.visible = true
 		var ph := _active_phobias()
 		if not ph.is_empty():
 			var ph_names: Array[String] = []
@@ -7580,7 +7838,7 @@ func _refresh_village() -> void:
 		village_sedative_button.disabled = ns <= 0
 	# Tugas 2: token papan mengikuti Sequence + tile saat ini (tapi jangan
 	# teleport di tengah jalan — posisinya milik mesin jalan).
-	if village_player_token != null and not village_walk_active and village_walk_freeze <= 0.0:
+	if village_player_token != null and not village_walk_active:
 		village_player_token.texture = _village_player_sprite(false)
 		_village_snap_token()
 	_update_tester_badges()
@@ -7673,8 +7931,18 @@ func _refresh_shop() -> void:
 	# Rifle, War Axe. Senjata lama dijual setengah harga.
 	var owned_w: Array = save_state.data.get("weapons_owned", [])
 	var cur_w := _weapon_id()
-	var whead := _make_label("WEAPONS — permanent. Switch anytime in the village; owned weapons are kept.", 16, UITheme.GOLD, true)
-	shop_rows.add_child(whead)
+	# Pilihan default = senjata yang dipakai (bila belum ada pilihan atau
+	# pilihan lama tidak valid lagi, mis. habis dijual).
+	if shop_selected_kind == "" or (shop_selected_kind == "weapon" and not GameData.WEAPONS.has(shop_selected_id)) \
+			or (shop_selected_kind == "item" and not GameData.ITEMS.has(shop_selected_id)):
+		shop_selected_kind = "weapon"
+		shop_selected_id = cur_w
+	shop_rows.add_child(_make_label("WEAPONS — permanent. Switch anytime in the village; owned weapons are kept.", 16, UITheme.GOLD, true))
+	var wgrid := GridContainer.new()
+	wgrid.columns = 5
+	wgrid.add_theme_constant_override("h_separation", 8)
+	wgrid.add_theme_constant_override("v_separation", 8)
+	shop_rows.add_child(wgrid)
 	for wid in GameData.WEAPONS.keys():
 		# Ronde B: Revolver Maut bukan senjata toko (hanya dari Forge).
 		if wid == "revolver_maut":
@@ -7682,15 +7950,76 @@ func _refresh_shop() -> void:
 		var wp: Dictionary = GameData.WEAPONS[wid]
 		var is_owned := owned_w.has(wid)
 		var is_cur: bool = wid == cur_w
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var nm := _make_label(str(wp["name"]) + ("  ★ EQUIPPED" if is_cur else ""), 16)
-		info.add_child(nm)
+		var sub := "EQUIPPED" if is_cur else ("OWNED" if is_owned else "%d g" % int(wp["buy"]))
+		wgrid.add_child(_shop_slot("weapon", wid, str(wp["icon"]), str(wp["name"]), sub))
+	shop_rows.add_child(UITheme.make_divider())
+	shop_rows.add_child(_make_label("ITEMS", 16, UITheme.GOLD, true))
+	var igrid := GridContainer.new()
+	igrid.columns = 5
+	igrid.add_theme_constant_override("h_separation", 8)
+	igrid.add_theme_constant_override("v_separation", 8)
+	shop_rows.add_child(igrid)
+	for id in GameData.ITEMS.keys():
+		var it: Dictionary = GameData.ITEMS[id]
+		if int(it["buy"]) <= 0:
+			continue  # not sold in the shop (loot / brew result)
+		# Ronde A: karakteristik (Seer, 150 gold — pasar gelap) dihitung
+		# dari data["characteristics"], bukan inventory.
+		var owned_n := _ingredient_count(id) if str(id).begins_with("characteristic_") else save_state.get_item_count(id)
+		igrid.add_child(_shop_slot("item", id, str(it.get("icon", "")), str(it["name"]),
+			"%d g · ×%d" % [int(it["buy"]), owned_n]))
+	# Kartu detail item yang dipilih (ref 05/07): ikon besar + nama +
+	# deskripsi + perbandingan vs EQUIPPED + harga + tombol aksi.
+	shop_rows.add_child(UITheme.make_divider())
+	shop_detail_card = UITheme.make_card()
+	shop_rows.add_child(shop_detail_card)
+	_rebuild_shop_detail()
+
+
+# Kartu detail (ref 05 trading compare + ref 07 inventory tooltip):
+# ikon besar, nama, tag jenis, stat, deskripsi, perbandingan vs senjata
+# EQUIPPED (untuk senjata), harga, tombol BUY / SELL / EQUIP / IN USE —
+# callback + teks tombol SAMA dengan layar toko lama (mekanik tidak berubah).
+func _rebuild_shop_detail() -> void:
+	for c in shop_detail_card.get_children():
+		shop_detail_card.remove_child(c)
+		c.queue_free()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	shop_detail_card.add_child(v)
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	var cur_w := _weapon_id()
+	if shop_selected_kind == "weapon":
+		var wid := shop_selected_id
+		var wp: Dictionary = GameData.WEAPONS.get(wid, {})
+		if wp.is_empty():
+			return
+		var is_owned := owned_w.has(wid)
+		var is_cur: bool = wid == cur_w
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 10)
+		v.add_child(top)
+		var ic := TextureRect.new()
+		ic.custom_minimum_size = Vector2(48, 48)
+		ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ic.texture = load(str(wp["icon"])) as Texture2D
+		top.add_child(ic)
+		var head := VBoxContainer.new()
+		head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(head)
+		head.add_child(_make_label(str(wp["name"]) + ("  ★ EQUIPPED" if is_cur else ""), 18, UITheme.PARCHMENT))
+		var tag := "weapon"
+		if int(wp.get("mag", 0)) > 0:
+			tag += " · ranged · Mag %d" % int(wp["mag"])
+		else:
+			tag += " · melee"
+		head.add_child(_make_label(tag, 14, UITheme.TEXT_MUTED))
 		var stats := "Damage %d  ·  Range %d" % [int(wp["dmg"]), int(wp["range"])]
 		if int(wp.get("mag", 0)) > 0:
-			stats += "  ·  Mag %d, reload %d turn%s" % [int(wp["mag"]), int(wp.get("reload_turns", 1)), "s" if int(wp.get("reload_turns", 1)) > 1 else ""]
+			stats += "  ·  reload %d turn%s" % [int(wp.get("reload_turns", 1)), "s" if int(wp.get("reload_turns", 1)) > 1 else ""]
 		if int(wp.get("move_bonus", 0)) > 0:
 			stats += "  ·  +%d move" % int(wp["move_bonus"])
 		if int(wp.get("move_penalty", 0)) > 0:
@@ -7701,66 +8030,77 @@ func _refresh_shop() -> void:
 			stats += "  ·  +%d vs Spirits" % int(wp["silver_vs_spirit"])
 		if int(wp.get("noise_radius", 0)) > 0:
 			stats += "  ·  LOUD (draws foes %d tiles)" % int(wp["noise_radius"])
-		info.add_child(_make_label(stats, 14, UITheme.TEXT_MUTED))
-		info.add_child(_make_label(str(wp["desc"]), 14, UITheme.TEXT_MUTED))
-		row.add_child(info)
+		v.add_child(_make_label(stats, 14, UITheme.PARCHMENT))
+		v.add_child(_make_label(str(wp["desc"]), 14, UITheme.TEXT_MUTED))
+		# Ref 05: bandingkan dengan yang EQUIPPED (bila bukan itu sendiri).
+		if not is_cur:
+			var cw: Dictionary = GameData.WEAPONS[cur_w]
+			v.add_child(_make_label("vs EQUIPPED %s: %d dmg · Rng %d" % [
+				str(cw["name"]), int(cw["dmg"]), int(cw["range"])], 14, UITheme.GOLD))
+		v.add_child(_make_label("Cost: %d gold · Sell: %d gold" % [int(wp["buy"]), int(wp["sell"])], 14, UITheme.GOLD))
+		var btns := HBoxContainer.new()
+		btns.add_theme_constant_override("separation", 8)
+		v.add_child(btns)
 		if is_cur:
 			var eq := _make_button("IN USE", 16)
 			eq.custom_minimum_size = Vector2(84, 48)
 			eq.disabled = true
-			row.add_child(eq)
+			btns.add_child(eq)
 		elif is_owned:
 			var equip_b := _make_button("EQUIP", 16)
 			equip_b.custom_minimum_size = Vector2(84, 48)
 			equip_b.pressed.connect(_equip_weapon.bind(wid))
-			row.add_child(equip_b)
+			btns.add_child(equip_b)
 			var sellw_b := _make_button("SELL %d" % int(wp["sell"]), 16)
 			sellw_b.custom_minimum_size = Vector2(84, 48)
 			sellw_b.pressed.connect(_sell_weapon.bind(wid))
-			row.add_child(sellw_b)
+			btns.add_child(sellw_b)
 		elif int(wp["buy"]) > 0:
 			var buyw_b := _make_button("BUY %d" % int(wp["buy"]), 16)
 			buyw_b.custom_minimum_size = Vector2(84, 48)
 			buyw_b.pressed.connect(_buy_weapon.bind(wid))
-			row.add_child(buyw_b)
+			btns.add_child(buyw_b)
 		else:
-			var na := _make_label("Starter weapon", 14, UITheme.TEXT_MUTED)
-			row.add_child(na)
-		var card := UITheme.make_card()
-		card.add_child(row)
-		shop_rows.add_child(card)
-	shop_rows.add_child(UITheme.make_divider())
-	shop_rows.add_child(_make_label("ITEMS", 16, UITheme.GOLD, true))
-	for id in GameData.ITEMS.keys():
-		var it: Dictionary = GameData.ITEMS[id]
-		if int(it["buy"]) <= 0:
-			continue  # not sold in the shop (loot / brew result)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var nm := _make_label(str(it["name"]), 16)
-		info.add_child(nm)
-		# Ronde A: karakteristik (Seer, 150 gold — pasar gelap) dihitung
-		# dari data["characteristics"], bukan inventory.
+			btns.add_child(_make_label("Starter weapon", 14, UITheme.TEXT_MUTED))
+	else:
+		var id := shop_selected_id
+		var it: Dictionary = GameData.ITEMS.get(id, {})
+		if it.is_empty():
+			return
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 10)
+		v.add_child(top)
+		if str(it.get("icon", "")) != "" and ResourceLoader.exists(str(it["icon"])):
+			var ic := TextureRect.new()
+			ic.custom_minimum_size = Vector2(48, 48)
+			ic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			ic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			ic.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			ic.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ic.texture = load(str(it["icon"])) as Texture2D
+			top.add_child(ic)
+		else:
+			top.add_child(_make_label(str(it["name"]).substr(0, 1).to_upper(), 28, UITheme.GOLD, true))
+		var head := VBoxContainer.new()
+		head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(head)
+		head.add_child(_make_label(str(it["name"]), 18, UITheme.PARCHMENT))
+		head.add_child(_make_label("item", 14, UITheme.TEXT_MUTED))
+		v.add_child(_make_label(str(it.get("desc", "")), 14, UITheme.TEXT_MUTED))
 		var owned_n := _ingredient_count(id) if str(id).begins_with("characteristic_") else save_state.get_item_count(id)
-		var pr := _make_label("Buy %d  ·  Sell %d  ·  Owned %d" % [
-			int(it["buy"]), int(it["sell"]), owned_n],
-			14, UITheme.TEXT_MUTED)
-		info.add_child(pr)
-		row.add_child(info)
+		v.add_child(_make_label("Buy %d gold · Sell %d gold · Owned %d" % [
+			int(it["buy"]), int(it["sell"]), owned_n], 14, UITheme.GOLD))
+		var btns := HBoxContainer.new()
+		btns.add_theme_constant_override("separation", 8)
+		v.add_child(btns)
 		var buy_b := _make_button("BUY", 16)
 		buy_b.custom_minimum_size = Vector2(84, 48)
 		buy_b.pressed.connect(_buy_item.bind(id))
-		row.add_child(buy_b)
+		btns.add_child(buy_b)
 		var sell_b := _make_button("SELL", 16)
 		sell_b.custom_minimum_size = Vector2(84, 48)
 		sell_b.pressed.connect(_sell_item.bind(id))
-		row.add_child(sell_b)
-		# Each item row is a framed card (UI-DESIGN.md §3, slot grid).
-		var card := UITheme.make_card()
-		card.add_child(row)
-		shop_rows.add_child(card)
+		btns.add_child(sell_b)
 
 
 # Ronde A — beli senjata toko (masuk weapons_owned, belum tentu dipakai).
@@ -8088,6 +8428,37 @@ func _update_contracts_hint(_value: float = 0.0) -> void:
 	contracts_hint.visible = max_scroll > 0 and sc.scroll_vertical < max_scroll - 4.0
 
 
+# Ronde UI: petunjuk scroll Altar + Forge (pola yang sama dengan
+# contracts_hint) — hanya terlihat bila isi layar meluber dan belum
+# sampai bawah.
+func _update_altar_hint(_value: float = 0.0) -> void:
+	if altar_hint == null:
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var sc: ScrollContainer = screen_scrolls.get("altar", null)
+	if sc == null:
+		altar_hint.visible = false
+		return
+	var bar := sc.get_v_scroll_bar()
+	var max_scroll := bar.max_value - bar.page
+	altar_hint.visible = max_scroll > 0 and sc.scroll_vertical < max_scroll - 4.0
+
+
+func _update_forge_hint(_value: float = 0.0) -> void:
+	if forge_hint == null:
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var sc: ScrollContainer = screen_scrolls.get("forge", null)
+	if sc == null:
+		forge_hint.visible = false
+		return
+	var bar := sc.get_v_scroll_bar()
+	var max_scroll := bar.max_value - bar.page
+	forge_hint.visible = max_scroll > 0 and sc.scroll_vertical < max_scroll - 4.0
+
+
 func _take_contract(contract_id: String) -> void:
 	_sfx("click")
 	# Ronde A: kontrak terkunci (Spirit Vision / belum terbuka) ditolak
@@ -8163,7 +8534,12 @@ func _refresh_brew() -> void:
 	# Stage 3: progression panel (digestion + ritual + drink requirements).
 	var seq := int(save_state.data.get("sequence", 9))
 	var dig := int(save_state.data.get("digestion", 0))
-	brew_digestion_label.text = "Digestion: %d%% — principle: %s" % [dig, _acting_principle_text(seq)]
+	# Ronde UI: DUA BARIS eksplisit — dulu satu baris panjang ("Digestion:
+	# 100% — principle: Seer: divine before an expedition (+20%, max 5x) /
+	# complete a dungeon (+10%).") yang terpotong di tepi kanan layar brew
+	# (temuan Klein 8 Des 01:28). Baris principle terpanjang ~84 char,
+	# muat sendiri di kolom 752 px pada 16 px.
+	brew_digestion_label.text = "Digestion: %d%%\nPrinciple: %s" % [dig, _acting_principle_text(seq)]
 	brew_ritual_label.text = _ritual_status_text(seq)
 	if seq <= 7:
 		brew_drink_reqs.text = "You are already Sequence 7 (Magician) — max in Phase 1."
@@ -8845,26 +9221,31 @@ func _build_forge_screen() -> void:
 	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label("The gray fog above Sefirah Castle seals a Beyonder Characteristic into a Sealed Artifact. 1 characteristic + 25 gold = 1 artifact. Max 1 artifact worn at a time — swap only here, in the village. Artifacts cannot be sold; purify one (10 gold) to get its characteristic back.",
 		15, UITheme.TEXT_MUTED, true))
-	var scroll := ScrollContainer.new()
-	forge_scroll = scroll
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 380)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
-	v.add_child(scroll)
+	# Ronde UI: SATU scroll (layar) — ScrollContainer dalam (min 380)
+	# dihapus; nested scroll membuat drag sentuh sulit (temuan Altar).
+	# Petunjuk scroll terlihat (pola contracts_hint) bila isi meluber.
+	forge_hint = _make_label("▼ Scroll for more — seal rows & your artifacts below",
+		14, UITheme.TEXT_MUTED, true)
+	v.add_child(forge_hint)
 	forge_rows = VBoxContainer.new()
 	forge_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	forge_rows.add_theme_constant_override("separation", 16)
-	scroll.add_child(forge_rows)
+	v.add_child(forge_rows)
 	forge_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(forge_msg)
-	var back := _make_big_button("Back to Brew Workshop")
-	back.pressed.connect(func() -> void: show_screen("brew"))
+	# Ronde UI: Forge kini layar setingkat desa (objek papan + tombol
+	# LIHAT FORGE di panel status) — kembali ke Village, bukan ke Brew.
+	var back := _make_big_button("Back to Village")
+	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
+	var sc: ScrollContainer = screen_scrolls.get("forge", null)
+	if sc != null:
+		sc.get_v_scroll_bar().value_changed.connect(_update_forge_hint)
 
 
 func _refresh_forge() -> void:
 	forge_msg.text = ""
+	call_deferred("_update_forge_hint")
 	for c in forge_rows.get_children():
 		forge_rows.remove_child(c)
 		c.queue_free()
@@ -8873,6 +9254,9 @@ func _refresh_forge() -> void:
 	forge_rows.add_child(_make_label("Gold: %d  ·  Worn now: %s" % [
 		gold, equipped_reg if equipped_reg != "" else "—"], 16, UITheme.GOLD, true))
 	# --- Segel: satu baris per characteristic yang bisa disegel ---
+	# Ronde UI (ref 06/07): kartu segel berikon — ikon characteristic
+	# (bahan) + ikon artifact (hasil) + nama + Grade + deskripsi, bukan
+	# teks saja.
 	forge_rows.add_child(_make_label("SEAL A CHARACTERISTIC — 1 characteristic + 25 gold", 16, UITheme.GOLD, true))
 	var ch_owned: Dictionary = save_state.data.get("characteristics", {})
 	for aid in GameData.ARTIFACTS.keys():
@@ -8888,11 +9272,34 @@ func _refresh_forge() -> void:
 		var target_txt := str(adef["name"])
 		if cid == "characteristic_magician":
 			target_txt = "Topeng Pembohong OR Revolver Maut (choose when sealing)"
-		box.add_child(_make_label("%s x%d  →  %s (Grade %d)" % [
+		var seal_top := HBoxContainer.new()
+		seal_top.add_theme_constant_override("separation", 8)
+		box.add_child(seal_top)
+		# Bahan (characteristic) tidak punya ikon di data — monogram
+		# huruf pertama (pola yang sama dengan slot item toko), bukan
+		# gambar dadakan.
+		var ch_slot := UITheme.make_icon_slot(Vector2(44, 44))
+		var ch_mono := _make_label(str(GameData.ITEMS[cid]["name"]).substr(0, 1).to_upper(), 20, UITheme.GOLD, true)
+		ch_mono.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ch_slot.add_child(ch_mono)
+		seal_top.add_child(ch_slot)
+		var art_icon := TextureRect.new()
+		art_icon.custom_minimum_size = Vector2(44, 44)
+		art_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		art_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		art_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		art_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		art_icon.texture = load(str(adef["icon"])) as Texture2D
+		seal_top.add_child(art_icon)
+		var seal_info := VBoxContainer.new()
+		seal_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		seal_info.add_theme_constant_override("separation", 2)
+		seal_top.add_child(seal_info)
+		seal_info.add_child(_make_label("%s x%d  →  %s (Grade %d)" % [
 			str(GameData.ITEMS[cid]["name"]), have, target_txt, int(adef["grade"])], 16, UITheme.PARCHMENT))
-		box.add_child(_make_label(str(adef["desc"]), 14, UITheme.TEXT_MUTED))
+		seal_info.add_child(_make_label(str(adef["desc"]), 14, UITheme.TEXT_MUTED))
 		if cid == "characteristic_harvest_priest":
-			box.add_child(_make_label("Only from the Harvest Priest boss (Round D) — not from brewing.", 14, UITheme.TEXT_MUTED))
+			seal_info.add_child(_make_label("Only from the Harvest Priest boss (Round D) — not from brewing.", 14, UITheme.TEXT_MUTED))
 		var seal_b := _make_big_button("SEAL — 25 gold")
 		seal_b.disabled = have < 1 or gold < GameData.FORGE_SEAL_GOLD
 		if cid == "characteristic_magician":
@@ -8992,26 +9399,32 @@ func _build_altar_screen() -> void:
 	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label("Pray to a god and bind its blessing into a charm: 1 potion ingredient + gold. A charm is a FREE action in the dungeon — once used it burns to ash. It expires after 3 expeditions. Charms are never sold in the shop and cannot be sold back. Anyone can craft them — even a human.",
 		15, UITheme.TEXT_MUTED, true))
-	var scroll := ScrollContainer.new()
-	altar_scroll = scroll
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(0, 380)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
-	v.add_child(scroll)
+	# Ronde UI: SATU scroll (layar) — ScrollContainer dalam (min 380)
+	# dihapus. Nested scroll inilah yang membuat daftar charm susah
+	# di-scroll sentuh (temuan Klein 8 Des 01:44): drag di dalam daftar
+	# masuk ke scroll dalam, drag di luar masuk ke scroll layar, dan
+	# keduanya berebut. Sekarang hanya scroll layar yang ada, dan
+	# petunjuk scroll terlihat (pola contracts_hint) bila isi meluber.
+	altar_hint = _make_label("▼ Scroll for more — 6 charms below",
+		14, UITheme.TEXT_MUTED, true)
+	v.add_child(altar_hint)
 	altar_rows = VBoxContainer.new()
 	altar_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	altar_rows.add_theme_constant_override("separation", 16)
-	scroll.add_child(altar_rows)
+	v.add_child(altar_rows)
 	altar_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(altar_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
+	var sc: ScrollContainer = screen_scrolls.get("altar", null)
+	if sc != null:
+		sc.get_v_scroll_bar().value_changed.connect(_update_altar_hint)
 
 
 func _refresh_altar() -> void:
 	altar_msg.text = ""
+	call_deferred("_update_altar_hint")
 	for c in altar_rows.get_children():
 		altar_rows.remove_child(c)
 		c.queue_free()
@@ -9301,14 +9714,15 @@ func _take_screenshot() -> void:
 		get_tree().quit(0)
 		return
 	elif autotest_mode == "screenshot-village-dash":
-		# Frame tengah dash 3 tile (Contract Board): jejak afterimage emas
-		# di belakang token.
+		# Ronde UI: frame tengah JALAN 3 tile (Contract Board, 1.20 dtk):
+		# token di antara tile + marker emas di tile tujuan, tanpa jejak.
+		# Nama mode dipertahankan (README + skrip lama memakainya).
 		show_screen("village")
 		await get_tree().process_frame
 		await get_tree().process_frame
 		_village_start_walk("contracts")
 		var guard_d := 0
-		while guard_d < 120 and (not village_walk_active or village_walk_t / village_walk_dur < 0.5 or village_ghosts.is_empty()):
+		while guard_d < 120 and (not village_walk_active or village_walk_t / village_walk_dur < 0.5):
 			guard_d += 1
 			await get_tree().process_frame
 		var img_d := get_viewport().get_texture().get_image()
@@ -9344,14 +9758,13 @@ func _take_screenshot() -> void:
 		get_tree().quit(0)
 		return
 	elif autotest_mode == "screenshot-battle-dash":
-		# Frame tengah dash 2 tile di dungeon (S8, via move preview):
-		# token di antara tile + jejak afterimage emas di belakangnya.
+		# Ronde UI: frame tengah JALAN 2 tile di dungeon (S8, via move
+		# preview, 0.80 dtk): token di antara tile + highlight path putih
+		# (tujuan emas), tanpa jejak. Nama mode dipertahankan.
 		# Polling fraksi jalan (bukan timer) supaya frame-nya tepat.
-		# Jalan diperlambat 0.7x supaya jendela dash (0.18 dtk) cukup
-		# lebar untuk ditangkap Xvfb — pada 1.0x, 1 dari 2 run terlewat.
-		# Pada 0.7x jejak tertua masih alpha penuh (0.55). Bila jendela
-		# tetap terlewat, gagal keras (jangan pernah menyimpan frame
-		# pasca-dash sebagai "mid-dash").
+		# Jendela jalan 0.80 dtk cukup lebar untuk Xvfb — slow-mo 0.7x
+		# tidak lagi diperlukan. Bila jendela tetap terlewat, gagal keras
+		# (jangan pernah menyimpan frame pasca-jalan sebagai "mid-walk").
 		save_state.data["sequence"] = 8
 		save_state.data["max_hp"] = 25
 		save_state.data["hp"] = 25
@@ -9375,18 +9788,14 @@ func _take_screenshot() -> void:
 			print("SCREENSHOT screenshot-battle-dash: no 2-tile preview destination.")
 			get_tree().quit(1)
 			return
-		battle_walk_speed_mult = 0.7
 		battle_walk_force_animated = true
 		_handle_board_tap(dest_bd)
-		# Tangkap di frac 0.8 (bukan 0.5): jejak tertua sudah ~0.9 tile
-		# di belakang token — sprite setinggi 1.4 tile menutupi jejak
-		# yang baru 0.3 tile di belakang (di frac 0.5 tidak terlihat).
 		var guard_bd := 0
-		while guard_bd < 120 and (not battle_walk_active or _battle_walk_frac() < 0.8 or battle_walk_ghosts.is_empty()):
+		while guard_bd < 120 and (not battle_walk_active or _battle_walk_frac() < 0.5):
 			guard_bd += 1
 			await get_tree().process_frame
 		if not battle_walk_active:
-			print("SCREENSHOT screenshot-battle-dash: missed the dash window.")
+			print("SCREENSHOT screenshot-battle-dash: missed the walk window.")
 			get_tree().quit(1)
 			return
 		var img_bd := get_viewport().get_texture().get_image()
@@ -9450,6 +9859,41 @@ func _take_screenshot() -> void:
 		start_game()
 		player["madness"] = 0
 		_autotest_move_enemies_far()
+		_update_hud()
+		board.queue_redraw()
+	elif autotest_mode == "screenshot-ui-dungeon":
+		# Ronde UI: keadaan STRESS yang sama dengan playtest Klein 8 Des
+		# 01:28 — S7 Magician + revolver + magasin KOSONG + 0 peluru di
+		# tas + 2 charm + Mata Kristal dipakai (passive panjang). Inilah
+		# keadaan yang dulu memotong FLEE/TESTER/No Bullets + PASSIVES.
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.add_gold(100)
+		var chu: Dictionary = save_state.data.get("characteristics", {})
+		chu["characteristic_seer"] = 1
+		save_state.data["characteristics"] = chu
+		_seal_artifact("characteristic_seer", "mata_kristal")
+		var artsu: Array = save_state.data.get("artifacts", [])
+		if artsu.size() > 0:
+			_equip_artifact(str(artsu[0].get("reg", "")))
+		save_state.add_item("night_vanilla", 2)
+		save_state.add_item("star_crystal", 1)
+		_craft_charm("charm_slumber")
+		_craft_charm("charm_flaring_sun")
+		var owned_u: Array = save_state.data.get("weapons_owned", [])
+		if not owned_u.has("revolver"):
+			owned_u.append("revolver")
+			save_state.data["weapons_owned"] = owned_u
+		save_state.data["weapon"] = "revolver"
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		player["ammo"] = 0
+		save_state.take_item("bullet", save_state.get_item_count("bullet"))
 		_update_hud()
 		board.queue_redraw()
 	elif autotest_mode == "screenshot-brew":
@@ -10112,6 +10556,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-altar.png"
 	elif autotest_mode == "screenshot-artifact-hud":
 		path = "/tmp/lotm-shot-artifact-hud.png"
+	elif autotest_mode == "screenshot-ui-dungeon":
+		path = "/tmp/lotm-shot-ui-dungeon.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -10202,10 +10648,13 @@ func _autotest_round_a() -> void:
 		fails.append("(4) madness bar not in Fear mode for a human")
 	if not str(mad_tier_label.text).contains("FEAR"):
 		fails.append("(4) tier label='%s' (expected FEAR)" % str(mad_tier_label.text))
-	if not str(weapon_label.text).contains("Revolver"):
-		fails.append("(4) HUD weapon slot='%s' (expected Revolver)" % str(weapon_label.text))
+	if not str(weapon_button.text).contains("Revolver"):
+		fails.append("(4) HUD weapon slot='%s' (expected Revolver)" % str(weapon_button.text))
 	if not reload_button.visible or not str(reload_button.text).contains("Loaded"):
 		fails.append("(4) Reload button wrong with a full mag (visible=%s text='%s', expected visible + 'Loaded')" % [str(reload_button.visible), str(reload_button.text)])
+	# Ronde UI: pips peluru = 6 terisi saat magasin penuh.
+	if ammo_pips_box.get_child_count() != 6:
+		fails.append("(4) bullet pips = %d (expected 6 filled)" % ammo_pips_box.get_child_count())
 	# (4a) Noise terisolasi: tikus di jarak 3 melangkah mendekat, yang di
 	# jarak 5 tidak bergerak.
 	var reach := _reachable_floor_tiles(player["pos"])
@@ -10908,7 +11357,7 @@ func _autotest_round_b() -> void:
 	player["madness"] = 0
 	for cid11 in ["charm_slumber", "charm_requiem", "charm_flaring_sun", "charm_shriek", "charm_foulness", "charm_teleport"]:
 		if not charm_buttons.has(cid11):
-			fails.append("(11) charm icon '%s' missing from the hotbar" % cid11)
+			fails.append("(11) charm icon '%s' missing from the dungeon HUD" % cid11)
 	# Slumber: musuh tidur 2 giliran, aksi GRATIS (phase tetap player).
 	var foe11 = enemies[0]
 	var spot11 := _find_free_tile_near(3)
@@ -11099,6 +11548,14 @@ func _autotest_dungeon_hud() -> void:
 	save_state.add_item("paper", 3)
 	save_state.add_item("paper_figurine", 1)
 	save_state.data["active_contract"] = "clear_ruins"
+	# Revolver baru (dulu belati_tua): 6 peluru di tas + magasin penuh.
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	if not owned_w.has("revolver"):
+		owned_w.append("revolver")
+		save_state.data["weapons_owned"] = owned_w
+	save_state.data["weapon"] = "revolver"
+	save_state.add_item("bullet", 6)
+	save_state.data["ammo"] = 6
 	start_game()
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -11138,6 +11595,9 @@ func _autotest_dungeon_hud() -> void:
 	if player_portrait.texture == null:
 		fails.append("player portrait has no texture")
 	# --- 3. panels: separate, never overlapping ---------------------------
+	# Ronde UI: LOG = overlay kiri bawah (16,493,400,63) di atas baris
+	# dinding papan; PASSIVES satu baris per passive; CHARMS + ARTIFAK di
+	# kolom kanan; bar bawah 152 px (y 560..712).
 	if foes_panel == null or log_panel == null or passive_panel == null or dungeon_bottom_bar == null:
 		fails.append("a HUD panel is missing (foes/log/passives/bottom)")
 	else:
@@ -11149,6 +11609,12 @@ func _autotest_dungeon_hud() -> void:
 			fails.append("PASSIVES panel overlaps the intent line (the old overlap)")
 		if not foes_panel.get_global_rect().encloses(intent_label.get_global_rect()):
 			fails.append("FOES panel does not contain its own intent line")
+		# LOG overlay: kiri bawah, di atas baris dinding papan (y 492..556).
+		var lr := log_panel.get_global_rect()
+		if lr.position.x != 16 or lr.position.y < 480 or lr.end.y > 556:
+			fails.append("LOG overlay not at bottom-left over the wall row: %s" % str(lr))
+		if lr.size.x > 420:
+			fails.append("LOG overlay too wide: %s" % str(lr.size))
 		# Bottom-bar blocks disjoint.
 		if vitals_box.get_global_rect().intersects(abilities_box.get_global_rect()):
 			fails.append("vitals block overlaps the ability block")
@@ -11160,6 +11626,60 @@ func _autotest_dungeon_hud() -> void:
 			var r := (node as Control).get_global_rect()
 			if not vp.encloses(r):
 				fails.append("%s outside viewport: %s" % [(node as Control).name, str(r)])
+		# Actions block fully inside the bar (dulu FLEE/TESTER terpotong
+		# di tepi kanan — temuan Klein 8 Des 01:28).
+		if actions_box.get_global_rect().end.x > 1264:
+			fails.append("actions block runs past the bar's right edge: %s" % str(actions_box.get_global_rect()))
+		if dungeon_bottom_bar.get_global_rect().end.y > 712:
+			fails.append("bottom bar runs past y 712: %s" % str(dungeon_bottom_bar.get_global_rect()))
+	# --- 3b. PASSIVES: satu baris per passive, tidak ada yang terpotong --
+	# Baris terpanjang <= 72 char (kolom 440 px pada 14 px muat ~70).
+	for line in str(passive_label.text).split("\n"):
+		if line.length() > 72:
+			fails.append("passive line too long (%d chars): '%s'" % [line.length(), line.substr(0, 40)])
+	if passive_scroll == null or passive_scroll.get_v_scroll_bar() == null:
+		fails.append("passive scroll missing")
+	# --- 3c. bullet pips + reload + weapon slot (Ronde UI) -----------------
+	# Revolver baru: magasin penuh 6/6 -> 6 pips terisi, Reload "Loaded".
+	if ammo_pips_box == null:
+		fails.append("ammo pips box missing")
+	elif ammo_pips_box.get_child_count() != 6:
+		fails.append("bullet pips = %d (expected 6 filled for a full revolver)" % ammo_pips_box.get_child_count())
+	if reload_button == null or not reload_button.visible or reload_button.text != "Loaded":
+		fails.append("reload button = '%s' visible=%s (expected visible 'Loaded')" % [
+			"" if reload_button == null else reload_button.text,
+			"?" if reload_button == null else str(reload_button.visible)])
+	elif not dungeon_bottom_bar.get_global_rect().encloses(reload_button.get_global_rect()):
+		fails.append("reload button outside the bottom bar")
+	elif actions_box.get_global_rect().has_point(reload_button.get_global_rect().get_center()):
+		fails.append("reload button still inside the actions block (must live in the ammo row)")
+	if weapon_button == null or not str(weapon_button.text).contains("Revolver"):
+		fails.append("weapon slot = '%s' (expected Revolver)" % ("" if weapon_button == null else weapon_button.text))
+	else:
+		# Ketuk slot senjata: popup daftar senjata + penjelasan ganti di desa.
+		weapon_button.emit_signal("pressed")
+		if not popup_panel.visible or popup_mode != "weapon_info":
+			fails.append("weapon slot tap did not open the weapon popup (visible=%s mode=%s)" % [str(popup_panel.visible), popup_mode])
+		elif not str(popup_text.text).contains("village"):
+			fails.append("weapon popup lacks the village-only swap note ('%s')" % str(popup_text.text).substr(0, 60))
+		elif popup_icon == null or not popup_icon.visible:
+			fails.append("weapon popup has no icon")
+		_on_popup_primary()
+	# Magasin kosong: hint TIDAK boleh menyuruh menembak; Reload "No Bullets".
+	player["ammo"] = 0
+	save_state.take_item("bullet", save_state.get_item_count("bullet"))
+	_update_hud()
+	if not str(hint_label.text).contains("Magazine empty"):
+		fails.append("empty-magazine hint = '%s' (expected 'Magazine empty ...')" % str(hint_label.text))
+	if reload_button.text != "No Bullets":
+		fails.append("reload with 0 bullets = '%s' (expected 'No Bullets')" % reload_button.text)
+	elif ammo_pips_box.get_child_count() != 6:
+		fails.append("bullet pips = %d with an empty magazine (expected 6 empty pips)" % ammo_pips_box.get_child_count())
+	player["ammo"] = 6
+	save_state.add_item("bullet", 6)
+	_update_hud()
+	if charm_row == null:
+		fails.append("charm row missing from the right column")
 	# --- 4. enemy info: FOES list + intent --------------------------------
 	if str(enemy_status.text).is_empty() or not str(enemy_status.text).begins_with("Enemies:"):
 		fails.append("enemy_status = '%s'" % str(enemy_status.text))
@@ -11194,7 +11714,7 @@ func _autotest_dungeon_hud() -> void:
 	if turn == turn_before and phase == "player":
 		fails.append("Wait did not advance the turn")
 	if fails.is_empty():
-		print("AUTOTEST autotest-dungeon-hud: PASS - 8 icon slots (icon+tooltip+name+cost), vital bars 30/30 14/14 5/100, FOES/LOG/PASSIVES disjoint, icon clicks arm/cancel/fire, all blocks in viewport.")
+		print("AUTOTEST autotest-dungeon-hud: PASS - 8 icon slots (icon+tooltip+name+cost), vital bars 30/30 14/14 5/100, FOES/LOG-overlay/PASSIVES disjoint, LOG at bottom-left over the wall row, passives one short line each, 6 bullet pips + Reload in the ammo row (Loaded / No Bullets), weapon slot opens the weapon popup with village-only note + icon, empty-magazine hint says Reload, actions block inside the bar, all blocks in viewport, icon clicks arm/cancel/fire.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-dungeon-hud: FAIL - " + "; ".join(fails))
@@ -13750,7 +14270,9 @@ func _autotest_battle_walk() -> void:
 	player["madness"] = 0  # Calm tier: no whisper hijack can eat a move
 	_autotest_move_enemies_far()
 	_update_hud()
-	# --- (1) Dash 2 tile via preview --------------------------------------
+	# --- (1) Jalan 2 tile via preview (Ronde UI: bukan dash lagi) --------
+	# Timing baru: total 0.80 dtk (2 x 0.40), 0.40 dtk/segmen; highlight
+	# path terlihat selama jalan; TIDAK ada jejak emas, TIDAK ada freeze.
 	_open_move_preview()
 	var dest2 := Vector2i(-1, -1)
 	for t in move_preview.keys():
@@ -13766,50 +14288,49 @@ func _autotest_battle_walk() -> void:
 		_handle_board_tap(dest2)
 		if not battle_walk_active:
 			fails.append("(1) 2-tile preview move did not start a battle walk")
-		elif not battle_walk_dash or not battle_last_dash:
-			fails.append("(1) 2-tile move was not a dash (dash=%s)" % str(battle_walk_dash))
 		elif player["pos"] != dest2:
 			fails.append("(1) logical position did not move at once (pos=%s dest=%s)" % [str(player["pos"]), str(dest2)])
 		elif battle_walk_render_center == _battle_tile_center(dest2):
 			fails.append("(1) render position already at the destination at walk start")
+		elif battle_walk_path_show.size() != 2:
+			fails.append("(1) walk path highlight has %d tiles (expected 2)" % battle_walk_path_show.size())
+		elif absf(battle_walk_dur - 0.40) > 0.001:
+			fails.append("(1) segment duration %.3fs (expected 0.40 = 0.80 total / 2 tiles)" % battle_walk_dur)
 		# Input diblokir selama animasi: tap tile sendiri tidak boleh
 		# membuka preview, tap tile lain tidak boleh menggerakkan pemain.
 		_handle_board_tap(player["pos"])
 		if move_preview_on:
-			fails.append("(1) tap on the player opened the move preview mid-dash")
+			fails.append("(1) tap on the player opened the move preview mid-walk")
 		var adj := _free_adjacent_tiles(start1)
 		if not adj.is_empty():
 			_handle_board_tap(adj[0])
 			if player["pos"] != dest2 or not battle_walk_active:
-				fails.append("(1) tap during the dash moved the player / stopped the walk")
-		# Setengah jalan: jejak emas sudah ada.
+				fails.append("(1) tap during the walk moved the player / stopped the walk")
+		# Setengah jalan: token di ANTARA tile, tanpa jejak emas.
 		var guard := 0
 		while guard < 40 and _battle_walk_frac() < 0.4:
 			guard += 1
 			_battle_update_walk(0.02)
-		if battle_walk_ghosts.is_empty():
-			fails.append("(1) dash left no gold afterimage trail mid-dash")
-		# Segmen selesai -> freeze 180 ms terlihat...
+		if not battle_walk_ghosts.is_empty():
+			fails.append("(1) walk left a gold afterimage trail (dash ghosts are retired)")
+		if battle_walk_render_center == _battle_tile_center(start1) or battle_walk_render_center == _battle_tile_center(dest2):
+			fails.append("(1) render position not between tiles mid-walk (at %s)" % str(battle_walk_render_center))
+		# Tiba: giliran musuh jalan tepat sekali, giliran kembali.
 		guard = 0
-		while guard < 200 and battle_walk_active:
-			guard += 1
-			_battle_update_walk(0.02)
-		if battle_walk_freeze <= 0.0 and battle_walk_count <= walks1:
-			fails.append("(1) dash arrived with no 180 ms freeze (freeze=%s walks=%d)" % [str(battle_walk_freeze), battle_walk_count])
-		# ...lalu giliran musuh jalan tepat sekali, giliran kembali.
-		guard = 0
-		while guard < 200 and (battle_walk_freeze > 0.0 or battle_walk_count <= walks1):
+		while guard < 200 and battle_walk_count <= walks1:
 			guard += 1
 			_battle_update_walk(0.02)
 		if battle_walk_count != walks1 + 1:
 			fails.append("(1) battle walk finished %d times (expected exactly 1)" % (battle_walk_count - walks1))
 		if turn != turn1 + 1:
-			fails.append("(1) turn=%d after the dash (expected %d — enemy phase must run exactly once)" % [turn, turn1 + 1])
+			fails.append("(1) turn=%d after the walk (expected %d — enemy phase must run exactly once)" % [turn, turn1 + 1])
 		if phase != "player":
-			fails.append("(1) phase=%s after the dash (expected player)" % phase)
+			fails.append("(1) phase=%s after the walk (expected player)" % phase)
 		if moves_left != 2:
 			fails.append("(1) moves_left=%d at the new turn (expected 2, S8 Body Control)" % moves_left)
-	# --- (2) Jalan 1 tile: tanpa jejak, tanpa freeze, giliran lanjut -----
+		if not battle_walk_path_show.is_empty():
+			fails.append("(1) walk path highlight not cleared after arrival")
+	# --- (2) Jalan 1 tile: 0.60 dtk, frame jalan, lalu idle statis -------
 	var start2: Vector2i = player["pos"]
 	var walk_dest := Vector2i(-1, -1)
 	for d in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1),
@@ -13827,8 +14348,8 @@ func _autotest_battle_walk() -> void:
 		_handle_board_tap(walk_dest)  # tap biasa 1 tile
 		if not battle_walk_active:
 			fails.append("(2) 1-tile tap did not start a battle walk")
-		elif battle_walk_dash or battle_last_dash:
-			fails.append("(2) 1-tile move was a dash (expected walk)")
+		elif absf(battle_walk_dur - 0.60) > 0.001:
+			fails.append("(2) 1-tile duration %.3fs (expected 0.60 = clamp(1 x 0.40, 0.60, 2.00))" % battle_walk_dur)
 		var guard2 := 0
 		while guard2 < 100 and _battle_walk_frac() < 0.9:
 			guard2 += 1
@@ -13836,7 +14357,7 @@ func _autotest_battle_walk() -> void:
 			if battle_walk_frame == 1:
 				saw_frame_1 = true
 		if not battle_walk_ghosts.is_empty():
-			fails.append("(2) walk left a gold trail (only dash leaves one)")
+			fails.append("(2) walk left a gold trail (dash ghosts are retired)")
 		if not saw_frame_1:
 			fails.append("(2) walk animation never showed the walk_1 frame")
 		guard2 = 0
@@ -13845,13 +14366,15 @@ func _autotest_battle_walk() -> void:
 			_battle_update_walk(0.02)
 		if battle_walk_count != walks2 + 1:
 			fails.append("(2) walk finished %d times (expected exactly 1)" % (battle_walk_count - walks2))
-		if battle_walk_freeze > 0.0:
-			fails.append("(2) walk ended with a freeze (only dash freezes)")
+		# Idle = frame statis: setelah tiba, frame jalan kembali ke 0
+		# dan tidak berubah lagi (board.gd menggambar frame 0 saat diam).
+		if battle_walk_frame != 0:
+			fails.append("(2) frame after arrival is %d (expected 0 = idle, static)" % battle_walk_frame)
 		if turn != turn2:
 			fails.append("(2) turn advanced after a 1-tile S8 move (turn %d -> %d — Body Control must keep the turn)" % [turn2, turn])
 		if phase != "player" or moves_left != 1:
 			fails.append("(2) after the walk: phase=%s moves_left=%d (expected player/1)" % [phase, moves_left])
-	# --- (3) Wading di air = jalan, bukan dash ----------------------------
+	# --- (3) Wading di air = jalan 0.60 dtk, habiskan semua move ---------
 	save_state.data["active_contract"] = "clear_sewers"
 	start_game()
 	player["madness"] = 0
@@ -13884,8 +14407,8 @@ func _autotest_battle_walk() -> void:
 			_handle_board_tap(water_tile)
 			if not battle_walk_active:
 				fails.append("(3) wading did not start a battle walk")
-			elif battle_walk_dash or battle_last_dash:
-				fails.append("(3) wading was a dash (expected walk — water is never a dash)")
+			elif absf(battle_walk_dur - 0.60) > 0.001:
+				fails.append("(3) wading duration %.3fs (expected 0.60, same as any 1-tile walk)" % battle_walk_dur)
 			var guard3 := 0
 			while guard3 < 200 and battle_walk_count <= walks3:
 				guard3 += 1
@@ -13934,7 +14457,7 @@ func _autotest_battle_walk() -> void:
 	battle_walk_force_animated = false
 
 	if fails.is_empty():
-		print("AUTOTEST autotest-battle-walk: PASS - 2-tile preview move = dash (linear, gold trail mid-dash, 180 ms freeze, enemy phase exactly once, turn +1, moves 2 at the new turn); input blocked mid-dash (no preview toggle, no move); 1-tile tap = walk (no trail, walk_1 frame shown, no freeze, Body Control keeps the turn, moves 1); wading = walk and spends all moves; Flaming Jump teleports with no battle walk.")
+		print("AUTOTEST autotest-battle-walk: PASS - 2-tile preview move = walk (0.80s total / 0.40s per segment, path highlight shown, render between tiles mid-walk, no gold trail, enemy phase exactly once, turn +1, moves 2 at the new turn); input blocked mid-walk (no preview toggle, no move); 1-tile tap = walk (0.60s, walk_1 frame shown, no trail, idle frame 0 after arrival, Body Control keeps the turn, moves 1); wading = walk 0.60s and spends all moves; Flaming Jump teleports with no battle walk.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-battle-walk: FAIL - " + "; ".join(fails))
@@ -15108,9 +15631,11 @@ func _autotest_village_board() -> void:
 	show_screen("village")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	# (0) Semua 12 objek ada, terlihat, dan cukup besar untuk di-tap.
+	# (0) Semua 15 objek ada, terlihat, dan cukup besar untuk di-tap.
+	# Ronde UI: +1 Forge (objek papan baru di (1,2)); daftar lama melewatkan
+	# altar + blacksmith — sekarang semua objek di defs dicek.
 	var want := ["sefirah", "divination", "contracts", "inn", "shop", "brew",
-		"mara", "thom", "dunn", "lena", "bram", "depart"]
+		"altar", "mara", "forge", "thom", "dunn", "lena", "bram", "blacksmith", "depart"]
 	for oid in want:
 		if not village_objects.has(oid):
 			fails.append("(0) object %s missing from the board" % oid)
@@ -15120,36 +15645,46 @@ func _autotest_village_board() -> void:
 			fails.append("(0) object %s not visible" % oid)
 		elif b.get_global_rect().size.x < 44 or b.get_global_rect().size.y < 44:
 			fails.append("(0) object %s too small to tap (%s)" % [oid, str(b.get_global_rect().size)])
-	# (1) Tap Shop dari tile awal (3,3): stand (3,2) = 1 tile = JALAN.
+	# (1) Tap Shop dari tile awal (3,3): stand (3,2) = 1 tile = jalan
+	# 0.60 dtk (Ronde UI — dulu jalan 0.17 dtk); marker tujuan terlihat
+	# selama jalan ("recognize"), hilang saat tiba.
 	var w0 := village_walk_count
 	_village_board_tap_object("shop")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	if not village_walk_active and village_walk_count <= w0:
 		fails.append("(1) tap on Shop did not start a walk")
-	elif village_last_dash:
-		fails.append("(1) 1-tile move to Shop was a dash (expected walk)")
+	elif absf(village_walk_dur - 0.60) > 0.001:
+		fails.append("(1) 1-tile walk duration %.3fs (expected 0.60)" % village_walk_dur)
+	elif not village_dest_marker.visible:
+		fails.append("(1) destination marker not visible mid-walk")
+	elif not village_ghosts.is_empty():
+		fails.append("(1) walk left a gold trail (dash ghosts are retired)")
 	if not await _village_board_wait_arrival(w0):
 		fails.append("(1) walk to Shop never arrived")
 	elif screen != "shop":
 		fails.append("(1) arrival at Shop opened %s (expected shop)" % screen)
 	elif village_player_tile != Vector2i(3, 2):
 		fails.append("(1) player tile after Shop=%s (expected (3,2))" % str(village_player_tile))
+	elif village_dest_marker.visible:
+		fails.append("(1) destination marker still visible after arrival")
 	show_screen("village")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	# (2) Tap Contract Board dari (3,2): stand (6,1) = 3 tile = DASH + jejak.
+	# (2) Tap Contract Board dari (3,2): stand (6,1) = 3 tile = jalan
+	# 1.20 dtk (Ronde UI — dulu dash 0.09 dtk/tile + jejak emas).
 	w0 = village_walk_count
 	_village_board_tap_object("contracts")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	if not village_last_dash:
-		fails.append("(2) 3-tile move to Contract Board was not a dash")
-	await get_tree().create_timer(0.12).timeout
-	if village_ghosts.is_empty():
-		fails.append("(2) dash left no gold afterimage trail mid-walk")
+	if absf(village_walk_dur - 1.20) > 0.001:
+		fails.append("(2) 3-tile walk duration %.3fs (expected 1.20 = 3 x 0.40)" % village_walk_dur)
+	if not village_dest_marker.visible:
+		fails.append("(2) destination marker not visible mid-walk")
+	if not village_ghosts.is_empty():
+		fails.append("(2) walk left a gold trail (dash ghosts are retired)")
 	if not await _village_board_wait_arrival(w0):
-		fails.append("(2) dash to Contract Board never arrived")
+		fails.append("(2) walk to Contract Board never arrived")
 	elif screen != "contracts":
 		fails.append("(2) arrival at Contract Board opened %s (expected contracts)" % screen)
 	show_screen("village")
@@ -15243,12 +15778,29 @@ func _autotest_village_board() -> void:
 		fails.append("(9) walk to Divination never arrived")
 	elif not village_msg.text.contains("Take a contract"):
 		fails.append("(9) Divination warning missing (msg=%s)" % village_msg.text)
-	# (10) Batas waktu: jalan/dash terjauh di papan 8x4 < 1 detik.
-	var worst_dash := 7.0 * VILLAGE_DASH_PER_TILE + VILLAGE_ARRIVE_FREEZE
-	if worst_dash >= 1.0:
-		fails.append("(10) worst dash %.2fs >= 1s" % worst_dash)
-	if VILLAGE_WALK_PER_TILE >= 1.0:
-		fails.append("(10) 1-tile walk %.2fs >= 1s" % VILLAGE_WALK_PER_TILE)
+	# (10) Batas waktu jalan (Ronde UI): total = clamp(jarak x 0.40,
+	# 0.60, 2.00) — 1 tile 0.60 dtk, 3 tile 1.20 dtk, 5+ tile dicap 2.00.
+	if absf(_walk_duration(1) - 0.60) > 0.001:
+		fails.append("(10) 1-tile walk %.2fs (expected 0.60)" % _walk_duration(1))
+	if absf(_walk_duration(3) - 1.20) > 0.001:
+		fails.append("(10) 3-tile walk %.2fs (expected 1.20)" % _walk_duration(3))
+	if absf(_walk_duration(5) - 2.00) > 0.001:
+		fails.append("(10) 5-tile walk %.2fs (expected 2.00 cap)" % _walk_duration(5))
+	if absf(_walk_duration(7) - 2.00) > 0.001:
+		fails.append("(10) worst walk (7 tiles) %.2fs (expected 2.00 cap)" % _walk_duration(7))
+	# (12) Ronde UI — Forge sebagai objek papan: tap Forge membuka layar
+	# Forge (dulu tersembunyi sebagai tab di Brew).
+	w0 = village_walk_count
+	_village_board_tap_object("forge")
+	if not await _village_board_wait_arrival(w0):
+		fails.append("(12) walk to Forge never arrived")
+	elif screen != "forge":
+		fails.append("(12) arrival at Forge opened %s (expected forge)" % screen)
+	elif village_player_tile != Vector2i(1, 3):
+		fails.append("(12) player tile after Forge=%s (expected (1,3))" % str(village_player_tile))
+	show_screen("village")
+	await get_tree().process_frame
+	await get_tree().process_frame
 	# (11) Tugas 4 — environment, TANPA border: semua objek papan tidak
 	# punya frame tombol (StyleBoxEmpty di semua state), tidak ada panel
 	# ber-frame di dalam papan sama sekali (label nama mengambang tanpa
@@ -15276,7 +15828,7 @@ func _autotest_village_board() -> void:
 		if not lab_found:
 			fails.append("(11) object %s has no name label" % oid)
 	if fails.is_empty():
-		print("AUTOTEST autotest-village-board: PASS - 12 board objects tappable; Shop 1-tile walk (no dash) opened shop; Contract Board 3-tile dash left a gold trail and opened contracts; Inn sleep restored HP; Mara dialogue opened; Lena anchor talk changed no state; retarget Divination->Brew cancelled the first walk (1 arrival, no leak); empty-tile walk opened nothing; Depart/Divination without a contract warned; worst dash %.2fs < 1s; Tugas 4: all 12 objects frameless (StyleBoxEmpty in every state), no framed panel inside the board, every object has a name label + selection glow." % worst_dash)
+		print("AUTOTEST autotest-village-board: PASS - 15 board objects tappable; Shop 1-tile walk 0.60s with destination marker, no trail, opened shop; Contract Board 3-tile walk 1.20s with marker, no trail, opened contracts; Inn sleep restored HP; Mara dialogue opened; Lena anchor talk changed no state; retarget Divination->Brew cancelled the first walk (1 arrival, no leak); empty-tile walk opened nothing; Depart/Divination without a contract warned; walk timing 1 tile 0.60s / 3 tiles 1.20s / 7 tiles capped 2.00s; Forge board object opened the forge screen; Tugas 4: all 15 objects frameless (StyleBoxEmpty in every state), no framed panel inside the board, every object has a name label + selection glow.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-village-board: FAIL - " + "; ".join(fails))

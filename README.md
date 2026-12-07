@@ -259,6 +259,66 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   / charm feel on a real phone is NOT verifiable headless — needs
   Klein's playtest.
 
+## Ronde UI — Dungeon + Village UI gaya Stoneshard (8 Dec 2026, tag `round-ui`)
+- **Dungeon HUD fullscreen (1280x720, tanpa potongan):** papan 12x8 tile 64 px
+  di (16,44); kolom kanan x 800..1264 (info kontrak, FOES, PASSIVES 3 baris,
+  CHARMS, artifact, wounds, items, hint); LOG overlay semi-transparan kiri
+  bawah (16,493,400,63), 2 baris; bar bawah (16,560,1248,152) = portrait +
+  bar HP/SP/Madness + tier + slot senjata (tombol) + baris ammo + hotbar
+  ability adaptif + aksi. Tile gerak outline putih, tile serang merah
+  (ref 01); light pool hangat di bawah obor + pemain.
+- **Peluru = ikon:** pip peluru pixel 12x20 (terisi emas / kosong gelap) di
+  dungeon dan desa, ganti teks "Ammo 0/6". Reload pindah ke baris ammo
+  ("Loaded" / "No Bullets" / "Reload"). Magasin kosong: hint "Magazine
+  empty — Reload (1 turn) or use an ability." (merah), tidak lagi menyuruh
+  menembak. Tombol kecil baru `UITheme.apply_small_button` (margin 6/2 px):
+  tombol normal (margin 20/8 px) mengukur ~48 px tinggi dan membuat bar
+  bawah meluap ke 199 px — `custom_minimum_size` tidak bisa menurunkan
+  minimum intrinsik Button (ditemukan lewat probe
+  `get_combined_minimum_size()`).
+- **Ganti senjata:** slot senjata di HUD dungeon = tombol → popup daftar
+  senjata yang dimiliki (read-only) + penjelasan ganti HANYA di desa
+  (DESIGN.md §1.2/§1.4 — senjata permanen, ganti kapan saja di desa).
+  Di desa: tombol "GANTI SENJATA" di baris senjata → toko. Toko didesain
+  ulang (ref 09 + 05): portrait Old Thom + grid slot IKON + harga + kartu
+  detail (ikon besar, stat, banding vs EQUIPPED, Cost/Sell, BUY/SELL/EQUIP).
+  Mekanik/harga TIDAK berubah.
+- **Desa / Altar / Forge:** status desa jadi kartu chip berikon (bukan 7 baris
+  teks); Forge jadi objek papan desa (tile 1,2, ikon baru
+  `sprites/village/forge.png`, 48x48, palet Frenk) + tombol LIHAT FORGE +
+  tombol SEGEL ARTIFAK di Brew (Back Forge kini "Back to Village"); Altar +
+  Forge: inner ScrollContainer dihapus (nested scroll = akar susah scroll),
+  satu scroll layar + petunjuk "▼ Scroll for more". Brew: Digestion jadi
+  2 baris — tidak lagi terpotong di kanan.
+- **Gerakan token pemain (Klein 01:51 WIB):** idle = 1 frame statis (dungeon
+  dan desa; musuh TIDAK disentuh — tetap Ronde E). Dash 0,09 dtk/tile +
+  freeze 180 ms + jejak emas DIGANTI jalan kaki:
+  `_walk_duration(tiles) = clamp(tiles × 0,40 dtk, 0,60, 2,00)` — 1 tile
+  0,60 dtk · 2 tile 0,80 · 3 tile 1,20 · 4 tile 1,60 · 5+ tile 2,00 (cap).
+  Recognize tujuan: highlight path putih + tile tujuan outline emas
+  (dungeon) / marker emas (desa) + token menghadap tujuan, lalu jalan
+  smoothstep (step 0,11 dtk). Lama vs baru: jalan 1 tile 0,17 → 0,60 dtk;
+  dash 2 tile 0,18 → 0,80 dtk; freeze 0,18 → 0.
+- **Tidak berubah:** semua angka gameplay (combat/ekonomi/status effect
+  api tick 2 + ignite 5), balance senjata, mekanik/biaya Forge/Altar.
+  Ref 08 character-style adalah ronde TERPISAH (redraw karakter) — tidak
+  dikerjakan di sini. Gap: `GameData.ITEMS` tanpa field ikon → slot item
+  toko memakai monogram huruf, bukan gambar.
+- **Verification:** check-only 0 error semua script; 37/37 autotest PASS
+  (sweep penuh; `autotest-lore` sempat FAIL 1x lalu PASS 3/3 saat diulang —
+  flake RNG yang sudah dikenal, kode combat tidak disentuh); screenshot
+  Xvfb 1280×720 dibaca langsung (14 file, `../ui-polish/ui-round/after/`,
+  termasuk mode baru `--screenshot-ui-dungeon`: S7 + revolver + magasin
+  kosong + 0 peluru + 2 charm + Mata Kristal — keadaan playtest Klein).
+  Sweep + screenshot menangkap 3 bug nyata ronde ini, ketiganya diperbaiki
+  dan diverifikasi ulang: pips peluru = 1 child (HBox `make_bullet_pips`
+  ditambah utuh), nama slot toko terpotong ("evolve" — VBox di dalam Button
+  butuh `PRESET_FULL_RECT`), "x1 · 2 left" meluber dari panel CHARMS
+  (slot dipadatkan ke ikon 32 px + margin panel 6 px). Rasa UI / jalan /
+  keterbacaan pip di HP Klein TIDAK terverifikasi headless — playtest:
+  jalan 1 tile dan 2 tile, tap slot senjata di dungeon, buka Forge dari
+  desa, scroll Altar di HP.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

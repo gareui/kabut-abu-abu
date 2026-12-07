@@ -190,7 +190,8 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   mutation). `--autotest-balance` gains the S7 arena variant and a
   story-contract step in the economy trace; `--autotest-dialogue`
   covers the new lines + keys; `--autotest-progression` regresses
-  story-ignored play. 25 autotest modes total.
+  story-ignored play. 26 autotest modes total (25 from Fase 4 + the
+  Flaming Jump fix below).
 
 ## UI polish (7 Dec 2026)
 
@@ -292,6 +293,56 @@ Klein (from his phone, Chrome landscape fullscreen): "gabisa scroll"
   follow the finger and a short tap must still open the quest popup;
   same drag test on the village screen. If a drag still does nothing
   on his phone, report exactly which screen and the phone/browser.
+
+## Flaming Jump fix (7 Dec 2026)
+
+Klein (Magician S7, after finishing the game): "flame controllingnya
+gabisa berfungsi sebagai arah flaming jump" — fire lit by Flame
+Controlling never counted as a Flaming Jump source, only the 2 dungeon
+torches did. The design always meant fire to count: `data.gd` says
+"Needs fire/a torch on the destination tile" and the design doc says
+"Teleport lewat api ke sumber api lain … Butuh api/obor di tile tujuan".
+
+- **Fix (`scripts/main.gd`, `_flaming_jump_targets()`)** — a tile
+  adjacent to a burning tile (`flames` dict, turns left > 0) is now a
+  valid destination, exactly like torch adjacency. Landing ON a burning
+  tile stays forbidden (fire hurts whoever stands on it), same as the
+  torch rule — the old code even let a burning tile next to a torch be
+  a landing tile, which the fix closes. Hint texts updated ("next to
+  a torch or fire"); no damage, cost, range or cooldown of any ability
+  changed.
+- **Second bug found while verifying (same call path)** — `board.gd`
+  drew the targeting highlight by calling `game.flaming_jump_targets()`
+  (also `flame_tiles_in_range()`, `illusion_targets()`), but `main.gd`
+  only defined the underscore versions; GDScript does not resolve an
+  underscore-prefixed method from another script, so arming Flaming
+  Jump / Flame Controlling / Illusion spammed "Nonexistent function"
+  every frame and drew NO highlight at all (invisible in headless
+  runs, which never draw the board). Fixed with three thin public
+  wrappers in `main.gd` (listed in the "Public interface for board.gd"
+  header comment); the highlight now renders.
+- **Verification** — check-only 0 error all scripts; new
+  `--autotest-flaming-jump` (run FIRST on the unfixed code: FAIL —
+  "tile (1, 4) next to the fire at (1, 3) is not a Flaming Jump
+  target", which reproduces Klein's report; after the fix: PASS 3×)
+  covers fire-adjacency via the real UI path, the burning tile itself
+  excluded, the jump moving the player / −4 SP / cooldown 3, the
+  neighbour invalid again once the fire burns out, and torch
+  adjacency as a regression. Full suite 26/26 PASS (one
+  `--autotest-manual-leave` FAIL in the first sweep, then 3/3 PASS on
+  re-run — known combat-RNG flakiness in the scripted S9 clear, not
+  caused by this change: the scripted player never uses Flaming Jump
+  or Flame Controlling). New `--screenshot-flaming-jump` (2 frames,
+  read directly at 1280×720): fire burning with orange highlight
+  outlines on every neighbour tile (none on the fire tile itself),
+  then the player standing beside the burnt-out fire, log "Flaming
+  Jump! You leap through the flames.", SP 8/10, Flaming Jump (CD 2).
+- **Honesty: headless CANNOT prove how the fire + jump combo feels on
+  Klein's phone** (timing, readability of the highlight at phone
+  size, whether the combo reads as a real tactic in a live fight).
+  Phone test for Klein: as Magician, light a fire with Flame Control,
+  tap Flaming Jump — the tiles beside the fire must light up orange
+  and the jump must land there.
 
 ## Phase 3 changes
 
@@ -869,6 +920,7 @@ $GODOT --headless --path . -- --autotest-inheritance
 $GODOT --headless --path . -- --autotest-manual-leave
 $GODOT --headless --path . -- --autotest-move-preview
 $GODOT --headless --path . -- --autotest-illusion
+$GODOT --headless --path . -- --autotest-flaming-jump
 $GODOT --headless --path . -- --autotest-balance
 $GODOT --headless --path . -- --autotest-lore
 $GODOT --headless --path . -- --autotest-wounds
@@ -898,6 +950,7 @@ $GODOT --headless --path . -- --autotest-suspend
 #                             xvfb-run $GODOT --path . -- --screenshot-ending
 #                             xvfb-run $GODOT --path . -- --screenshot-suspend
 #                             xvfb-run $GODOT --path . -- --screenshot-harvester
+#                             xvfb-run $GODOT --path . -- --screenshot-flaming-jump
 ```
 
 `ERROR: Condition "status < 0" ... ERR_CANT_OPEN` warnings when running

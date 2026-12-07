@@ -48,6 +48,11 @@
 #   const GRID_W / GRID_H / TILE / BOARD_ORIGIN
 #   var walls / player / enemies / phase / hover_tile / spirit_buff
 #   func is_wall(t) / enemy_at(t) / adjacent(a, b) / chebyshev(a, b)
+#   func flaming_jump_targets() / flame_tiles_in_range() /
+#   illusion_targets() — the targeting highlight in board.gd.
+#   (board.gd calls the no-underscore names; GDScript does not resolve
+#   an underscore-prefixed method from another script, so these are thin
+#   public wrappers over the underscore implementations below.)
 #
 # State <-> combat flow: outside the dungeon, the source of truth is
 # save_state.data (GameState). On entering a dungeon, start_game() copies
@@ -84,6 +89,11 @@
 #     lure: placement range 3 (reachable floor only, walls block it),
 #     enemies walk toward + attack the illusion when it is closer than
 #     the player, illusion shatters after 1 hit, lasts 2 turns
+#   godot --headless --path . -- --autotest-flaming-jump -> Flame
+#     Controlling fire as a Flaming Jump source: neighbours of a burning
+#     tile become valid targets (burning tile itself never is), the jump
+#     moves the player / costs 4 SP / sets cooldown 3, the neighbour is
+#     invalid again once the fire burns out, torch adjacency still works
 #   godot --headless --path . -- --autotest-fullscreen   -> fullscreen
 #     buttons exist on title + dungeon HUD; toggle twice must not crash
 #   godot --headless --path . -- --autotest-scroll      -> drag-scroll: with
@@ -106,6 +116,9 @@
 #     movement preview open (green tiles + step numbers)
 #   (under Xvfb) -- --screenshot-illusion           -> S7 dungeon, illusion
 #     placed as a lure + a Brigand stepped up beside it
+#   (under Xvfb) -- --screenshot-flaming-jump       -> S7 dungeon, fire lit
+#     by Flame Controlling + Flaming Jump highlight around it, then the
+#     player after the jump (2 frames: -flaming-jump + -after)
 #   (under Xvfb) -- --screenshot-late-game          -> S7 dungeon with the
 #     buffed late-game foes (Magician 24 HP, Guardian 30 HP, Wraith 18 HP)
 #   (under Xvfb) -- --screenshot-fullscreen         -> title screen with
@@ -395,7 +408,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -435,7 +448,7 @@ func _parse_args() -> void:
 				"autotest-progression", "autotest-progression-fail",
 				"autotest-inheritance", "autotest-balance",
 				"autotest-manual-leave", "autotest-move-preview",
-				"autotest-illusion", "autotest-lore",
+				"autotest-illusion", "autotest-flaming-jump", "autotest-lore",
 				"autotest-wounds", "autotest-sewer", "autotest-sprites",
 				"autotest-audio", "autotest-dialogue", "autotest-fullscreen",
 				"autotest-story", "autotest-ending", "autotest-suspend",
@@ -444,6 +457,7 @@ func _parse_args() -> void:
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
 				"screenshot-popup", "screenshot-move", "screenshot-illusion",
+				"screenshot-flaming-jump",
 				"screenshot-late-game", "screenshot-rogue",
 				"screenshot-wounds", "screenshot-sewer", "screenshot-dialogue",
 				"screenshot-settings", "screenshot-sprites",
@@ -1769,7 +1783,7 @@ func _targeting_hint(ability_id: String) -> String:
 		"air_bullet":
 			return "Air Bullet: tap an enemy within 4 tiles."
 		"flaming_jump":
-			return "Flaming Jump: tap a floor tile within radius 5 next to a torch."
+			return "Flaming Jump: tap a floor tile within radius 5 next to a torch or fire."
 		"flame_controlling":
 			return "Flame Controlling: tap a tile within 3 tiles to set it ablaze."
 		"illusion":
@@ -1801,7 +1815,7 @@ func _handle_targeting_click(t: Vector2i) -> void:
 			if _flaming_jump_targets().has(t):
 				_execute_flaming_jump(t)
 			else:
-				_log("Flaming Jump: choose a floor tile within radius 5 next to a torch.")
+				_log("Flaming Jump: choose a floor tile within radius 5 next to a torch or fire.")
 		"flame_controlling":
 			if is_wall(t):
 				_log("Flame Controlling: cannot burn a wall.")
@@ -1828,7 +1842,9 @@ func _enemies_in_range(r: int) -> Array:
 
 
 # Valid Flaming Jump destination tiles: floor, unoccupied, radius 5,
-# adjacent to a torch tile. Fase 3: cannot land on water (flames die).
+# adjacent to a torch tile OR to a tile burning from Flame Controlling.
+# Fase 3: cannot land on water (flames die). Cannot land ON a burning
+# tile either — fire hurts whoever stands on it (main.gd ~2312).
 func _flaming_jump_targets() -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
 	for x in range(GRID_W):
@@ -1838,10 +1854,20 @@ func _flaming_jump_targets() -> Array[Vector2i]:
 				continue
 			if chebyshev(player["pos"], t) > int(GameData.ABILITIES["flaming_jump"]["range"]):
 				continue
+			if int(flames.get(t, 0)) > 0:
+				continue  # never land on a burning tile
+			var near_fire := false
 			for torch in torches:
 				if adjacent(t, torch):
-					out.append(t)
+					near_fire = true
 					break
+			if not near_fire:
+				for ft in flames.keys():
+					if int(flames[ft]) > 0 and adjacent(t, ft):
+						near_fire = true
+						break
+			if near_fire:
+				out.append(t)
 	return out
 
 
@@ -1885,6 +1911,20 @@ func targeting_enemy_valid(e: Dictionary) -> bool:
 	if targeting == "air_bullet":
 		return chebyshev(player["pos"], e["pos"]) <= int(GameData.ABILITIES["air_bullet"]["range"])
 	return false
+
+
+# Public targeting sets for board.gd (see the header comment): the
+# underscore implementations below are not callable from another script.
+func flaming_jump_targets() -> Array[Vector2i]:
+	return _flaming_jump_targets()
+
+
+func flame_tiles_in_range() -> Array[Vector2i]:
+	return _flame_tiles_in_range()
+
+
+func illusion_targets() -> Array[Vector2i]:
+	return _illusion_targets()
 
 
 # --- Ability execution ------------------------------------------------------
@@ -5847,6 +5887,68 @@ func _take_screenshot() -> void:
 				await get_tree().process_frame
 				_update_hud()
 				board.queue_redraw()
+	elif autotest_mode == "screenshot-flaming-jump":
+		# S7 dungeon: fire lit through the real Flame Controlling path,
+		# then Flaming Jump targeting open — the orange highlight ring
+		# around the burning tile proves fire counts as a jump source.
+		# Two frames: before the jump (fire + highlight, saved inline)
+		# and after it (player standing on the tile beside the fire,
+		# saved by the common tail below).
+		save_state.data["sequence"] = 7
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var p: Vector2i = player["pos"]
+		var fire_tile := Vector2i(-1, -1)
+		var dest := Vector2i(-1, -1)
+		for f in _flame_tiles_in_range():
+			if f == p or is_occupied(f) or torches.has(f):
+				continue
+			for dx in [-1, 0, 1]:
+				for dy in [-1, 0, 1]:
+					if dx == 0 and dy == 0:
+						continue
+					var d := f + Vector2i(dx, dy)
+					if not in_bounds(d) or is_wall(d) or is_water(d) or is_occupied(d) or torches.has(d):
+						continue
+					if chebyshev(p, d) > 5:
+						continue
+					var near_torch := false
+					for torch in torches:
+						if adjacent(d, torch):
+							near_torch = true
+					if near_torch:
+						continue
+					fire_tile = f
+					dest = d
+					break
+				if dest.x >= 0:
+					break
+			if dest.x >= 0:
+				break
+		if fire_tile.x < 0:
+			print("SCREENSHOT screenshot-flaming-jump: no fire/dest pair found.")
+		else:
+			_on_ability_button("flame_controlling")
+			_handle_board_tap(fire_tile)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			_on_ability_button("flaming_jump")
+			_update_hud()
+			board.queue_redraw()
+			await get_tree().process_frame
+			await get_tree().process_frame
+			await get_tree().create_timer(0.5).timeout
+			var img_f := get_viewport().get_texture().get_image()
+			img_f.save_png("/tmp/lotm-shot-flaming-jump.png")
+			print("SCREENSHOT saved: /tmp/lotm-shot-flaming-jump.png")
+			_handle_board_tap(dest)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			_update_hud()
+			board.queue_redraw()
 	elif autotest_mode == "screenshot-late-game":
 		# S7 dungeon with the three buffed late-game foes placed near the
 		# player, so the HUD enemy line shows the new HP (Magician 24,
@@ -6027,6 +6129,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-move.png"
 	elif autotest_mode == "screenshot-illusion":
 		path = "/tmp/lotm-shot-illusion.png"
+	elif autotest_mode == "screenshot-flaming-jump":
+		path = "/tmp/lotm-shot-flaming-jump-after.png"
 	elif autotest_mode == "screenshot-late-game":
 		path = "/tmp/lotm-shot-late-game.png"
 	elif autotest_mode == "screenshot-rogue":
@@ -6103,6 +6207,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-illusion":
 		await _autotest_illusion()
+		return
+
+	if autotest_mode == "autotest-flaming-jump":
+		await _autotest_flaming_jump()
 		return
 
 	if autotest_mode == "autotest-lore":
@@ -7817,6 +7925,184 @@ func _autotest_illusion() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-illusion: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# Flaming Jump through controlled fire (Klein 7 Des 2026: "flame
+# controllingnya gabisa berfungsi sebagai arah flaming jump" — fire lit by
+# Flame Controlling never counted as a jump source, only torches did).
+# (a) fire lit via Flame Controlling makes its neighbours valid jump
+# targets (through the real UI path); the burning tile itself is never a
+# target. (b) the jump executes through the real UI: player moves, SP -4,
+# cooldown set. (c) once the fire burns out, the neighbour is invalid
+# again. (d) torch adjacency still works (regression).
+func _autotest_flaming_jump() -> void:
+	var fails: Array[String] = []
+
+	# --- (a) fire from Flame Controlling makes its neighbours valid ------
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0  # Calm tier: no whisper hijack can eat a tap
+	_update_hud()
+	_autotest_move_enemies_far()
+	var p: Vector2i = player["pos"]
+	var fire_tile := Vector2i(-1, -1)
+	var dest := Vector2i(-1, -1)
+	for f in _flame_tiles_in_range():
+		if f == p or is_occupied(f) or torches.has(f):
+			continue
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				if dx == 0 and dy == 0:
+					continue
+				var d := f + Vector2i(dx, dy)
+				if not in_bounds(d) or is_wall(d) or is_water(d) or is_occupied(d) or torches.has(d):
+					continue
+				if chebyshev(p, d) > 5:
+					continue
+				var near_torch := false
+				for torch in torches:
+					if adjacent(d, torch):
+						near_torch = true
+				if near_torch:
+					continue
+				fire_tile = f
+				dest = d
+				break
+			if dest.x >= 0:
+				break
+		if dest.x >= 0:
+			break
+	if fire_tile.x < 0:
+		fails.append("(a) no fire/dest pair found (fire within range 3, dest next to it within radius 5, not next to a torch)")
+	else:
+		if _flaming_jump_targets().has(dest):
+			fails.append("(a) dest %s is already a target before any fire is lit" % str(dest))
+		var sp_a: int = int(player["sp"])
+		_on_ability_button("flame_controlling")
+		_handle_board_tap(fire_tile)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if not flames.has(fire_tile):
+			fails.append("(a) fire not lit at %s" % str(fire_tile))
+		elif int(flames[fire_tile]) != 1:
+			fails.append("(a) flames[%s]=%d after 1 turn (expected 1: lit for 2, ticked once)" % [str(fire_tile), int(flames[fire_tile])])
+		if phase != "player":
+			fails.append("(a) phase=%s after lighting fire (expected player)" % phase)
+		# SP: -2 to light, +2 regen at the new turn (capped at max SP).
+		var exp_sp_a := mini(sp_a - 2 + SP_REGEN, int(player.get("max_sp", PLAYER_MAX_SP)))
+		if int(player["sp"]) != exp_sp_a:
+			fails.append("(a) SP %d -> %d (expected %d = -2 cost + %d regen)" % [sp_a, int(player["sp"]), exp_sp_a, SP_REGEN])
+		if not _flaming_jump_targets().has(dest):
+			fails.append("(a) tile %s next to the fire at %s is not a Flaming Jump target" % [str(dest), str(fire_tile)])
+		if _flaming_jump_targets().has(fire_tile):
+			fails.append("(a) the burning tile %s itself is a Flaming Jump target (must not land on fire)" % str(fire_tile))
+
+		# --- (b) jump through the real UI: move, SP -4, cooldown set -----
+		if dest.x >= 0 and _flaming_jump_targets().has(dest):
+			var sp_b: int = int(player["sp"])
+			_on_ability_button("flaming_jump")
+			_handle_board_tap(dest)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			if player["pos"] != dest:
+				fails.append("(b) player did not jump to %s (at %s)" % [str(dest), str(player["pos"])])
+			var exp_sp_b := mini(sp_b - 4 + SP_REGEN, int(player.get("max_sp", PLAYER_MAX_SP)))
+			if int(player["sp"]) != exp_sp_b:
+				fails.append("(b) SP %d -> %d (expected %d = -4 cost + %d regen)" % [sp_b, int(player["sp"]), exp_sp_b, SP_REGEN])
+			# Cooldown 3 set on the jump, ticked once at the new turn start.
+			if int(cooldowns.get("flaming_jump", 0)) != 2:
+				fails.append("(b) flaming_jump cooldown=%d after the jump + 1 turn (expected 2)" % int(cooldowns.get("flaming_jump", 0)))
+			if phase != "player":
+				fails.append("(b) phase=%s after the jump (expected player)" % phase)
+
+			# --- (c) fire burnt out: the same neighbour is invalid again --
+			# The jump ended the turn, so the new turn start ticked the
+			# fire 1 -> 0 and erased it.
+			if not flames.is_empty():
+				fails.append("(c) flames still burning after 2 turns: %s" % str(flames))
+			var cold_dest := Vector2i(-1, -1)
+			for dx in [-1, 0, 1]:
+				for dy in [-1, 0, 1]:
+					if dx == 0 and dy == 0:
+						continue
+					var d := fire_tile + Vector2i(dx, dy)
+					if not in_bounds(d) or is_wall(d) or is_water(d) or is_occupied(d) or torches.has(d):
+						continue
+					if chebyshev(player["pos"], d) > 5:
+						continue
+					var near_torch_c := false
+					for torch in torches:
+						if adjacent(d, torch):
+							near_torch_c = true
+					if near_torch_c:
+						continue
+					cold_dest = d
+					break
+				if cold_dest.x >= 0:
+					break
+			if cold_dest.x < 0:
+				fails.append("(c) no free tile next to the burnt-out fire to re-check")
+			elif _flaming_jump_targets().has(cold_dest):
+				fails.append("(c) tile %s next to the burnt-out fire is still a Flaming Jump target" % str(cold_dest))
+		else:
+			fails.append("(b) skipped: dest %s never became a target, jump not attempted" % str(dest))
+
+	# --- (d) torch adjacency still works (regression) ----------------------
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	if torches.is_empty():
+		fails.append("(d) no torches in the dungeon at all")
+	else:
+		var anchor: Vector2i = torches[0]
+		# Park the player beside the first torch (torches spawn anywhere,
+		# so the player may start out of jump range of both).
+		var park := Vector2i(-1, -1)
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				if dx == 0 and dy == 0:
+					continue
+				var t := anchor + Vector2i(dx, dy)
+				if not in_bounds(t) or is_wall(t) or is_water(t) or is_occupied(t) or torches.has(t):
+					continue
+				park = t
+				break
+			if park.x >= 0:
+				break
+		if park.x < 0:
+			fails.append("(d) no free floor tile beside torch %s to park the player" % str(anchor))
+		else:
+			player["pos"] = park
+			_update_hud()
+			var torch_dest := Vector2i(-1, -1)
+			for dx in [-1, 0, 1]:
+				for dy in [-1, 0, 1]:
+					if dx == 0 and dy == 0:
+						continue
+					var t := anchor + Vector2i(dx, dy)
+					if t == park or not in_bounds(t) or is_wall(t) or is_water(t) or is_occupied(t) or torches.has(t):
+						continue
+					torch_dest = t
+					break
+				if torch_dest.x >= 0:
+					break
+			if torch_dest.x < 0:
+				fails.append("(d) no second free tile beside torch %s" % str(anchor))
+			elif not _flaming_jump_targets().has(torch_dest):
+				fails.append("(d) torch-adjacent tile %s is not a Flaming Jump target (torch regression)" % str(torch_dest))
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-flaming-jump: PASS - fire lit by Flame Controlling makes its neighbours valid jump targets (burning tile itself excluded); jump through the real UI moves the player, costs 4 SP, sets cooldown 3; after the fire burns out the neighbour is invalid again; torch adjacency still works.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-flaming-jump: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 # --- Fase 3 autotests ---------------------------------------------------------

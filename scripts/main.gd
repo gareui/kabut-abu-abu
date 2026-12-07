@@ -7159,6 +7159,42 @@ func _build_shop_screen() -> void:
 	v.add_child(back)
 
 
+# Hitung baris nama slot toko bila dibungkus kata per kata
+# (AUTOWRAP_WORD_SMART) pada lebar label ~132 px (slot ~141 px dikurangi
+# bingkai 2 px tiap sisi + margin aman). Dipakai agar tinggi slot
+# mengikuti nama 2 baris; lebar dihitung konservatif (slot sebenarnya
+# ~141 px) sehingga baris hitungan >= baris saat render — tidak pernah
+# kekurangan tinggi. Semua kata nama toko saat ini < 132 px.
+func _shop_name_lines(item_name: String) -> int:
+	var f := UITheme.body_font()
+	var avail := 132.0
+	var space_w := f.get_string_size(" ", HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+	var lines := 1
+	var cur := 0.0
+	for w in item_name.split(" "):
+		var ww := f.get_string_size(w, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var need := ww if cur <= 0.0 else cur + space_w + ww
+		if need > avail and cur > 0.0:
+			lines += 1
+			cur = ww
+		else:
+			cur = need
+	return lines
+
+
+# Grid toko dibungkus MarginContainer kanan 12 px: scrollbar vertikal
+# layar (10 px, UITheme.style_scrollbar) menutupi 10 px terakhir konten
+# — tanpa ini border kanan kolom 5 + ekor nama di kolom itu ("Hornacis
+# Horn Crystal" kehilangan "l") tertutup scrollbar. Margin 12 px =
+# scrollbar 10 px + 2 px jeda; slot menyempit 144 -> ~141 px, nama
+# terpanjang (131 px) tetap muat 1 baris.
+func _shop_grid_margin(grid: GridContainer) -> MarginContainer:
+	var m := MarginContainer.new()
+	m.add_theme_constant_override("margin_right", 12)
+	m.add_child(grid)
+	return m
+
+
 # Satu slot grid toko (ref 09): ikon 40 px + nama + harga/jumlah di bawah.
 # Senjata memakai ikon aslinya (sprites/icons/weapon_*.png); item TIDAK
 # punya ikon di data (gap — lihat laporan) jadi memakai monogram huruf
@@ -7166,7 +7202,14 @@ func _build_shop_screen() -> void:
 func _shop_slot(kind: String, id: String, icon_path: String, item_name: String, sub: String) -> Button:
 	var b := Button.new()
 	b.focus_mode = Control.FOCUS_NONE
-	b.custom_minimum_size = Vector2(140, 84)
+	# Nama item panjang dibungkus 2 baris agar utuh (dulu AUTOWRAP_OFF +
+	# clip_text memotong "Dragon Blood Grass Powder" jadi "ragon Blood
+	# Grass Powd"). Tinggi slot mengikuti jumlah baris nama (+24 px per
+	# baris ekstra: isi 2 baris terukur 105 px — label 2 baris 45 px +
+	# ikon 40 + sub 18 + separasi 2 — jadi slot 108 px; isi 1 baris
+	# 81 px tetap muat di 84 px, grid senjata tidak berubah).
+	var name_lines := _shop_name_lines(item_name)
+	b.custom_minimum_size = Vector2(140, 84 + 24 * (name_lines - 1))
 	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.apply_button(b)
 	b.pressed.connect(_on_shop_slot_pressed.bind(kind, id))
@@ -7193,8 +7236,8 @@ func _shop_slot(kind: String, id: String, icon_path: String, item_name: String, 
 		mono.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col.add_child(mono)
 	var nm := _make_label(item_name, 13, UITheme.PARCHMENT, true)
-	nm.autowrap_mode = TextServer.AUTOWRAP_OFF
-	nm.clip_text = true
+	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nm.clip_text = false
 	nm.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	col.add_child(nm)
 	var sb := _make_label(sub, 11, UITheme.GOLD, true)
@@ -7942,7 +7985,7 @@ func _refresh_shop() -> void:
 	wgrid.columns = 5
 	wgrid.add_theme_constant_override("h_separation", 8)
 	wgrid.add_theme_constant_override("v_separation", 8)
-	shop_rows.add_child(wgrid)
+	shop_rows.add_child(_shop_grid_margin(wgrid))
 	for wid in GameData.WEAPONS.keys():
 		# Ronde B: Revolver Maut bukan senjata toko (hanya dari Forge).
 		if wid == "revolver_maut":
@@ -7958,7 +8001,7 @@ func _refresh_shop() -> void:
 	igrid.columns = 5
 	igrid.add_theme_constant_override("h_separation", 8)
 	igrid.add_theme_constant_override("v_separation", 8)
-	shop_rows.add_child(igrid)
+	shop_rows.add_child(_shop_grid_margin(igrid))
 	for id in GameData.ITEMS.keys():
 		var it: Dictionary = GameData.ITEMS[id]
 		if int(it["buy"]) <= 0:

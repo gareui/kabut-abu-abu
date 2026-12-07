@@ -53,6 +53,20 @@ const DIALOGUE := {
 				"when": {}},
 		],
 	},
+	# Ronde A — Act 0 (Human Start): Pandai Besi desa, pemberi Q0a.
+	"blacksmith": {
+		"name": "Blacksmith", "role": "Blacksmith", "portrait": "res://sprites/npc/blacksmith.png",
+		"lines": [
+			{"text": "First weapon's yours already, Raka — I saw you pick it. A good blade, or a good gun, is worth more than a prayer down there. Here's 10 gold for the road — buy bullets, or bandages. Don't buy both with the same coin.",
+				"when": {"story_quest": "q0a"}},
+			{"text": "A revolver? Loud. Everything within three tiles hears it — and comes to look. A knife is quiet, and a sword can turn a blade aside. Pick your poison, Raka.",
+				"when": {}},
+			{"text": "Silver bites spirits, or so the old wives say. A silver knife hurts a Wraith more than steel does. Don't ask me why — I just forge them.",
+				"when": {}},
+			{"text": "You want a better weapon, come back with gold. A fine revolver, a long rifle, a war axe — heavy as sin, that one. You won't be running anywhere with it.",
+				"when": {}},
+		],
+	},
 	"thom": {
 		"name": "Old Thom", "role": "Shopkeeper", "portrait": "res://sprites/npc/thom.png",
 		"lines": [

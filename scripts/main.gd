@@ -216,6 +216,18 @@ const FLAME_DMG := 3           # Flame Controlling: damage per turn
 const FLAME_TURNS := 2         # Flame Controlling: fire duration (turns)
 const ILLUSION_TURNS := 2      # Illusion: duration (turns)
 
+# --- Ronde A: Human Start (DESIGN §1) --------------------------------------
+const HUMAN_SEQUENCE := 10      # Sequence pemain manusia biasa
+const HUMAN_MAX_HP := 16        # HP manusia (Seer S9: 20)
+const HUMAN_MAX_SP := 0         # Manusia tidak punya Spirituality
+const PANIC_FEAR_RESET := 50    # Fear setelah lari panik dari dungeon
+# Kontrak yang TERKUNCI sampai S9 (DESIGN §1.5 — butuh Spirit Vision).
+# KOREKSI hitung: §1.5 mendaftar 6 kontrak, §8/§7.1 menulis "5" —
+# yang benar 6 (daftar ini), dicatat di laporan Ronde A.
+const HUMAN_LOCKED_CONTRACTS := ["hunt_wraith", "hunt_clown",
+	"hunt_magician", "face_the_harvester", "clear_ruins", "clear_sewers"]
+const HUMAN_LOCK_REASON := "This contract needs Spirit Vision — only a Beyonder can see its enemy."
+
 # --- Status Effects, Langkah 1: api (CapyEmber — fire spreads) ------------
 # burning: sisa giliran (0-2) di dict musuh. Tick 2 dmg (Revisi §1:
 # 3 -> 2 — damage digeser dari tick ke sebar) di awal giliran pemain,
@@ -553,6 +565,16 @@ var tester_button_village: Button
 var tester_button_dungeon: Button
 var tester_button_settings: Button
 var tester_badge_label: Label  # "◆ TESTER — S7 Magician" di HUD dungeon
+# --- Ronde A: Human Start ----------------------------------------------------
+var weapon_label: Label  # slot senjata di HUD dungeon (vitals_box)
+var reload_button: Button  # isi ulang magasin (1 giliran)
+var _mad_bar_is_fear := false  # bar Madness sedang berwarna Fear?
+var village_weapon_label: Label  # senjata yang dipakai, di desa
+var creation_weapon := "revolver"  # pilihan senjata di character creation
+var creation_buttons: Dictionary = {}  # weapon id -> Button
+var creation_desc: Label  # deskripsi senjata yang dipilih
+var creation_start_button: Button
+var _new_game_pending: Dictionary = {}  # nilai warisan/mute menunggu creation
 
 
 func _ready() -> void:
@@ -582,7 +604,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -656,6 +678,7 @@ func _parse_args() -> void:
 				"autotest-projectiles", "autotest-dungeon-hud",
 				"autotest-status-effects",
 				"autotest-admin", "autotest-battle-walk",
+				"autotest-round-a", "autotest-save-migration",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -673,7 +696,8 @@ func _parse_args() -> void:
 				"screenshot-paper-dagger", "screenshot-slash",
 				"screenshot-fire", "screenshot-dungeon-hud",
 				"screenshot-status-effects", "screenshot-admin",
-				"screenshot-battle-dash"]:
+				"screenshot-battle-dash", "screenshot-creation",
+				"screenshot-human-village", "screenshot-human-dungeon"]:
 			autotest_mode = clean
 
 
@@ -919,7 +943,10 @@ func start_game() -> void:
 		"sp": int(d.get("sp", PLAYER_MAX_SP)),
 		"max_sp": int(d.get("max_sp", PLAYER_MAX_SP)),
 		"madness": int(d.get("madness", 0)),
-		"sequence": int(d.get("sequence", 9)), "name": "Seer"}
+		"sequence": int(d.get("sequence", 9)), "name": "Seer",
+		# Ronde A: senjata permanen + amunisi magasin ikut ke combat.
+		"weapon": str(d.get("weapon", "belati_tua")),
+		"ammo": int(d.get("ammo", 0))}
 	# Fase 3: Torso wound lowers the effective max HP (HP clamped down).
 	_apply_torso_penalty()
 	var cid: String = str(d.get("active_contract", ""))
@@ -983,10 +1010,10 @@ func start_game() -> void:
 	limp_skip = false
 	wounds_inflicted = 0
 	player_facing = 1
-	moves_left = 2 if int(d.get("sequence", 9)) <= 8 else 1
+	moves_left = _base_moves_allowance()
 	# Fase 3: Leg L1 suppresses the Body Control +1 move (max 1 tile/turn).
 	if _wound_level("leg") >= 1:
-		moves_left = 1
+		moves_left = mini(moves_left, 1)
 	log_lines.clear()
 	end_panel.visible = false
 	var cname := "Ruins"
@@ -996,7 +1023,7 @@ func start_game() -> void:
 		cname = "Flooded Sewers"
 	elif dtype == "backlund_ruins":
 		cname = "The Ruins Beneath Backlund"
-	dungeon_title.text = "GRAY FOG  ·  %s  ·  %s S%d" % [cname, _sequence_name(seq_n), seq_n]
+	dungeon_title.text = "GRAY FOG  ·  %s  ·  %s" % [cname, _sequence_label(seq_n)]
 	dungeon_info.text = "Contract: %s — defeat all enemies." % cname
 	_rebuild_ability_buttons()
 	show_screen("dungeon")
@@ -1026,6 +1053,8 @@ func _sync_combat_to_state() -> void:
 	save_state.data["hp"] = maxi(int(player.get("hp", 0)), 0)
 	save_state.data["sp"] = int(player.get("sp", 0))
 	save_state.data["madness"] = int(player.get("madness", 0))
+	# Ronde A: amunisi magasin ikut tersimpan (peluru yang ditembak hilang).
+	save_state.data["ammo"] = int(player.get("ammo", 0))
 	if not loot_applied:
 		loot_applied = true
 		if loot_gold > 0:
@@ -1414,10 +1443,13 @@ func _handle_board_tap(t: Vector2i) -> void:
 		return
 	var e = enemy_at(t)
 	if e != null:
-		if adjacent(player["pos"], t):
+		# Ronde A: serangan senjata memakai jangkauannya (revolver 4,
+		# senapan 5, melee 1) — bukan lagi selalu adjacent.
+		if chebyshev(player["pos"], t) <= _weapon_range():
 			_player_attack(e)
 		else:
-			_log("Too far — get closer to that enemy first.")
+			_log("Too far — your %s reaches %d tile%s." % [str(_weapon()["name"]),
+				_weapon_range(), "s" if _weapon_range() > 1 else ""])
 		return
 	if is_wall(t):
 		_log("A wall blocks the way.")
@@ -1690,18 +1722,95 @@ func _player_attack(e: Dictionary) -> void:
 	if _maybe_whisper_hijack():
 		return
 	_mark_first_attack()
-	var dmg := _wound_melee_damage(MELEE_DMG + (SPIRIT_BONUS if spirit_buff else 0))
+	# Ronde A: senjata permanen menentukan damage + jangkauan. Senjata
+	# api butuh peluru — magasin kosong = tidak bisa menembak (giliran
+	# TIDAK habis, supaya pemain bisa reload di giliran yang sama).
+	var w: Dictionary = _weapon()
+	var mag := int(w.get("mag", 0))
+	if mag > 0 and int(player.get("ammo", 0)) <= 0:
+		_log("Your %s is empty — reload it first! (Bullets: %d in your pack.)" % [
+			str(w["name"]), save_state.get_item_count("bullet")])
+		_sfx("miss")
+		return
+	var dmg := _wound_melee_damage(_weapon_dmg() + (SPIRIT_BONUS if spirit_buff else 0))
+	# Pisau Perak: +2 damage vs Roh (Wraith) — ATURAN GAME, bukan kanon.
+	if int(w.get("silver_vs_spirit", 0)) > 0 and str(e.get("type", "")) == "wraith":
+		dmg += int(w["silver_vs_spirit"])
+		_log("Silver bites the spirit! (+%d)" % int(w["silver_vs_spirit"]))
 	if spirit_buff:
 		spirit_buff = false
 		_log("Spirit Vision empowers your attack! (+%d)" % SPIRIT_BONUS)
+	if mag > 0:
+		player["ammo"] = int(player.get("ammo", 0)) - 1
 	e["hp"] -= dmg
-	_log("You attack %s: -%d HP." % [e["name"], dmg])
+	_log("You attack %s with your %s: -%d HP." % [e["name"], str(w["name"]), dmg])
 	_fx_hit(e["pos"], dmg)
 	if board != null:
 		board.spawn_slash(e["pos"], "player")
 	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
+	if mag > 0:
+		_gunshot_noise(int(w.get("noise_radius", 0)))
+	_update_hud()
+	board.queue_redraw()
+	_end_player_turn()
+
+
+# Ronde A — tembakan BISING: musuh dalam radius suara melangkah 1 tile
+# mendekat (mereka mendengar letusan). Diam (pisau/pedang/belati) tidak.
+func _gunshot_noise(radius: int) -> void:
+	if radius <= 0:
+		return
+	_log("The gunshot echoes through the dark...")
+	for en in enemies:
+		if chebyshev(player["pos"], en["pos"]) <= radius:
+			var step := _step_toward(en["pos"], player["pos"])
+			if step != Vector2i.ZERO:
+				en["pos"] = en["pos"] + step
+	_update_hud()
+	board.queue_redraw()
+
+
+# Ronde A — isi ulang magasin dari peluru di tas. Reload = 1 aksi
+# (giliran berakhir); senapan butuh 2 giliran (reload_turns) — giliran
+# kedua dihabiskan dengan menekan Reload sekali lagi (magasin terisi
+# penuh di akhir giliran kedua; menekan di tengah jalan tidak membatalkan).
+func _reload_weapon() -> void:
+	if phase != "player":
+		return
+	if _battle_walk_busy():
+		return
+	var w: Dictionary = _weapon()
+	var mag := int(w.get("mag", 0))
+	if mag <= 0:
+		_log("Your %s needs no reloading." % str(w["name"]))
+		return
+	var cur := int(player.get("ammo", 0))
+	if cur >= mag:
+		_log("Your %s is already loaded (%d/%d)." % [str(w["name"]), cur, mag])
+		return
+	var reserve := save_state.get_item_count("bullet")
+	if reserve <= 0:
+		_log("No bullets left — buy them at the shop (2 gold each).")
+		return
+	var turns_needed := int(w.get("reload_turns", 1))
+	# Senapan (2 giliran): giliran pertama hanya menyiapkan, magasin
+	# terisi di giliran kedua. Simpan progres di player["reload_progress"].
+	var prog := int(player.get("reload_progress", 0)) + 1
+	player["reload_progress"] = prog
+	if prog < turns_needed:
+		_log("Reloading your %s... (%d/%d turns)" % [str(w["name"]), prog, turns_needed])
+		_update_hud()
+		_end_player_turn()
+		return
+	player["reload_progress"] = 0
+	var need := mag - cur
+	var take := mini(need, reserve)
+	save_state.take_item("bullet", take)
+	player["ammo"] = cur + take
+	_log("You reload your %s (%d/%d)." % [str(w["name"]), int(player["ammo"]), mag])
+	_sfx("click")
 	_update_hud()
 	board.queue_redraw()
 	_end_player_turn()
@@ -1897,6 +2006,60 @@ func _use_spirit_vision() -> void:
 # Paper Figurine are free actions.
 func _player_sequence() -> int:
 	return int(player.get("sequence", 9))
+
+
+# --- Ronde A: Human Start — helper senjata + fase ---------------------------
+# _is_human kunci pada save phase (bukan Sequence): switch Tester ke
+# "Manusia" (Sequence 10 di run Beyonder) TIDAK membuat run itu Act 0.
+func _is_human() -> bool:
+	return str(save_state.data.get("phase", "beyonder")) == "human"
+
+
+func _weapon_id() -> String:
+	var w := str(save_state.data.get("weapon", "belati_tua"))
+	if not GameData.WEAPONS.has(w):
+		return "belati_tua"
+	return w
+
+
+func _weapon() -> Dictionary:
+	return GameData.WEAPONS[_weapon_id()]
+
+
+func _weapon_dmg() -> int:
+	return int(_weapon().get("dmg", MELEE_DMG))
+
+
+func _weapon_range() -> int:
+	return int(_weapon().get("range", 1))
+
+
+func _weapon_mag() -> int:
+	return int(_weapon().get("mag", 0))
+
+
+# Delta gerakan dari senjata: Pisau Berburu +1, Kapak Perang −1.
+func _weapon_move_delta() -> int:
+	return int(_weapon().get("move_bonus", 0)) - int(_weapon().get("move_penalty", 0))
+
+
+# Jatah gerak dasar per giliran (sebelum penalti luka kaki).
+func _base_moves_allowance() -> int:
+	var a := 2 if _has_body_control() else 1
+	a += _weapon_move_delta()
+	return maxi(a, 0)
+
+
+# Label Sequence untuk judul/HUD: manusia tidak punya nomor Sequence.
+func _sequence_label(seq: int) -> String:
+	if seq == HUMAN_SEQUENCE:
+		return "Human"
+	return "S%d %s" % [seq, _sequence_name(seq)]
+
+
+# Nama meter kewarasan: Ketakutan selama fase manusia, Madness sesudahnya.
+func _sanity_word() -> String:
+	return "Fear" if _is_human() else "Madness"
 
 
 func _has_body_control() -> bool:
@@ -2842,10 +3005,22 @@ func _enemy_act(e: Dictionary) -> void:
 			_gain_madness(HIT_MADNESS)
 			_log("Damage Transfer! The fatal wound is transferred — you are left with 1 HP. (+%d Madness)" % HIT_MADNESS)
 			return
-		player["hp"] -= e["dmg"]
+		# Ronde A — Parry (Pedang Militer): 25% peluang menahan serangan
+		# melee, −2 damage dari serangan itu.
+		var incoming := int(e["dmg"])
+		var wparry: Dictionary = _weapon()
+		if float(wparry.get("parry_chance", 0.0)) > 0.0 and randf() < float(wparry["parry_chance"]):
+			incoming = maxi(incoming - int(wparry.get("parry_reduction", 0)), 0)
+			if incoming <= 0:
+				_log("Parry! You turn aside the %s's attack completely." % e["name"])
+				_fx_miss(p)
+				_sfx("miss")
+				return
+			_log("Parry! The %s's blow glances off your blade (-%d)." % [e["name"], int(wparry.get("parry_reduction", 0))])
+		player["hp"] -= incoming
 		var hit_mad := _gain_madness(HIT_MADNESS)
-		_log("%s attacks you: -%d HP. (+%d Madness)" % [e["name"], e["dmg"], hit_mad])
-		_fx_hit(p, int(e["dmg"]))
+		_log("%s attacks you: -%d HP. (+%d %s)" % [e["name"], incoming, hit_mad, _sanity_word()])
+		_fx_hit(p, incoming)
 		if board != null:
 			board.spawn_slash(p, str(e.get("type", "")))
 		_sfx("hit")
@@ -2853,7 +3028,7 @@ func _enemy_act(e: Dictionary) -> void:
 		# Fase 3: only an enemy attack that CONNECTS can wound — dodged /
 		# Figurine / Damage-Transfer hits never reach this branch.
 		if wounds_enabled:
-			var part := _roll_wound(int(e["dmg"]))
+			var part := _roll_wound(incoming)
 			if part != "":
 				_apply_wound(part)
 		return
@@ -2927,10 +3102,10 @@ func _start_player_turn() -> void:
 		if illusion_turns <= 0:
 			illusion_tile = Vector2i(-1, -1)
 			_log("The illusion fades into fog.")
-	moves_left = 2 if _has_body_control() else 1
+	moves_left = _base_moves_allowance()
 	# Fase 3: Leg L1 — Body Control +1 suppressed (max 1 tile/turn).
 	if _wound_level("leg") >= 1:
-		moves_left = 1
+		moves_left = mini(moves_left, 1)
 	# Fase 3: Leg L2 (limp) — can only move every other player turn.
 	# Wait / abilities / Flee still work on a limp turn.
 	if _wound_level("leg") >= 2:
@@ -2967,9 +3142,35 @@ func _check_end() -> bool:
 		_lose("hp")
 		return true
 	if player["madness"] >= PLAYER_MAX_MADNESS:
+		# Ronde A: manusia di Fear 100 PANIK — lari paksa dari dungeon,
+		# kontrak gagal, kembali ke desa. BUKAN game over, BUKAN losing
+		# control (itu hanya untuk Beyonder).
+		if _is_human():
+			_panic_flee()
+			return true
 		_lose("madness")
 		return true
 	return false
+
+
+# Ronde A — panik manusia: kontrak gagal (tidak ada reward, tidak masuk
+# contracts_done), loot yang sudah didapat tetap milik pemain, Fear
+# turun ke 50 setelah lari ke desa. HP apa adanya (tidak dipulihkan).
+func _panic_flee() -> void:
+	_close_move_preview()
+	phase = "over"
+	end_reason = "panic"
+	_roll_infection()
+	_sync_combat_to_state()
+	save_state.data["active_contract"] = ""
+	save_state.data["active_contract_started"] = false
+	save_state.data["suspended_dungeon"] = null
+	save_state.data["madness"] = PANIC_FEAR_RESET
+	save_state.save()
+	_log("PANIC! Fear hits 100 — you run from the dungeon!")
+	show_screen("village")
+	village_msg.text = "Panic! Fear hit 100 — you fled the dungeon. The contract failed. (Fear falls to 50 once you are safe.)"
+	_update_hud()
 
 
 # All enemies have fallen, but the dungeon does NOT end by itself: the
@@ -3155,6 +3356,8 @@ func _add_digestion(amount: int, reason: String) -> int:
 
 func _acting_principle_text(seq: int) -> String:
 	match seq:
+		10:
+			return "Human: no acting yet — your weapon is your power. Brew the Seer potion to begin."
 		9:
 			return "Seer: divine before an expedition (+20%, max 5x) / complete a dungeon (+10%)."
 		8:
@@ -3228,6 +3431,8 @@ func _ritual_done_for(seq: int) -> bool:
 
 
 func _ritual_status_text(seq: int) -> String:
+	if seq == HUMAN_SEQUENCE:
+		return "Ritual: none — humans have no ritual. Drink the Seer potion to begin."
 	if seq <= 7:
 		return "Ritual: you are already Sequence 7 (Magician) — max in Phase 1."
 	var rtype := _ritual_target_for(seq)
@@ -3286,7 +3491,12 @@ func _story_check_advance() -> void:
 	var s := _story()
 	var q := str(s.get("quest", ""))
 	var flags: Dictionary = s.get("flags", {})
-	if q == "q1" and bool(flags.get("q1_dunn", false)) \
+	# Ronde A — Q0a (Pandai Besi) -> Q0b (Ramuan Pertama) + 10 gold.
+	if q == "q0a" and bool(flags.get("q0a_blacksmith", false)):
+		s["quest"] = "q0b"
+		save_state.add_gold(10)
+		save_state.save()
+	elif q == "q1" and bool(flags.get("q1_dunn", false)) \
 			and bool(flags.get("q1_mara", false)) and bool(flags.get("q1_contract", false)):
 		s["quest"] = "q2"
 		save_state.add_gold(GameStory.QUEST_Q1_GOLD)
@@ -3308,6 +3518,11 @@ func _story_check_advance() -> void:
 func _story_talk_flag(npc_id: String) -> void:
 	var q := str(_story().get("quest", ""))
 	match npc_id:
+		# Ronde A — Q0a: bicara ke Pandai Besi = quest selesai (+10 gold
+		# di _story_check_advance), lanjut ke Q0b (Ramuan Pertama).
+		"blacksmith":
+			if q == "q0a":
+				_story_flag("q0a_blacksmith")
 		"dunn":
 			if q == "q1":
 				_story_flag("q1_dunn")
@@ -3566,7 +3781,11 @@ func _build_suspend_snapshot() -> Dictionary:
 		"turn": turn,
 		"player": {"pos": [int(player["pos"].x), int(player["pos"].y)],
 			"hp": int(player.get("hp", 0)), "sp": int(player.get("sp", 0)),
-			"madness": int(player.get("madness", 0))},
+			"madness": int(player.get("madness", 0)),
+			# Ronde A: senjata + amunisi ikut snapshot (migrasi v1 tidak
+			# punya field ini — restore backfill dari save_state).
+			"weapon": str(player.get("weapon", str(save_state.data.get("weapon", "belati_tua")))),
+			"ammo": int(player.get("ammo", int(save_state.data.get("ammo", 0))))},
 		"enemies": [],
 		"walls": [], "water": [], "torches": [],
 		"flames": [],
@@ -3638,7 +3857,11 @@ func _restore_suspend_snapshot(snap: Dictionary) -> bool:
 		"hp": int(pd.get("hp", 0)), "max_hp": int(save_state.data.get("max_hp", PLAYER_MAX_HP)),
 		"sp": int(pd.get("sp", 0)), "max_sp": int(save_state.data.get("max_sp", PLAYER_MAX_SP)),
 		"madness": int(pd.get("madness", 0)),
-		"sequence": int(save_state.data.get("sequence", 9)), "name": "Seer"}
+		"sequence": int(save_state.data.get("sequence", 9)), "name": "Seer",
+		# Ronde A: senjata + amunisi dari snapshot (snapshot lama tanpa
+		# field ini backfill dari save_state — lihat _build di atas).
+		"weapon": str(pd.get("weapon", str(save_state.data.get("weapon", "belati_tua")))),
+		"ammo": int(pd.get("ammo", int(save_state.data.get("ammo", 0))))}
 	_apply_torso_penalty()
 	enemies = []
 	for ed in snap.get("enemies", []):
@@ -3770,6 +3993,8 @@ func _abandon_suspended() -> void:
 # The NEXT Sequence's potion: potion_s8 at S9, potion_s7 at S8.
 func _next_potion_id() -> String:
 	match int(save_state.data.get("sequence", 9)):
+		10:
+			return "potion_s9"
 		9:
 			return "potion_s8"
 		8:
@@ -3789,6 +4014,17 @@ func _on_drink_button_pressed() -> void:
 	var potion_id := _next_potion_id()
 	if not save_state.has_item(potion_id, 1):
 		brew_msg.text = "You don't have %s yet — brew it in this workshop first." % str(GameData.ITEMS[potion_id]["name"])
+		return
+	# Ronde A — minum pertama sebagai manusia: TIDAK ada acting (acting
+	# baru mulai di S9, DESIGN §7.1), jadi syarat pencernaan/ritual
+	# DITIADAKAN untuk potion pertama ini. Minum langsung berhasil.
+	# (S8/S7 tidak berubah: tetap butuh pencernaan 100% + ritual.)
+	# Tester "Manusia" bukan run sungguhan — tidak bisa minum di sana.
+	if seq == HUMAN_SEQUENCE and not _is_human():
+		brew_msg.text = "Tester Human is not a real run — switch back to your Sequence to drink potions."
+		return
+	if seq == HUMAN_SEQUENCE and _is_human():
+		_drink_potion("")
 		return
 	var dig := int(save_state.data.get("digestion", 0))
 	var ritual_ok := _ritual_done_for(seq)
@@ -3826,6 +4062,10 @@ func _drink_potion(force_result: String = "") -> void:
 	var result := ""
 	if force_result != "":
 		result = force_result
+	# Ronde A: minum pertama manusia selalu berhasil (tanpa acting tidak
+	# ada jalan mencapai pencernaan 100% — lihat _on_drink_button_pressed).
+	elif seq == HUMAN_SEQUENCE and _is_human():
+		result = "success"
 	elif not ritual_ok:
 		result = "fail"
 	elif dig < 100:
@@ -3835,8 +4075,16 @@ func _drink_potion(force_result: String = "") -> void:
 	save_state.take_item(potion_id, 1)  # potion consumed — success or fail
 	if result == "success":
 		save_state.data["sequence"] = next_seq
-		var new_max_hp := int(save_state.data.get("max_hp", PLAYER_MAX_HP)) + SEQ_UP_HP
-		var new_max_sp := int(save_state.data.get("max_sp", PLAYER_MAX_SP)) + SEQ_UP_SP
+		# Ronde A: manusia -> Seer S9 bukan "+5/+2" dari 16/0, melainkan
+		# nilai Seer yang sesungguhnya: HP 16->20 (full), SP 0->10.
+		var new_max_hp := 0
+		var new_max_sp := 0
+		if seq == HUMAN_SEQUENCE:
+			new_max_hp = PLAYER_MAX_HP
+			new_max_sp = PLAYER_MAX_SP
+		else:
+			new_max_hp = int(save_state.data.get("max_hp", PLAYER_MAX_HP)) + SEQ_UP_HP
+			new_max_sp = int(save_state.data.get("max_sp", PLAYER_MAX_SP)) + SEQ_UP_SP
 		save_state.data["max_hp"] = new_max_hp
 		save_state.data["hp"] = new_max_hp
 		save_state.data["max_sp"] = new_max_sp
@@ -3850,6 +4098,19 @@ func _drink_potion(force_result: String = "") -> void:
 		var rd: Dictionary = save_state.data.get("ritual_done", {})
 		rd.erase(str(next_seq))  # the new Sequence's ritual starts from incomplete
 		save_state.data["ritual_done"] = rd
+		# Ronde A: minum S9 pertama menutup Act 0 — Q0b selesai, Act 1
+		# dimulai (quest q1). Nilai Ketakutan dibawa menjadi Madness
+		# (angka sama — satu meter, lihat GameState.save).
+		if seq == HUMAN_SEQUENCE and _is_human():
+			save_state.data["phase"] = "beyonder"
+			save_state.data["human_done"] = true
+			var st0: Dictionary = save_state.data.get("story", {})
+			st0["act"] = 1
+			st0["quest"] = "q1"
+			var fl0: Dictionary = st0.get("flags", {})
+			fl0["q0b_done"] = true
+			st0["flags"] = fl0
+			save_state.data["story"] = st0
 		save_state.save()
 		_refresh_brew()
 		_log("SEQUENCE UP! You are now %s (Sequence %d)." % [_sequence_name(next_seq), next_seq])
@@ -3859,7 +4120,9 @@ func _drink_potion(force_result: String = "") -> void:
 			_show_lose_control("The potion worked — you are now %s — but Madness hit 100 at the same moment." % _sequence_name(next_seq))
 			return
 		var abilities_text := ""
-		if next_seq == 8:
+		if next_seq == 9:
+			abilities_text = "New abilities: Spirit Vision, Divination, Danger Intuition. Act 0 complete — you are a Seer now, and the old contracts are open."
+		elif next_seq == 8:
 			abilities_text = "New ability: Paper Dagger (throw a paper dagger, 2 SP, needs 1 paper)."
 		elif next_seq == 7:
 			abilities_text = "New spells: Air Bullet, Damage Transfer, Flaming Jump, Paper Figurine, Flame Controlling, Illusion."
@@ -4145,6 +4408,8 @@ func _update_fullscreen_buttons() -> void:
 # --- Helper teks -----------------------------------------------------------
 func _sequence_name(seq: int) -> String:
 	match seq:
+		10:
+			return "Human"
 		9:
 			return "Seer"
 		8:
@@ -4206,14 +4471,43 @@ func _update_hud() -> void:
 	# icon + fill colour say which resource it is (tier name lives in
 	# mad_tier_label under the bars now, not inside the Madness number).
 	hp_label.text = "%d/%d" % [maxi(hp, 0), max_hp]
-	sp_bar.value = 100.0 * sp / max_sp
-	sp_label.text = "%d/%d" % [sp, max_sp]
+	# Ronde A: manusia tidak punya SP (max 0) — bar 0, bukan bagi-nol.
+	sp_bar.value = 0.0 if max_sp <= 0 else 100.0 * sp / max_sp
+	sp_label.text = "—" if max_sp <= 0 else "%d/%d" % [sp, max_sp]
 	mad_bar.value = 100.0 * mad / PLAYER_MAX_MADNESS
 	mad_label.text = "%d/%d" % [mad, PLAYER_MAX_MADNESS]
+	# Ronde A: meter Ketakutan — bar biru gelap + label FEAR selama fase
+	# manusia (meter yang sama dengan Madness, nama berbeda). Stylebox
+	# hanya diganti saat fasenya berubah (bukan tiap refresh).
+	var want_fear := _is_human()
+	if want_fear != _mad_bar_is_fear:
+		_mad_bar_is_fear = want_fear
+		UITheme.style_bar(mad_bar, UITheme.FEAR if want_fear else UITheme.MADNESS)
 	if mad_tier_label != null:
 		var tier_descs := ["no effect", "hallucinations appear", "whispers scramble actions",
 			"thick fog · abilities +5 Madness", "losing control"]
-		mad_tier_label.text = "%s — %s" % [_madness_tier_name(mad), tier_descs[_madness_tier_index(mad)]]
+		var tier_word := "FEAR" if want_fear else "MADNESS"
+		var tier_desc: String = "panic — you flee the dungeon" if want_fear and _madness_tier_index(mad) == 4 else tier_descs[_madness_tier_index(mad)]
+		mad_tier_label.text = "%s %s — %s" % [tier_word, _madness_tier_name(mad), tier_desc]
+	# Ronde A: slot senjata di bawah bar vital.
+	if weapon_label != null:
+		var w: Dictionary = _weapon()
+		var wtxt := "⚔ %s · %d dmg · Rng %d" % [str(w["name"]), int(w["dmg"]), int(w["range"])]
+		if int(w.get("mag", 0)) > 0:
+			wtxt += " · Ammo %d/%d" % [int(player.get("ammo", 0)), int(w["mag"])]
+		weapon_label.text = wtxt
+	if reload_button != null:
+		var w2: Dictionary = _weapon()
+		reload_button.visible = int(w2.get("mag", 0)) > 0
+		reload_button.disabled = phase != "player" \
+			or int(player.get("ammo", 0)) >= int(w2.get("mag", 0)) \
+			or save_state.get_item_count("bullet") <= 0
+		if int(player.get("ammo", 0)) >= int(w2.get("mag", 0)):
+			reload_button.text = "Loaded"
+		elif save_state.get_item_count("bullet") <= 0:
+			reload_button.text = "No Bullets"
+		else:
+			reload_button.text = "Reload"
 	# Right-column hint: while the movement preview is open it shows the
 	# preview instruction instead of the default move/attack hint.
 	if hint_label != null:
@@ -4221,6 +4515,9 @@ func _update_hud() -> void:
 			hint_label.text = "Move preview: tap a highlighted tile (up to %d tile%s)." % [
 				maxi(moves_left, 1), "s" if moves_left > 1 else ""]
 			hint_label.add_theme_color_override("font_color", UITheme.GOLD)
+		elif _weapon_range() > 1:
+			hint_label.text = "Tap an adjacent tile to move, tap an enemy within range %d to shoot." % _weapon_range()
+			hint_label.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 		else:
 			hint_label.text = "Tap an adjacent tile to move, tap an enemy to attack."
 			hint_label.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
@@ -4380,6 +4677,14 @@ func _update_passive_labels() -> void:
 		return
 	var seq := _player_sequence()
 	var passives: Array[String] = []
+	# Ronde A: manusia tidak punya passive Beyonder.
+	if seq == HUMAN_SEQUENCE:
+		passive_label.text = "Passive — Human: no abilities yet. Your weapon is your power — brew the Seer potion to begin."
+		if intent_label != null:
+			intent_label.text = ""
+		if targeting_label != null:
+			targeting_label.text = "WEAPON"
+		return
 	passives.append("Danger Intuition: enemies about to attack are marked with a red ring.")
 	if seq <= 8:
 		passives.append("Body Control: 2 moves/turn, +25% dodge.")
@@ -4571,6 +4876,7 @@ func _build_hud() -> void:
 	add_child(hud)
 	_build_dungeon_hud()
 	_build_title_screen()
+	_build_creation_screen()  # Ronde A: character creation (pilih senjata).
 	_build_village_screen()
 	_build_shop_screen()
 	_build_contracts_screen()
@@ -4792,13 +5098,14 @@ func _build_admin_panel() -> void:
 	vbox.add_child(admin_current_label)
 	admin_original_label = _make_label("", 14, UITheme.TEXT_MUTED, true)
 	vbox.add_child(admin_original_label)
-	for seq in [9, 8, 7]:
-		var b := _make_big_button("Switch to S%d %s" % [seq, _sequence_name(seq)])
+	for seq in [10, 9, 8, 7]:
+		var label := "Switch to Human" if seq == HUMAN_SEQUENCE else "Switch to S%d %s" % [seq, _sequence_name(seq)]
+		var b := _make_big_button(label)
 		b.pressed.connect(_admin_switch_sequence.bind(seq))
 		vbox.add_child(b)
 		admin_seq_buttons[seq] = b
 	vbox.add_child(_make_label(
-		"What a switch sets: Sequence, Max HP/SP (S9 20/10 · S8 25/12 · S7 30/14), HP/SP refilled to full, Digestion 0%, Divination count 0. Unchanged: Madness, gold, items, characteristics, ritual progress, wounds, story/quests. In a dungeon the live run updates too (hotbar, portrait, moves left). Enemies already spawned keep their type — new expeditions scale to the new Sequence.",
+		"What a switch sets: Sequence, Max HP/SP (Human 16/0 · S9 20/10 · S8 25/12 · S7 30/14), HP/SP refilled to full, Digestion 0%, Divination count 0. Unchanged: Madness, gold, items, characteristics, ritual progress, wounds, story/quests. In a dungeon the live run updates too (hotbar, portrait, moves left). Enemies already spawned keep their type — new expeditions scale to the new Sequence.",
 		14, UITheme.TEXT_MUTED))
 	admin_suspend_label = _make_label("", 14, UITheme.GOLD, true)
 	vbox.add_child(admin_suspend_label)
@@ -4840,10 +5147,9 @@ func _refresh_admin_panel() -> void:
 	if not has_run:
 		admin_current_label.text = "Current: no run loaded — START a new run or CONTINUE first."
 	else:
-		admin_current_label.text = "Current: S%d %s" % [seq, _sequence_name(seq)]
+		admin_current_label.text = "Current: %s" % _sequence_label(seq)
 	if _tester_active():
-		admin_original_label.text = "Original Sequence (before testing): S%d %s — switch back here to end tester mode." % [
-			orig, _sequence_name(orig)]
+		admin_original_label.text = "Original Sequence (before testing): %s — switch back here to end tester mode." % _sequence_label(orig)
 	else:
 		admin_original_label.text = "Original Sequence: — (not testing yet)"
 	for k in admin_seq_buttons.keys():
@@ -4885,16 +5191,16 @@ func _set_sefirah_msg(t: String) -> void:
 # Jatah gerak Sequence baru (rumus yang sama dengan _start_player_turn,
 # tanpa toggle limp — switch tidak memajukan giliran).
 func _admin_moves_allowance() -> int:
-	var a := 2 if _has_body_control() else 1
+	var a := _base_moves_allowance()
 	if _wound_level("leg") >= 1:
-		a = 1
+		a = mini(a, 1)
 	if _wound_level("leg") >= 2 and limp_skip:
 		a = 0
 	return a
 
 
 func _admin_switch_sequence(target: int) -> void:
-	if target < 7 or target > 9:
+	if target < 7 or target > 10:
 		return
 	if save_state.data.is_empty():
 		if admin_msg != null:
@@ -4923,8 +5229,15 @@ func _admin_switch_sequence(target: int) -> void:
 		save_state.data["tester_original_sequence"] = cur
 	save_state.data["tester_active"] = true
 	# Max HP/SP mengikuti rumus Sequence-up sungguhan dari S9 (20/10).
-	var new_max_hp := PLAYER_MAX_HP + (9 - target) * SEQ_UP_HP
-	var new_max_sp := PLAYER_MAX_SP + (9 - target) * SEQ_UP_SP
+	# Ronde A: Manusia = 16/0 (bukan rumus — manusia di luar tangga).
+	var new_max_hp := 0
+	var new_max_sp := 0
+	if target == HUMAN_SEQUENCE:
+		new_max_hp = HUMAN_MAX_HP
+		new_max_sp = HUMAN_MAX_SP
+	else:
+		new_max_hp = PLAYER_MAX_HP + (9 - target) * SEQ_UP_HP
+		new_max_sp = PLAYER_MAX_SP + (9 - target) * SEQ_UP_SP
 	save_state.data["sequence"] = target
 	save_state.data["max_hp"] = new_max_hp
 	save_state.data["hp"] = new_max_hp
@@ -4946,15 +5259,14 @@ func _admin_switch_sequence(target: int) -> void:
 		_rebuild_ability_buttons()  # hotbar + portrait mengikuti Sequence baru
 		_update_hud()
 		board.queue_redraw()
-		_log("TESTER: Sequence switched to %s (S%d). HP/SP refilled, moves x%d." % [
-			_sequence_name(target), target, moves_left])
+		_log("TESTER: Sequence switched to %s. HP/SP refilled, moves x%d." % [
+			_sequence_label(target), moves_left])
 	_refresh_admin_panel()
 	_update_tester_badges()
 	if screen == "village":
 		_refresh_village()
 	_sfx("sequence_up")
-	_set_admin_msg("Switched to %s (Sequence %d). HP/SP full, Digestion 0%%. Switch back anytime." % [
-		_sequence_name(target), target])
+	_set_admin_msg("Switched to %s. HP/SP full, Digestion 0%%. Switch back anytime." % _sequence_label(target))
 
 
 func _admin_end_tester_mode() -> void:
@@ -4975,7 +5287,7 @@ func _admin_end_tester_mode() -> void:
 	if screen == "village":
 		_refresh_village()
 	if admin_msg != null:
-		_set_admin_msg("Tester mode off. Back to your real run — S%d %s." % [cur, _sequence_name(cur)])
+		_set_admin_msg("Tester mode off. Back to your real run — %s." % _sequence_label(cur))
 
 
 # Badge "TESTER" di semua tempat yang terlihat: tombol TESTER di title +
@@ -4992,9 +5304,9 @@ func _update_tester_badges() -> void:
 	if tester_badge_label != null:
 		tester_badge_label.visible = active
 		if active:
-			tester_badge_label.text = "◆ TESTER — S%d %s" % [seq, _sequence_name(seq)]
+			tester_badge_label.text = "◆ TESTER — %s" % _sequence_label(seq)
 	if village_seq_label != null and screen == "village":
-		village_seq_label.text = "S%d %s" % [seq, _sequence_name(seq)] + (" · TESTER" if active else "")
+		village_seq_label.text = _sequence_label(seq) + (" · TESTER" if active else "")
 
 
 # --- Fase 3: NPC dialogue panel (§5 desain) ---------------------------------
@@ -5348,6 +5660,11 @@ func _build_dungeon_hud() -> void:
 	mad_tier_label = _make_label("", 13, UITheme.TEXT_MUTED)
 	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	vitals_box.add_child(mad_tier_label)
+	# Ronde A: slot senjata di bawah bar vital (nama + dmg + jangkauan +
+	# amunisi) — selalu terlihat, supaya senjata permanen terbaca.
+	weapon_label = _make_label("", 13, UITheme.GOLD)
+	weapon_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	vitals_box.add_child(weapon_label)
 	# Mode Admin/Tester (ronde ini): penanda kecil yang terlihat selama
 	# mode tes aktif — supaya run tes tidak tertukar dengan run asli.
 	# Hanya visible bila tester_active (lihat _update_tester_badges).
@@ -5408,6 +5725,15 @@ func _build_dungeon_hud() -> void:
 	leave_button.pressed.connect(_leave_dungeon)
 	leave_button.visible = false
 	act_row1.add_child(leave_button)
+	# Ronde A: Reload — isi ulang magasin (1 giliran; senapan 2).
+	# Hanya terlihat bila senjata memakai amunisi; labelnya mengikuti
+	# state (Loaded / No Bullets / Reload) di _update_hud.
+	reload_button = _make_button("Reload", 14)
+	reload_button.custom_minimum_size = Vector2(0, 56)
+	reload_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reload_button.pressed.connect(_reload_weapon)
+	reload_button.visible = false
+	act_row1.add_child(reload_button)
 	var act_row2 := HBoxContainer.new()
 	act_row2.add_theme_constant_override("separation", 8)
 	actions_box.add_child(act_row2)
@@ -5451,7 +5777,11 @@ func _rebuild_ability_buttons() -> void:
 	ability_buttons.clear()
 	ability_name_labels.clear()
 	ability_cost_labels.clear()
-	_add_ability_icon("spirit_vision")
+	# Ronde A: manusia tidak punya ability — hotbar kosong (bukan Spirit
+	# Vision). _update_ability_buttons / _update_passive_labels aman
+	# dengan ability_buttons kosong.
+	if _player_sequence() <= 9:
+		_add_ability_icon("spirit_vision")
 	var order := ["paper_dagger", "air_bullet", "damage_transfer", "flaming_jump",
 		"paper_figurine_substitute", "flame_controlling", "illusion"]
 	for id in order:
@@ -5538,7 +5868,9 @@ func _update_portrait() -> void:
 		return
 	var seq := _player_sequence()
 	var path := "res://sprites/player/seer_idle.png"
-	if seq == 8:
+	if seq == HUMAN_SEQUENCE:
+		path = "res://sprites/player/human_idle.png"
+	elif seq == 8:
 		path = "res://sprites/player/clown_idle.png"
 	elif seq <= 7:
 		path = "res://sprites/player/magician_idle.png"
@@ -5730,6 +6062,10 @@ func _build_village_screen() -> void:
 	story_label = _make_label("", 15, UITheme.GOLD)
 	stats_box.add_child(story_label)
 
+	# Ronde A: senjata yang dipakai (teks diisi _refresh_village).
+	village_weapon_label = _make_label("", 15, UITheme.GOLD)
+	stats_box.add_child(village_weapon_label)
+
 	# Tugas 2: desa sebagai PAPAN VISUAL (ala papan catur / Darkest Dungeon
 	# Hamlet) — semua fungsi desa adalah objek di atas papan, di-tap
 	# langsung. Tidak ada lagi daftar tombol di samping.
@@ -5838,6 +6174,9 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		{"id": "dunn", "name": "Dunn", "tile": Vector2i(4, 2), "span": 1, "icon": "res://sprites/npc/dunn.png"},
 		{"id": "lena", "name": "Lena", "tile": Vector2i(6, 2), "span": 1, "icon": "res://sprites/npc/lena.png"},
 		{"id": "bram", "name": "Bram", "tile": Vector2i(7, 2), "span": 1, "icon": "res://sprites/npc/bram.png"},
+		# Ronde A: Pandai Besi (Q0a) — baris jalan, di samping gerbang
+		# Depart; tile berdiri (3,3) = tile awal pemain (jalan kosong).
+		{"id": "blacksmith", "name": "Blacksmith", "tile": Vector2i(4, 3), "span": 2, "icon": "res://sprites/npc/blacksmith.png"},
 		{"id": "depart", "name": "Depart: Dungeon", "tile": Vector2i(6, 3), "span": 2, "icon": "res://sprites/village/gate.png", "primary": true},
 	]
 	# Glow seleksi dibuat dulu (di atas latar, di bawah semua tombol).
@@ -5955,7 +6294,9 @@ func _village_set_target_glow(oid: String) -> void:
 func _village_player_sprite(walking: bool) -> Texture2D:
 	var seq := int(save_state.data.get("sequence", 9)) if save_state != null else 9
 	var base := "seer"
-	if seq == 8:
+	if seq == HUMAN_SEQUENCE:
+		base = "human"
+	elif seq == 8:
 		base = "clown"
 	elif seq <= 7:
 		base = "magician"
@@ -6242,6 +6583,8 @@ func _village_run_action(oid: String) -> void:
 			_on_start_dungeon()
 		"mara", "thom", "dunn":
 			_show_dialogue(oid)
+		"blacksmith":
+			_show_dialogue("blacksmith")
 		"lena":
 			_show_anchor_talk("adik")
 		"bram":
@@ -6623,7 +6966,36 @@ func _on_new_game() -> void:
 			var _prev_story: Dictionary = _prev.data.get("story", {})
 			if not _prev_story.is_empty():
 				prev_endings = (_prev_story.get("endings_seen", []) as Array).duplicate()
-	save_state.new_game()
+	# Ronde A: run baru mulai dari character creation (pilih senjata).
+	# Autotest tidak bisa menunggu pilihan — langsung mulai manusia
+	# dengan Revolver (pilihan default creation).
+	_new_game_pending = {
+		"pending_char": pending_char,
+		"prev_runs_lost": prev_runs_lost,
+		"was_muted": was_muted,
+		"was_music_vol": was_music_vol,
+		"was_sfx_vol": was_sfx_vol,
+		"prev_endings": prev_endings,
+	}
+	if autotest_mode != "" or fast:
+		_begin_human_run("revolver")
+		return
+	creation_weapon = "revolver"
+	_refresh_creation_screen()
+	show_screen("creation")
+
+
+# Ronde A — mulai run manusia dengan senjata pilihan creation. Nilai
+# warisan/mute/endings (dibaca _on_new_game) diterapkan di sini.
+func _begin_human_run(weapon_id: String) -> void:
+	var pending: Dictionary = _new_game_pending
+	var pending_char := str(pending.get("pending_char", ""))
+	var prev_runs_lost := int(pending.get("prev_runs_lost", 0))
+	var was_muted := bool(pending.get("was_muted", false))
+	var was_music_vol := float(pending.get("was_music_vol", 1.0))
+	var was_sfx_vol := float(pending.get("was_sfx_vol", 1.0))
+	var prev_endings: Array = pending.get("prev_endings", [])
+	save_state.new_game_human(weapon_id)
 	save_state.data["muted"] = was_muted
 	save_state.data["music_volume"] = was_music_vol
 	save_state.data["sfx_volume"] = was_sfx_vol
@@ -6657,7 +7029,70 @@ func _on_new_game() -> void:
 		village_msg.text = inherit_msg
 	else:
 		# Fase 4 (§1.1): nudge story sekali di kunjungan pertama run baru.
-		village_msg.text = "Sergeant Dunn is looking for you."
+		village_msg.text = "Sergeant Dunn is looking for you — and the Blacksmith has your first weapon to claim."
+
+
+# Ronde A — layar character creation: pilih 1 dari 3 senjata permanen.
+func _build_creation_screen() -> void:
+	var v := _new_screen("creation")
+	v.add_child(_make_title_label("A NEW RUN BEGINS", 30, UITheme.PARCHMENT, true))
+	v.add_child(_make_label("Tingen, Kingdom of Loen, 1349. You are Raka Wijaya — not a Beyonder yet. Just a man with a weapon, and a fog that does not care.",
+		16, UITheme.TEXT_MUTED, true))
+	v.add_child(UITheme.make_divider())
+	v.add_child(_make_label("CHOOSE YOUR FIRST WEAPON — permanent. It never breaks, never leaves you when you fall, and can be swapped in the village.",
+		16, UITheme.GOLD, true))
+	for wid in ["revolver", "hunting_knife", "military_sword"]:
+		var wp: Dictionary = GameData.WEAPONS[wid]
+		var card := UITheme.make_card()
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 4)
+		card.add_child(box)
+		var b := _make_big_button(str(wp["name"]))
+		# Ronde A: ikon senjata di kartu creation (sprite 32x32).
+		var wicon: Texture2D = BoardView.load_sprite(str(wp.get("icon", "")), Vector2i(32, 32))
+		if wicon != null:
+			b.icon = wicon
+		b.pressed.connect(_on_creation_pick.bind(wid))
+		box.add_child(b)
+		creation_buttons[wid] = b
+		var stats := "Damage %d  ·  Range %d" % [int(wp["dmg"]), int(wp["range"])]
+		if int(wp.get("mag", 0)) > 0:
+			stats += "  ·  Mag %d, reload 1 turn, LOUD (draws foes 3 tiles)" % int(wp["mag"])
+		if int(wp.get("move_bonus", 0)) > 0:
+			stats += "  ·  +%d move, silent" % int(wp["move_bonus"])
+		if float(wp.get("parry_chance", 0.0)) > 0.0:
+			stats += "  ·  Parry 25% (−2 damage)"
+		box.add_child(_make_label(stats, 15, UITheme.PARCHMENT))
+		box.add_child(_make_label(str(wp["desc"]), 14, UITheme.TEXT_MUTED))
+		v.add_child(card)
+	creation_desc = _make_label("", 15, UITheme.GOLD, true)
+	v.add_child(creation_desc)
+	creation_start_button = _make_primary_button("BEGIN AS A HUMAN")
+	creation_start_button.pressed.connect(_on_creation_start)
+	v.add_child(creation_start_button)
+	var back := _make_big_button("Back to Title")
+	back.pressed.connect(func() -> void: show_screen("title"))
+	v.add_child(back)
+
+
+func _refresh_creation_screen() -> void:
+	for wid in creation_buttons.keys():
+		var b: Button = creation_buttons[wid]
+		UITheme.apply_button(b, wid == creation_weapon)
+	var wp: Dictionary = GameData.WEAPONS[creation_weapon]
+	creation_desc.text = "Chosen: %s — %s" % [str(wp["name"]), str(wp["desc"])]
+	creation_start_button.text = "BEGIN AS A HUMAN — %s" % str(wp["name"]).to_upper()
+
+
+func _on_creation_pick(weapon_id: String) -> void:
+	_sfx("click")
+	creation_weapon = weapon_id
+	_refresh_creation_screen()
+
+
+func _on_creation_start() -> void:
+	_sfx("click")
+	_begin_human_run(creation_weapon)
 
 
 func _on_continue() -> void:
@@ -6701,18 +7136,26 @@ func _refresh_village() -> void:
 	# Icon chips — every fact from the old 9-line paragraph, none dropped.
 	village_gold_label.text = "%d" % int(d.get("gold", 0))
 	village_hp_label.text = "%d/%d" % [int(d.get("hp", 0)), _effective_max_hp(int(d.get("max_hp", PLAYER_MAX_HP)))]
-	village_sp_label.text = "%d/%d" % [int(d.get("sp", 0)), int(d.get("max_sp", PLAYER_MAX_SP))]
-	village_madness_label.text = "%d/100 · %s (safe %d)" % [
-		int(d.get("madness", 0)), _madness_tier_name(int(d.get("madness", 0))),
-		_safe_madness_limit()]
+	# Ronde A: manusia tidak punya SP — chip menampilkan "—".
+	village_sp_label.text = "—" if int(d.get("max_sp", PLAYER_MAX_SP)) <= 0 else "%d/%d" % [int(d.get("sp", 0)), int(d.get("max_sp", PLAYER_MAX_SP))]
+	# Ronde A: meter Ketakutan selama fase manusia.
+	if _is_human():
+		village_madness_label.text = "Fear %d/100 · %s" % [
+			int(d.get("madness", 0)), _madness_tier_name(int(d.get("madness", 0)))]
+	else:
+		village_madness_label.text = "%d/100 · %s (safe %d)" % [
+			int(d.get("madness", 0)), _madness_tier_name(int(d.get("madness", 0))),
+			_safe_madness_limit()]
 	var seq_sprite := "seer"
-	if seq == 8:
+	if seq == HUMAN_SEQUENCE:
+		seq_sprite = "human"
+	elif seq == 8:
 		seq_sprite = "clown"
 	elif seq <= 7:
 		seq_sprite = "magician"
 	village_seq_icon.texture = BoardView.load_sprite(
 		"res://sprites/player/%s_idle.png" % seq_sprite, BoardView.CHAR_SIZE)
-	village_seq_label.text = "S%d %s" % [seq, _sequence_name(seq)]
+	village_seq_label.text = _sequence_label(seq)
 	village_contract_label.text = cname
 	village_digestion_label.text = "%d%%" % int(d.get("digestion", 0))
 	village_anchor_label.text = _anchor_status_text()
@@ -6729,6 +7172,16 @@ func _refresh_village() -> void:
 	# Fase 4 (§1.1): Story line — objective quest saat ini.
 	if story_label != null:
 		story_label.text = GameStory.objective_line(_story())
+
+	# Ronde A: senjata yang dipakai, di bawah Story line.
+	if village_weapon_label != null:
+		var vw: Dictionary = _weapon()
+		var vwtxt := "Weapon: %s · %d dmg · Range %d" % [str(vw["name"]), int(vw["dmg"]), int(vw["range"])]
+		if int(vw.get("mag", 0)) > 0:
+			vwtxt += " · Ammo %d/%d (Bullets in pack: %d)" % [
+				int(save_state.data.get("ammo", 0)), int(vw["mag"]),
+				save_state.get_item_count("bullet")]
+		village_weapon_label.text = vwtxt
 	# Fase 3: village item buttons show counts + disabled state.
 	if village_bandage_button != null:
 		var nb := save_state.get_item_count("bandage")
@@ -6828,6 +7281,66 @@ func _refresh_shop() -> void:
 	for c in shop_rows.get_children():
 		shop_rows.remove_child(c)
 		c.queue_free()
+	# Ronde A — WEAPONS: senjata permanen (ganti di desa; yang dimiliki
+	# tersimpan). Senjata toko baru: Fine Revolver, Silver Knife, Long
+	# Rifle, War Axe. Senjata lama dijual setengah harga.
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	var cur_w := _weapon_id()
+	var whead := _make_label("WEAPONS — permanent. Switch anytime in the village; owned weapons are kept.", 16, UITheme.GOLD, true)
+	shop_rows.add_child(whead)
+	for wid in GameData.WEAPONS.keys():
+		var wp: Dictionary = GameData.WEAPONS[wid]
+		var is_owned := owned_w.has(wid)
+		var is_cur: bool = wid == cur_w
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var nm := _make_label(str(wp["name"]) + ("  ★ EQUIPPED" if is_cur else ""), 16)
+		info.add_child(nm)
+		var stats := "Damage %d  ·  Range %d" % [int(wp["dmg"]), int(wp["range"])]
+		if int(wp.get("mag", 0)) > 0:
+			stats += "  ·  Mag %d, reload %d turn%s" % [int(wp["mag"]), int(wp.get("reload_turns", 1)), "s" if int(wp.get("reload_turns", 1)) > 1 else ""]
+		if int(wp.get("move_bonus", 0)) > 0:
+			stats += "  ·  +%d move" % int(wp["move_bonus"])
+		if int(wp.get("move_penalty", 0)) > 0:
+			stats += "  ·  −%d move (heavy)" % int(wp["move_penalty"])
+		if float(wp.get("parry_chance", 0.0)) > 0.0:
+			stats += "  ·  Parry %d%% (−%d)" % [int(float(wp["parry_chance"]) * 100.0), int(wp.get("parry_reduction", 0))]
+		if int(wp.get("silver_vs_spirit", 0)) > 0:
+			stats += "  ·  +%d vs Spirits" % int(wp["silver_vs_spirit"])
+		if int(wp.get("noise_radius", 0)) > 0:
+			stats += "  ·  LOUD (draws foes %d tiles)" % int(wp["noise_radius"])
+		info.add_child(_make_label(stats, 14, UITheme.TEXT_MUTED))
+		info.add_child(_make_label(str(wp["desc"]), 14, UITheme.TEXT_MUTED))
+		row.add_child(info)
+		if is_cur:
+			var eq := _make_button("IN USE", 16)
+			eq.custom_minimum_size = Vector2(84, 48)
+			eq.disabled = true
+			row.add_child(eq)
+		elif is_owned:
+			var equip_b := _make_button("EQUIP", 16)
+			equip_b.custom_minimum_size = Vector2(84, 48)
+			equip_b.pressed.connect(_equip_weapon.bind(wid))
+			row.add_child(equip_b)
+			var sellw_b := _make_button("SELL %d" % int(wp["sell"]), 16)
+			sellw_b.custom_minimum_size = Vector2(84, 48)
+			sellw_b.pressed.connect(_sell_weapon.bind(wid))
+			row.add_child(sellw_b)
+		elif int(wp["buy"]) > 0:
+			var buyw_b := _make_button("BUY %d" % int(wp["buy"]), 16)
+			buyw_b.custom_minimum_size = Vector2(84, 48)
+			buyw_b.pressed.connect(_buy_weapon.bind(wid))
+			row.add_child(buyw_b)
+		else:
+			var na := _make_label("Starter weapon", 14, UITheme.TEXT_MUTED)
+			row.add_child(na)
+		var card := UITheme.make_card()
+		card.add_child(row)
+		shop_rows.add_child(card)
+	shop_rows.add_child(UITheme.make_divider())
+	shop_rows.add_child(_make_label("ITEMS", 16, UITheme.GOLD, true))
 	for id in GameData.ITEMS.keys():
 		var it: Dictionary = GameData.ITEMS[id]
 		if int(it["buy"]) <= 0:
@@ -6838,8 +7351,11 @@ func _refresh_shop() -> void:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var nm := _make_label(str(it["name"]), 16)
 		info.add_child(nm)
+		# Ronde A: karakteristik (Seer, 150 gold — pasar gelap) dihitung
+		# dari data["characteristics"], bukan inventory.
+		var owned_n := _ingredient_count(id) if str(id).begins_with("characteristic_") else save_state.get_item_count(id)
 		var pr := _make_label("Buy %d  ·  Sell %d  ·  Owned %d" % [
-			int(it["buy"]), int(it["sell"]), save_state.get_item_count(id)],
+			int(it["buy"]), int(it["sell"]), owned_n],
 			14, UITheme.TEXT_MUTED)
 		info.add_child(pr)
 		row.add_child(info)
@@ -6857,6 +7373,70 @@ func _refresh_shop() -> void:
 		shop_rows.add_child(card)
 
 
+# Ronde A — beli senjata toko (masuk weapons_owned, belum tentu dipakai).
+func _buy_weapon(weapon_id: String) -> void:
+	_sfx("click")
+	var wp: Dictionary = GameData.WEAPONS[weapon_id]
+	var price: int = int(wp["buy"])
+	if price <= 0:
+		shop_msg.text = "%s is not for sale." % str(wp["name"])
+		return
+	if int(save_state.data.get("gold", 0)) < price:
+		shop_msg.text = "Not enough gold to buy %s (%d gold)." % [str(wp["name"]), price]
+		return
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	if owned_w.has(weapon_id):
+		shop_msg.text = "You already own %s." % str(wp["name"])
+		return
+	save_state.add_gold(-price)
+	owned_w.append(weapon_id)
+	save_state.data["weapons_owned"] = owned_w
+	save_state.save()
+	_refresh_shop()
+	shop_msg.text = "Bought %s (%d gold). Equip it to use it." % [str(wp["name"]), price]
+
+
+# Ronde A — pakai senjata yang dimiliki. Senjata api terisi penuh dari
+# peluru di tas (gratis di desa); melee tidak pakai amunisi.
+func _equip_weapon(weapon_id: String) -> void:
+	_sfx("click")
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	if not owned_w.has(weapon_id):
+		shop_msg.text = "You don't own that weapon."
+		return
+	var wp: Dictionary = GameData.WEAPONS[weapon_id]
+	save_state.data["weapon"] = weapon_id
+	var mag := int(wp.get("mag", 0))
+	if mag > 0:
+		var take := mini(mag, save_state.get_item_count("bullet"))
+		save_state.take_item("bullet", take)
+		save_state.data["ammo"] = take
+	else:
+		save_state.data["ammo"] = 0
+	save_state.save()
+	_refresh_shop()
+	shop_msg.text = "Equipped %s." % str(wp["name"])
+
+
+# Ronde A — jual senjata yang dimiliki (setengah harga beli).
+func _sell_weapon(weapon_id: String) -> void:
+	_sfx("click")
+	if weapon_id == _weapon_id():
+		shop_msg.text = "Unequip %s first — you cannot sell the weapon in your hand." % str(GameData.WEAPONS[weapon_id]["name"])
+		return
+	var owned_w: Array = save_state.data.get("weapons_owned", [])
+	if not owned_w.has(weapon_id):
+		shop_msg.text = "You don't own that weapon."
+		return
+	var wp: Dictionary = GameData.WEAPONS[weapon_id]
+	owned_w.erase(weapon_id)
+	save_state.data["weapons_owned"] = owned_w
+	save_state.add_gold(int(wp["sell"]))
+	save_state.save()
+	_refresh_shop()
+	shop_msg.text = "Sold %s (+%d gold)." % [str(wp["name"]), int(wp["sell"])]
+
+
 func _buy_item(item_id: String) -> void:
 	_sfx("click")
 	var it: Dictionary = GameData.ITEMS[item_id]
@@ -6865,7 +7445,14 @@ func _buy_item(item_id: String) -> void:
 		shop_msg.text = "Not enough gold to buy %s (%d gold)." % [str(it["name"]), price]
 		return
 	save_state.add_gold(-price)
-	save_state.add_item(item_id, 1)
+	# Ronde A: karakteristik dibeli ke data["characteristics"] (tempat
+	# _ingredient_count membacanya) — bukan inventory.
+	if str(item_id).begins_with("characteristic_"):
+		var ch: Dictionary = save_state.data.get("characteristics", {})
+		ch[item_id] = int(ch.get(item_id, 0)) + 1
+		save_state.data["characteristics"] = ch
+	else:
+		save_state.add_item(item_id, 1)
 	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_shop()
 	shop_msg.text = "Bought %s (%d gold)." % [str(it["name"]), price]
@@ -6874,6 +7461,21 @@ func _buy_item(item_id: String) -> void:
 func _sell_item(item_id: String) -> void:
 	_sfx("click")
 	var it: Dictionary = GameData.ITEMS[item_id]
+	# Ronde A: karakteristik dijual dari data["characteristics"].
+	if str(item_id).begins_with("characteristic_"):
+		var ch: Dictionary = save_state.data.get("characteristics", {})
+		if int(ch.get(item_id, 0)) < 1:
+			shop_msg.text = "You don't have %s to sell." % str(it["name"])
+			return
+		ch[item_id] = int(ch.get(item_id, 0)) - 1
+		if int(ch[item_id]) <= 0:
+			ch.erase(item_id)
+		save_state.data["characteristics"] = ch
+		save_state.add_gold(int(it["sell"]))
+		save_state.save()
+		_refresh_shop()
+		shop_msg.text = "Sold %s (+%d gold)." % [str(it["name"]), int(it["sell"])]
+		return
 	if not save_state.has_item(item_id, 1):
 		shop_msg.text = "You don't have %s to sell." % str(it["name"])
 		return
@@ -6978,9 +7580,12 @@ func _refresh_contracts() -> void:
 		card_reward.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		info.add_child(card_reward)
 		var gate_seq := _contract_gate_seq(id)
+		var lock_reason := _contract_locked_reason(id)
 		var card_status: Label
 		if id == active:
 			card_status = _make_label("ACTIVE ✓ — tap for details", 14, UITheme.GOLD)
+		elif lock_reason != "":
+			card_status = _make_label("Locked — tap for details", 14, UITheme.BLOOD_TEXT)
 		elif gate_seq > 0 and seq > gate_seq:
 			card_status = _make_label("Requires Sequence %d (%s) — tap for details" % [
 				gate_seq, _sequence_name(gate_seq)], 14, UITheme.BLOOD_TEXT)
@@ -7019,6 +7624,19 @@ func _contract_gate_seq(contract_id: String) -> int:
 	return 0
 
 
+# Ronde A — alasan kontrak TERKUNCI untuk pemain manusia / belum terbuka
+# ("" = bisa diambil). Dipakai kartu, popup, dan _take_contract.
+func _contract_locked_reason(contract_id: String) -> String:
+	if _is_human() and contract_id in HUMAN_LOCKED_CONTRACTS:
+		return HUMAN_LOCK_REASON
+	var done_n := (save_state.data.get("contracts_done", []) as Array).size()
+	if contract_id == "hunt_lavos" and done_n < 1:
+		return "Complete 1 contract first — the Nighthawks need to see what you can do."
+	if contract_id == "hunt_rogue_seer" and done_n < 2:
+		return "Complete 2 contracts first — a wild Beyonder is not a first job."
+	return ""
+
+
 # Tap a mini quest card -> popup with the full mission. Opens on mouse
 # RELEASE (see _refresh_contracts): a drag-scroll swallows its release.
 func _on_contract_card_gui_input(event: InputEvent, contract_id: String) -> void:
@@ -7044,13 +7662,19 @@ func _show_contract_popup(contract_id: String) -> void:
 	text += "\n" + _contract_reward_line(contract_id)
 	if str(ct.get("story", "")) != "":
 		text += "\nStory quest — follow the Story line."
+	var lock_reason := _contract_locked_reason(contract_id)
+	if lock_reason != "":
+		text += "\n\nLOCKED: " + lock_reason
 	var primary := "TAKE CONTRACT"
 	if contract_id == active:
 		primary = "ACTIVE ✓"
+	elif lock_reason != "":
+		primary = "LOCKED"
 	elif gate_seq > 0 and seq > gate_seq:
 		primary = "REQUIRES SEQUENCE %d" % gate_seq
 	_show_popup(str(ct["name"]), text, "contract_detail", primary, "CLOSE")
 	popup_primary.disabled = contract_id == active \
+		or lock_reason != "" \
 		or (gate_seq > 0 and seq > gate_seq)
 
 
@@ -7076,6 +7700,13 @@ func _update_contracts_hint(_value: float = 0.0) -> void:
 
 func _take_contract(contract_id: String) -> void:
 	_sfx("click")
+	# Ronde A: kontrak terkunci (Spirit Vision / belum terbuka) ditolak
+	# di sini juga — tombol TAKE disabled, tapi tidak ada call site yang
+	# boleh mengambil kontrak terkunci.
+	var lock_reason := _contract_locked_reason(contract_id)
+	if lock_reason != "":
+		contracts_msg.text = lock_reason
+		return
 	# Gate enforced here too (the TAKE button is disabled when gated, but
 	# no call site may take a gated contract early — see
 	# _contract_gate_seq).
@@ -7148,6 +7779,15 @@ func _refresh_brew() -> void:
 		brew_drink_reqs.text = "You are already Sequence 7 (Magician) — max in Phase 1."
 		brew_drink_button.text = "ALREADY SEQUENCE 7 — MAX PHASE 1"
 		brew_drink_button.disabled = true
+	elif seq == HUMAN_SEQUENCE:
+		# Ronde A: minum pertama manusia tanpa syarat pencernaan/ritual.
+		var potion_id_h := _next_potion_id()
+		var has_potion_h := save_state.has_item(potion_id_h, 1)
+		brew_drink_reqs.text = ("To drink %s (your FIRST potion):\nPotion: %s\nNo digestion or ritual needed — humans cannot act yet.\nDrinking it makes you a Seer (HP 16→20, SP 0→10, Fear becomes Madness)." % [
+			str(GameData.ITEMS[potion_id_h]["name"]),
+			"✓ ready" if has_potion_h else "✗ brew first"])
+		brew_drink_button.text = "DRINK %s" % str(GameData.ITEMS[potion_id_h]["name"]).to_upper()
+		brew_drink_button.disabled = not has_potion_h
 	else:
 		var potion_id := _next_potion_id()
 		var has_potion := save_state.has_item(potion_id, 1)
@@ -7172,13 +7812,49 @@ func _refresh_brew() -> void:
 		var ings: Dictionary = r["ingredients"]
 		var lines: Array[String] = []
 		var complete := true
-		for iid in ings.keys():
-			var need: int = int(ings[iid])
-			var have: int = _ingredient_count(iid)
-			if have < need:
-				complete = false
-			var mark := "✓" if have >= need else "✗"
-			lines.append("%s %s %d/%d" % [mark, str(GameData.ITEMS[iid]["name"]), have, need])
+		if r.has("alt_main"):
+			# Ronde A (§2.1): dua jalur — bahan ATAU karakteristik,
+			# suplemen wajib di KEDUA jalur. (UI dua kolom penuh = Ronde B;
+			# di sini dua baris jalur yang berfungsi.)
+			var mains: Dictionary = r["mains"]
+			var supps: Dictionary = r["supplements"]
+			var alt: Dictionary = r["alt_main"]
+			var path_a_ok := true
+			var path_b_ok := true
+			var a_parts: Array[String] = []
+			var b_parts: Array[String] = []
+			for iid in mains.keys():
+				var need_a: int = int(mains[iid])
+				var have_a: int = _ingredient_count(iid)
+				if have_a < need_a:
+					path_a_ok = false
+				a_parts.append("%s %d/%d" % [str(GameData.ITEMS[iid]["name"]), have_a, need_a])
+			for iid in alt.keys():
+				var need_b: int = int(alt[iid])
+				var have_b: int = _ingredient_count(iid)
+				if have_b < need_b:
+					path_b_ok = false
+				b_parts.append("%s %d/%d" % [str(GameData.ITEMS[iid]["name"]), have_b, need_b])
+			var supp_ok := true
+			var s_parts: Array[String] = []
+			for iid in supps.keys():
+				var need_s: int = int(supps[iid])
+				var have_s: int = _ingredient_count(iid)
+				if have_s < need_s:
+					supp_ok = false
+				s_parts.append("%s %d/%d" % [str(GameData.ITEMS[iid]["name"]), have_s, need_s])
+			complete = supp_ok and (path_a_ok or path_b_ok)
+			lines.append("%s JALUR BAHAN: %s" % ["✓" if path_a_ok else "✗", ", ".join(a_parts)])
+			lines.append("%s JALUR KARAKTERISTIK: %s" % ["✓" if path_b_ok else "✗", ", ".join(b_parts)])
+			lines.append("%s SUPLEMEN (wajib di kedua jalur): %s" % ["✓" if supp_ok else "✗", ", ".join(s_parts)])
+		else:
+			for iid in ings.keys():
+				var need: int = int(ings[iid])
+				var have: int = _ingredient_count(iid)
+				if have < need:
+					complete = false
+				var mark := "✓" if have >= need else "✗"
+				lines.append("%s %s %d/%d" % [mark, str(GameData.ITEMS[iid]["name"]), have, need])
 		box.add_child(_make_label("\n".join(lines), 15))
 		var brew_b := _make_big_button("BREW")
 		brew_b.disabled = not complete
@@ -7194,6 +7870,52 @@ func _brew_recipe(recipe_id: String) -> void:
 	_sfx("click")
 	var r: Dictionary = GameData.RECIPES[recipe_id]
 	var ings: Dictionary = r["ingredients"]
+	# Ronde A (§2.1): resep dengan alt_main (S9) bisa diracik lewat DUA
+	# jalur — bahan ATAU karakteristik — suplemen wajib di keduanya.
+	# Bila kedua jalur siap, jalur karakteristik dipakai dulu (lebih
+	# langka bahannya di tas; bahan bisa dibeli lagi di toko).
+	if r.has("alt_main"):
+		var mains: Dictionary = r["mains"]
+		var supps: Dictionary = r["supplements"]
+		var alt: Dictionary = r["alt_main"]
+		var path_a_ok := true
+		var path_b_ok := true
+		for iid in mains.keys():
+			if _ingredient_count(iid) < int(mains[iid]):
+				path_a_ok = false
+		for iid in alt.keys():
+			if _ingredient_count(iid) < int(alt[iid]):
+				path_b_ok = false
+		var supp_ok := true
+		for iid in supps.keys():
+			if _ingredient_count(iid) < int(supps[iid]):
+				supp_ok = false
+		if not supp_ok:
+			var missing_s: Array[String] = []
+			for iid in supps.keys():
+				if _ingredient_count(iid) < int(supps[iid]):
+					missing_s.append(str(GameData.ITEMS[iid]["name"]))
+			brew_msg.text = "Missing supplements (needed in BOTH paths): " + ", ".join(missing_s) + "."
+			return
+		if not path_a_ok and not path_b_ok:
+			brew_msg.text = "Missing main ingredients: brew via the Bahan path (Lavos Blood + Star Crystal) or the Characteristic path (1 Seer Characteristic)."
+			return
+		var use: Dictionary = {}
+		if path_b_ok:
+			for iid in alt.keys():
+				use[iid] = int(alt[iid])
+		else:
+			for iid in mains.keys():
+				use[iid] = int(mains[iid])
+		for iid in supps.keys():
+			use[iid] = int(supps[iid])
+		_take_brew_ingredients(use)
+		save_state.add_item(str(r["result"]), 1)
+		save_state.save()
+		_refresh_brew()
+		_sfx("brew")
+		brew_msg.text = "Successfully brewed %s! Potion added to inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
+		return
 	var missing: Array[String] = []
 	for iid in ings.keys():
 		if _ingredient_count(iid) < int(ings[iid]):
@@ -7201,17 +7923,7 @@ func _brew_recipe(recipe_id: String) -> void:
 	if not missing.is_empty():
 		brew_msg.text = "Missing ingredients: " + ", ".join(missing) + "."
 		return
-	for iid in ings.keys():
-		# Beyonder Characteristics are taken from data["characteristics"],
-		# other ingredients from inventory.
-		if str(iid).begins_with("characteristic_"):
-			var ch: Dictionary = save_state.data.get("characteristics", {})
-			ch[iid] = int(ch.get(iid, 0)) - int(ings[iid])
-			if int(ch[iid]) <= 0:
-				ch.erase(iid)
-			save_state.data["characteristics"] = ch
-		else:
-			save_state.take_item(iid, int(ings[iid]))
+	_take_brew_ingredients(ings)
 	save_state.add_item(str(r["result"]), 1)
 	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_brew()
@@ -7219,10 +7931,25 @@ func _brew_recipe(recipe_id: String) -> void:
 	brew_msg.text = "Successfully brewed %s! Potion added to inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
 
 
+# Konsumsi bahan brew: karakteristik dari data["characteristics"], bahan
+# lain dari inventory. Dipakai _brew_recipe (kedua jalur).
+func _take_brew_ingredients(use: Dictionary) -> void:
+	for iid in use.keys():
+		if str(iid).begins_with("characteristic_"):
+			var ch: Dictionary = save_state.data.get("characteristics", {})
+			ch[iid] = int(ch.get(iid, 0)) - int(use[iid])
+			if int(ch[iid]) <= 0:
+				ch.erase(iid)
+			save_state.data["characteristics"] = ch
+		else:
+			save_state.take_item(iid, int(use[iid]))
+
+
 # --- Sefirah Castle actions ---------------------------------------------------
 func _refresh_sefirah() -> void:
 	var d: Dictionary = save_state.data
-	sefirah_stats.text = ("Madness: %d/100 (%s) · Safe limit: %d\nHP: %d/%d    Spirituality: %d/%d\nAnchors: %s") % [
+	sefirah_stats.text = ("%s: %d/100 (%s) · Safe limit: %d\nHP: %d/%d    Spirituality: %d/%d\nAnchors: %s") % [
+		_sanity_word(),
 		int(d.get("madness", 0)), _madness_tier_name(int(d.get("madness", 0))),
 		_safe_madness_limit(),
 		int(d.get("hp", 0)), int(d.get("max_hp", PLAYER_MAX_HP)),
@@ -7324,6 +8051,27 @@ func _take_screenshot() -> void:
 	save_state.new_game()
 	if autotest_mode == "screenshot-title":
 		show_screen("title")
+	# Ronde A: layar character creation — tiga kartu senjata + START.
+	elif autotest_mode == "screenshot-creation":
+		creation_weapon = "revolver"
+		_refresh_creation_screen()
+		show_screen("creation")
+	# Ronde A: desa sebagai manusia — slot senjata + chip Fear.
+	elif autotest_mode == "screenshot-human-village":
+		_begin_human_run("revolver")
+		save_state.add_item("bullet", 6)
+		_refresh_village()
+	# Ronde A: dungeon sebagai manusia — bar FEAR biru gelap + slot
+	# senjata + tombol Reload di HUD.
+	elif autotest_mode == "screenshot-human-dungeon":
+		_begin_human_run("revolver")
+		save_state.add_item("bullet", 6)
+		save_state.data["active_contract"] = "rat_nest"
+		start_game()
+		player["madness"] = 45
+		_autotest_move_enemies_far()
+		_update_hud()
+		board.queue_redraw()
 	elif autotest_mode == "screenshot-how-to":
 		# Main menu ala Minecraft (Tugas 1): popup HOW TO PLAY di atas
 		# title screen baru — teks panjang, harus terbaca + bisa scroll.
@@ -8190,9 +8938,472 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-admin.png"
 	elif autotest_mode == "screenshot-battle-dash":
 		path = "/tmp/lotm-shot-battle-dash.png"
+	elif autotest_mode == "screenshot-creation":
+		path = "/tmp/lotm-shot-creation.png"
+	elif autotest_mode == "screenshot-human-village":
+		path = "/tmp/lotm-shot-human-village.png"
+	elif autotest_mode == "screenshot-human-dungeon":
+		path = "/tmp/lotm-shot-human-dungeon.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
+
+
+# --autotest-round-a (Ronde A: Human Start + Senjata, 8 Des 2026).
+# End-to-end fase manusia: creation -> Q0a -> gating kontrak -> combat
+# revolver (jarak 4, amunisi, reload, noise) -> pisau (+1 gerak) ->
+# kapak (-1 gerak) -> Pisau Perak vs Wraith -> panic Fear 100 ->
+# menang rat_nest (unlock hunt_lavos) -> toko senjata + characteristic
+# 150 gold -> brew S9 dua jalur -> minum S9 pertama -> Seer S9 ->
+# Tester switch ke Manusia.
+func _autotest_round_a() -> void:
+	var fails: Array[String] = []
+	# (1) Creation: run manusia baru (Revolver default).
+	_begin_human_run("revolver")
+	if str(save_state.data.get("phase", "")) != "human":
+		fails.append("(1) phase=%s (expected human)" % str(save_state.data.get("phase")))
+	if int(save_state.data.get("sequence", 0)) != HUMAN_SEQUENCE:
+		fails.append("(1) sequence=%s (expected 10)" % str(save_state.data.get("sequence")))
+	if int(save_state.data.get("hp", 0)) != 16 or int(save_state.data.get("max_hp", 0)) != 16:
+		fails.append("(1) HP %s/%s (expected 16/16)" % [str(save_state.data.get("hp")), str(save_state.data.get("max_hp"))])
+	if int(save_state.data.get("sp", 0)) != 0 or int(save_state.data.get("max_sp", 0)) != 0:
+		fails.append("(1) SP %s/%s (expected 0/0)" % [str(save_state.data.get("sp")), str(save_state.data.get("max_sp"))])
+	if str(save_state.data.get("weapon", "")) != "revolver":
+		fails.append("(1) weapon=%s (expected revolver)" % str(save_state.data.get("weapon")))
+	if int(save_state.data.get("ammo", -1)) != 6:
+		fails.append("(1) ammo=%s (expected 6 — full mag)" % str(save_state.data.get("ammo")))
+	if int(save_state.data.get("madness", -1)) != 0 or int(save_state.data.get("fear", -1)) != 0:
+		fails.append("(1) Fear/Madness %s/%s (expected 0/0)" % [str(save_state.data.get("madness")), str(save_state.data.get("fear"))])
+	if str((_story().get("quest", ""))) != "q0a":
+		fails.append("(1) story quest=%s (expected q0a)" % str(_story().get("quest")))
+	if not str(village_weapon_label.text).contains("Revolver"):
+		fails.append("(1) village weapon label='%s' (expected Revolver)" % str(village_weapon_label.text))
+	if not str(village_madness_label.text).contains("Fear"):
+		fails.append("(1) village madness chip='%s' (expected Fear)" % str(village_madness_label.text))
+	if str(village_sp_label.text) != "—":
+		fails.append("(1) village SP chip='%s' (expected —)" % str(village_sp_label.text))
+	# Creation pick: pisau, lalu mulai run pisau.
+	_on_creation_pick("hunting_knife")
+	if creation_weapon != "hunting_knife":
+		fails.append("(1) creation pick did not stick (weapon=%s)" % creation_weapon)
+	if not str(creation_desc.text).contains("Hunting Knife"):
+		fails.append("(1) creation desc='%s' (expected Hunting Knife)" % str(creation_desc.text))
+	_begin_human_run("hunting_knife")
+	if str(save_state.data.get("weapon", "")) != "hunting_knife":
+		fails.append("(1) knife run weapon=%s" % str(save_state.data.get("weapon")))
+	# (2) Q0a: bicara ke Pandai Besi -> q0b + 10 gold.
+	_begin_human_run("revolver")
+	_show_dialogue("blacksmith")
+	if str(_story().get("quest", "")) != "q0b":
+		fails.append("(2) quest=%s after Blacksmith talk (expected q0b)" % str(_story().get("quest")))
+	if int(save_state.data.get("gold", 0)) != 60:
+		fails.append("(2) gold=%s after Q0a (expected 60 = 50 + 10)" % str(save_state.data.get("gold")))
+	dialogue_panel.visible = false
+	# (3) Gating kontrak: 6 kontrak butuh Spirit Vision; hunt_lavos butuh
+	# 1 kontrak selesai; hunt_rogue_seer butuh 2; deliver_goods (lama)
+	# tetap bisa dilakukan manusia.
+	_take_contract("clear_ruins")
+	if str(save_state.data.get("active_contract", "")) != "":
+		fails.append("(3) clear_ruins taken by a human (must be locked)")
+	if not str(contracts_msg.text).contains("Spirit Vision"):
+		fails.append("(3) lock msg='%s' (expected Spirit Vision reason)" % str(contracts_msg.text))
+	_take_contract("hunt_wraith")
+	if str(save_state.data.get("active_contract", "")) != "":
+		fails.append("(3) hunt_wraith taken by a human (must be locked)")
+	_take_contract("hunt_lavos")
+	if str(save_state.data.get("active_contract", "")) != "":
+		fails.append("(3) hunt_lavos taken with 0 contracts done (needs 1)")
+	_take_contract("hunt_rogue_seer")
+	if str(save_state.data.get("active_contract", "")) != "":
+		fails.append("(3) hunt_rogue_seer taken with 0 contracts done (needs 2)")
+	_take_contract("deliver_goods")
+	if str(save_state.data.get("active_contract", "")) != "deliver_goods":
+		fails.append("(3) deliver_goods NOT takeable by a human (old contract must stay open)")
+	_take_contract("rat_nest")
+	if str(save_state.data.get("active_contract", "")) != "rat_nest":
+		fails.append("(3) rat_nest not taken (msg='%s')" % str(contracts_msg.text))
+	# (4) Combat revolver: jarak 4, amunisi berkurang, noise, reload.
+	_begin_human_run("revolver")
+	save_state.add_item("bullet", 6)
+	_take_contract("rat_nest")
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	_update_hud()
+	if not _mad_bar_is_fear:
+		fails.append("(4) madness bar not in Fear mode for a human")
+	if not str(mad_tier_label.text).contains("FEAR"):
+		fails.append("(4) tier label='%s' (expected FEAR)" % str(mad_tier_label.text))
+	if not str(weapon_label.text).contains("Revolver"):
+		fails.append("(4) HUD weapon slot='%s' (expected Revolver)" % str(weapon_label.text))
+	if not reload_button.visible or not str(reload_button.text).contains("Loaded"):
+		fails.append("(4) Reload button wrong with a full mag (visible=%s text='%s', expected visible + 'Loaded')" % [str(reload_button.visible), str(reload_button.text)])
+	# (4a) Noise terisolasi: tikus di jarak 3 melangkah mendekat, yang di
+	# jarak 5 tidak bergerak.
+	var reach := _reachable_floor_tiles(player["pos"])
+	var t3 := Vector2i(-1, -1)
+	var t5 := Vector2i(-1, -1)
+	var rat_a = null
+	var rat_b = null
+	for t in reach:
+		var d := chebyshev(player["pos"], t)
+		if d == 3 and t3.x < 0:
+			var st := _step_toward(t, player["pos"])
+			var landing: Vector2i = t + st
+			if st != Vector2i.ZERO and landing != player["pos"] and reach.has(landing):
+				t3 = t
+		if d >= 5 and t5.x < 0:
+			t5 = t
+	if t3.x < 0 or t5.x < 0:
+		fails.append("(4a) no free tiles at distance 3/5 for the noise test")
+	else:
+		rat_a = enemies[0]
+		rat_b = enemies[1]
+		rat_a["pos"] = t3
+		rat_b["pos"] = t5
+		var pos_b_before: Vector2i = rat_b["pos"]
+		_gunshot_noise(3)
+		if chebyshev(player["pos"], rat_a["pos"]) != 2:
+			fails.append("(4a) rat at distance 3 did not step closer (now %d)" % chebyshev(player["pos"], rat_a["pos"]))
+		if rat_b["pos"] != pos_b_before:
+			fails.append("(4a) rat at distance 5 moved on gunshot noise (must stay)")
+	# (4b) Tembakan jarak 3 lewat tap papan (brigand 8 HP -> 2 HP, ammo 6->5).
+	var brig = enemies[2]
+	var t3b := Vector2i(-1, -1)
+	for t in _reachable_floor_tiles(player["pos"]):
+		if chebyshev(player["pos"], t) == 3 and t != rat_a["pos"] and t != rat_b["pos"]:
+			t3b = t
+			break
+	if t3b.x < 0:
+		fails.append("(4b) no free tile at distance 3 for the ranged shot")
+	else:
+		brig["pos"] = t3b
+		_handle_board_tap(t3b)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if int(brig.get("hp", -1)) != 2:
+			fails.append("(4b) brigand HP=%s after a 6-dmg ranged shot (expected 2)" % str(brig.get("hp")))
+		if int(player.get("ammo", -1)) != 5:
+			fails.append("(4b) ammo=%s after 1 shot (expected 5)" % str(player.get("ammo")))
+		# (4c) Di luar jangkauan (jarak 5): tap ditolak, HP + amunisi utuh.
+		var t5b := Vector2i(-1, -1)
+		for t in _reachable_floor_tiles(player["pos"]):
+			if chebyshev(player["pos"], t) == 5:
+				t5b = t
+				break
+		if t5b.x < 0:
+			fails.append("(4c) no free tile at distance 5 for the out-of-range tap")
+		else:
+			brig["pos"] = t5b
+			_handle_board_tap(t5b)
+			await get_tree().process_frame
+			if int(brig.get("hp", -1)) != 2:
+				fails.append("(4c) out-of-range tap damaged the brigand (HP=%s)" % str(brig.get("hp")))
+			if int(player.get("ammo", -1)) != 5:
+				fails.append("(4c) out-of-range tap spent ammo (%s)" % str(player.get("ammo")))
+	# (4d) Tembakan beruntun membunuh tikus + reload dari cadangan.
+	var rat_c = enemies[0]
+	rat_c["pos"] = player["pos"] + Vector2i(1, 0)
+	if not _reachable_floor_tiles(player["pos"]).has(rat_c["pos"]):
+		rat_c["pos"] = _find_free_tile_near(1)
+	_player_attack(rat_c)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if int(rat_c.get("hp", 99)) > 0:
+		fails.append("(4d) rat survived a 6-dmg shot (HP=%s)" % str(rat_c.get("hp")))
+	if int(player.get("ammo", -1)) != 4:
+		fails.append("(4d) ammo=%s after 2 shots (expected 4)" % str(player.get("ammo")))
+	player["ammo"] = 0
+	player["madness"] = 0
+	_reload_weapon()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# Cadangan di tas = 6 peluru (ditambah di awal run ini) -> mag penuh 6.
+	if int(player.get("ammo", -1)) != 6:
+		fails.append("(4d) ammo=%s after reload from 6 bullets (expected 6)" % str(player.get("ammo")))
+	if save_state.get_item_count("bullet") != 0:
+		fails.append("(4d) bullets left=%d after reload (expected 0)" % save_state.get_item_count("bullet"))
+	_reload_weapon()
+	if int(player.get("ammo", -1)) != 6:
+		fails.append("(4d) reload with no bullets changed ammo (%s, expected 6)" % str(player.get("ammo")))
+	if phase != "player":
+		fails.append("(4d) reload with no bullets ended the turn (phase=%s)" % phase)
+	# (5) Pisau Berburu: +1 gerak (2/giliran), jarak 1.
+	_begin_human_run("hunting_knife")
+	_take_contract("rat_nest")
+	start_game()
+	player["madness"] = 0
+	if moves_left != 2:
+		fails.append("(5) knife moves_left=%d (expected 2)" % moves_left)
+	if _weapon_range() != 1:
+		fails.append("(5) knife range=%d (expected 1)" % _weapon_range())
+	# (6) Kapak Perang: -1 gerak (manusia 1 -> 0, tidak bisa bergerak).
+	_begin_human_run("revolver")
+	var owned6: Array = save_state.data.get("weapons_owned", [])
+	owned6.append("kapak_perang")
+	save_state.data["weapons_owned"] = owned6
+	_equip_weapon("kapak_perang")
+	_take_contract("rat_nest")
+	start_game()
+	player["madness"] = 0
+	if moves_left != 0:
+		fails.append("(6) war axe moves_left=%d (expected 0 — human 1 move - 1)" % moves_left)
+	# (7) Pisau Perak: +2 vs Wraith (aturan game, bukan kanon).
+	_begin_human_run("revolver")
+	var owned7: Array = save_state.data.get("weapons_owned", [])
+	owned7.append("pisau_perak")
+	save_state.data["weapons_owned"] = owned7
+	_equip_weapon("pisau_perak")
+	_take_contract("rat_nest")
+	start_game()
+	player["madness"] = 0
+	var wraith = enemies[0]
+	wraith["type"] = "wraith"
+	wraith["name"] = "Wraith"
+	wraith["hp"] = 18
+	wraith["max_hp"] = 18
+	wraith["dmg"] = 2
+	wraith["pos"] = _find_free_tile_near(1)
+	_player_attack(wraith)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if int(wraith.get("hp", -1)) != 11:
+		fails.append("(7) wraith HP=%s after silver knife (expected 11 = 18 - 5 - 2)" % str(wraith.get("hp")))
+	var silver_logged := false
+	for sl in log_lines:
+		if str(sl).contains("Silver"):
+			silver_logged = true
+	if not silver_logged:
+		fails.append("(7) no 'Silver bites the spirit!' log line")
+	# (8) Panik di Fear 100: kembali ke desa, kontrak gagal, Fear 50,
+	# BUKAN game over / lose control.
+	_begin_human_run("revolver")
+	_take_contract("rat_nest")
+	start_game()
+	player["madness"] = 100
+	_check_end()
+	await get_tree().process_frame
+	if screen != "village":
+		fails.append("(8) screen=%s after Fear 100 (expected village)" % screen)
+	if str(save_state.data.get("active_contract", "")) != "":
+		fails.append("(8) contract not cleared by panic (active=%s)" % str(save_state.data.get("active_contract")))
+	if int(save_state.data.get("madness", -1)) != 50:
+		fails.append("(8) Fear=%s after panic (expected 50)" % str(save_state.data.get("madness")))
+	if end_reason != "panic":
+		fails.append("(8) end_reason='%s' (expected panic)" % end_reason)
+	if (save_state.data.get("contracts_done", []) as Array).has("rat_nest"):
+		fails.append("(8) rat_nest counted as done after panic (must fail, not complete)")
+	if end_panel.visible:
+		fails.append("(8) end panel visible after panic (must stay hidden)")
+	# (9) Menang rat_nest (scripted, wounds off) -> hunt_lavos terbuka,
+	# hunt_rogue_seer masih terkunci (baru 1 kontrak selesai).
+	_begin_human_run("revolver")
+	save_state.add_item("bullet", 12)
+	_take_contract("rat_nest")
+	wounds_enabled = false
+	var cleared9 := false
+	for attempt in range(3):
+		if cleared9:
+			break
+		if attempt > 0:
+			_on_return_to_village()
+			popup_panel.visible = false
+			save_state.data["madness"] = 0
+			_on_sleep_inn()
+		start_game()
+		player["madness"] = 0
+		var guard9 := 0
+		while not dungeon_cleared and phase != "over" and guard9 < 400:
+			guard9 += 1
+			if phase == "player":
+				player["madness"] = 0
+				_autotest_act()
+			await get_tree().process_frame
+			await get_tree().process_frame
+		cleared9 = dungeon_cleared
+	wounds_enabled = true
+	if not cleared9:
+		fails.append("(9) rat_nest did not clear in 3 attempts (phase=%s, enemies=%d)" % [phase, enemies.size()])
+	else:
+		_leave_dungeon()
+		if not (save_state.data.get("contracts_done", []) as Array).has("rat_nest"):
+			fails.append("(9) rat_nest not in contracts_done after win")
+		_take_contract("hunt_lavos")
+		if str(save_state.data.get("active_contract", "")) != "hunt_lavos":
+			fails.append("(9) hunt_lavos not takeable after 1 contract (msg='%s')" % str(contracts_msg.text))
+		_take_contract("hunt_rogue_seer")
+		if str(save_state.data.get("active_contract", "")) == "hunt_rogue_seer":
+			fails.append("(9) hunt_rogue_seer taken with only 1 contract done (needs 2)")
+	# (10) Toko senjata: beli + pakai + jual; characteristic 150 gold;
+	# peluru 2 gold.
+	_begin_human_run("revolver")
+	save_state.add_gold(150)
+	_buy_weapon("revolver_bermutu")
+	if not (save_state.data.get("weapons_owned", []) as Array).has("revolver_bermutu"):
+		fails.append("(10) Fine Revolver not owned after buy (gold=%s)" % str(save_state.data.get("gold")))
+	if int(save_state.data.get("gold", 0)) != 160:
+		fails.append("(10) gold=%s after buying Fine Revolver (expected 160 = 200 - 40)" % str(save_state.data.get("gold")))
+	save_state.add_item("bullet", 6)
+	_equip_weapon("revolver_bermutu")
+	if str(save_state.data.get("weapon", "")) != "revolver_bermutu":
+		fails.append("(10) weapon=%s after equip (expected revolver_bermutu)" % str(save_state.data.get("weapon")))
+	if int(save_state.data.get("ammo", -1)) != 6:
+		fails.append("(10) ammo=%s after equip with 6 bullets (expected 6)" % str(save_state.data.get("ammo")))
+	_sell_weapon("revolver")
+	if (save_state.data.get("weapons_owned", []) as Array).has("revolver"):
+		fails.append("(10) revolver still owned after sell")
+	if int(save_state.data.get("gold", 0)) != 175:
+		fails.append("(10) gold=%s after selling revolver (expected 175 = 160 + 15)" % str(save_state.data.get("gold")))
+	_buy_item("characteristic_seer")
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", 0)) != 1:
+		fails.append("(10) Seer Characteristic not bought for 150 gold")
+	if int(save_state.data.get("gold", 0)) != 25:
+		fails.append("(10) gold=%s after buying characteristic (expected 25 = 175 - 150)" % str(save_state.data.get("gold")))
+	_buy_item("bullet")
+	if save_state.get_item_count("bullet") != 1 or int(save_state.data.get("gold", 0)) != 23:
+		fails.append("(10) bullet buy wrong (bullets=%d gold=%s, expected 1/23)" % [save_state.get_item_count("bullet"), str(save_state.data.get("gold"))])
+	# (11) Brew S9 dua jalur + minum pertama -> Seer S9.
+	_begin_human_run("revolver")
+	_show_dialogue("blacksmith")  # q0a -> q0b (minum menutup Act 0)
+	dialogue_panel.visible = false
+	var supps: Dictionary = GameData.RECIPES["potion_s9"]["supplements"]
+	for sid in supps.keys():
+		save_state.add_item(sid, int(supps[sid]))
+	var ch11: Dictionary = save_state.data.get("characteristics", {})
+	ch11["characteristic_seer"] = 1
+	save_state.data["characteristics"] = ch11
+	_brew_recipe("potion_s9")
+	if save_state.get_item_count("potion_s9") != 1:
+		fails.append("(11) characteristic-path brew failed (potions=%d, brew_msg='%s')" % [save_state.get_item_count("potion_s9"), str(brew_msg.text)])
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", 0)) != 0:
+		fails.append("(11) characteristic not consumed by the brew")
+	for sid in supps.keys():
+		if save_state.get_item_count(sid) != 0:
+			fails.append("(11) supplement %s not consumed (still %d — wajib di kedua jalur)" % [sid, save_state.get_item_count(sid)])
+	var mains: Dictionary = GameData.RECIPES["potion_s9"]["mains"]
+	for mid in mains.keys():
+		save_state.add_item(mid, int(mains[mid]))
+	for sid in supps.keys():
+		save_state.add_item(sid, int(supps[sid]))
+	_brew_recipe("potion_s9")
+	if save_state.get_item_count("potion_s9") != 2:
+		fails.append("(11) bahan-path brew failed (potions=%d, brew_msg='%s')" % [save_state.get_item_count("potion_s9"), str(brew_msg.text)])
+	if save_state.get_item_count("lavos_blood") != 0 or save_state.get_item_count("star_crystal") != 0:
+		fails.append("(11) main ingredients not consumed (lavos=%d star=%d)" % [save_state.get_item_count("lavos_blood"), save_state.get_item_count("star_crystal")])
+	save_state.data["madness"] = 30
+	_drink_potion("")
+	if int(save_state.data.get("sequence", 0)) != 9:
+		fails.append("(11) sequence=%s after drinking S9 (expected 9)" % str(save_state.data.get("sequence")))
+	if int(save_state.data.get("max_hp", 0)) != 20 or int(save_state.data.get("hp", 0)) != 20:
+		fails.append("(11) HP %s/%s after drink (expected 20/20, not 16+5)" % [str(save_state.data.get("hp")), str(save_state.data.get("max_hp"))])
+	if int(save_state.data.get("max_sp", 0)) != 10 or int(save_state.data.get("sp", 0)) != 10:
+		fails.append("(11) SP %s/%s after drink (expected 10/10)" % [str(save_state.data.get("sp")), str(save_state.data.get("max_sp"))])
+	if int(save_state.data.get("madness", -1)) != 50:
+		fails.append("(11) Madness=%s after drink (expected 50 = Fear 30 + 20)" % str(save_state.data.get("madness")))
+	if str(save_state.data.get("phase", "")) != "beyonder" or not bool(save_state.data.get("human_done", false)):
+		fails.append("(11) phase=%s human_done=%s after drink (expected beyonder/true)" % [str(save_state.data.get("phase")), str(save_state.data.get("human_done"))])
+	if str(_story().get("quest", "")) != "q1" or int(_story().get("act", 0)) != 1:
+		fails.append("(11) story quest=%s act=%s after drink (expected q1/1)" % [str(_story().get("quest")), str(_story().get("act"))])
+	if not bool((_story().get("flags", {}) as Dictionary).get("q0b_done", false)):
+		fails.append("(11) q0b_done flag missing after drink")
+	# (12) Tester: switch S9 -> Manusia (16/0, ability terkunci).
+	save_state.new_game()
+	_admin_switch_sequence(10)
+	if int(save_state.data.get("sequence", 0)) != 10:
+		fails.append("(12) sequence=%s after tester switch to Human" % str(save_state.data.get("sequence")))
+	if int(save_state.data.get("max_hp", 0)) != 16 or int(save_state.data.get("hp", 0)) != 16:
+		fails.append("(12) HP %s/%s as tester Human (expected 16/16)" % [str(save_state.data.get("hp")), str(save_state.data.get("max_hp"))])
+	if int(save_state.data.get("max_sp", 0)) != 0 or int(save_state.data.get("sp", 0)) != 0:
+		fails.append("(12) SP %s/%s as tester Human (expected 0/0)" % [str(save_state.data.get("sp")), str(save_state.data.get("max_sp"))])
+	if not str(admin_current_label.text).contains("Human"):
+		fails.append("(12) admin label='%s' (expected Human)" % str(admin_current_label.text))
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	_admin_switch_sequence(10)
+	if ability_buttons.has("spirit_vision"):
+		fails.append("(12) Spirit Vision icon present in a Human hotbar")
+	_admin_switch_sequence(9)
+	if not ability_buttons.has("spirit_vision"):
+		fails.append("(12) Spirit Vision icon missing after switching back to S9")
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-round-a: PASS - human creation (16/0, revolver 6 ammo, q0a) + Q0a Blacksmith (+10 gold -> q0b); 6 contracts Spirit-Vision-locked, hunt_lavos needs 1 done, hunt_rogue_seer needs 2, deliver_goods open; revolver range 4 + ammo + noise (dist 3 steps closer, dist 5 stays) + reload from pack; knife +1 move, war axe -1 move (0 for humans); silver knife +2 vs Wraith; Fear 100 panic (village, contract failed, Fear 50); rat_nest winnable by a human and unlocks hunt_lavos; shop (Fine Revolver 40, sell half, Seer Characteristic 150, bullet 2); brew S9 both paths (supplements mandatory in both); first S9 drink -> Seer 20/10, Fear carried as Madness, Act 1 q1; tester Human 16/0 with locked abilities.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-round-a: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --autotest-save-migration (Ronde A, §7.2): save v1 (tanpa save_version)
+# dimigrasi saat dimuat -> phase beyonder, human_done true, senjata
+# Belati Tua (dmg 5 = serangan dasar lama), Fear = Madness, semua isi
+# lain (sequence, gold, inventory, characteristics) tidak disentuh.
+# Resep kanon S8 TIDAK diasersi di sini (itu Ronde B).
+func _autotest_save_migration() -> void:
+	var fails: Array[String] = []
+	var old := GameState.new()
+	old.new_game()
+	old.data["sequence"] = 8
+	old.data["max_hp"] = 25
+	old.data["hp"] = 25
+	old.data["max_sp"] = 12
+	old.data["sp"] = 12
+	old.data["madness"] = 40
+	old.data["gold"] = 123
+	old.add_item("moon_powder", 2)
+	var ch_old: Dictionary = old.data.get("characteristics", {})
+	ch_old["characteristic_clown"] = 1
+	old.data["characteristics"] = ch_old
+	old.data.erase("save_version")  # pura-pura save v1
+	old.save()
+	var reloaded := GameState.new()
+	if not reloaded.load():
+		fails.append("v1 save did not load")
+	else:
+		if int(reloaded.data.get("save_version", 0)) != 2:
+			fails.append("save_version=%s after migration (expected 2)" % str(reloaded.data.get("save_version")))
+		if int(reloaded.data.get("sequence", 0)) != 8:
+			fails.append("sequence=%s (expected 8 — untouched)" % str(reloaded.data.get("sequence")))
+		if str(reloaded.data.get("phase", "")) != "beyonder":
+			fails.append("phase=%s (expected beyonder)" % str(reloaded.data.get("phase")))
+		if not bool(reloaded.data.get("human_done", false)):
+			fails.append("human_done not true after migration")
+		if str(reloaded.data.get("weapon", "")) != "belati_tua":
+			fails.append("weapon=%s (expected belati_tua)" % str(reloaded.data.get("weapon")))
+		if not (reloaded.data.get("weapons_owned", []) as Array).has("belati_tua"):
+			fails.append("weapons_owned missing belati_tua")
+		if int(reloaded.data.get("fear", -1)) != 40 or int(reloaded.data.get("madness", -1)) != 40:
+			fails.append("fear/madness=%s/%s (expected 40/40)" % [str(reloaded.data.get("fear")), str(reloaded.data.get("madness"))])
+		if int(reloaded.data.get("gold", 0)) != 123:
+			fails.append("gold=%s (expected 123 — untouched)" % str(reloaded.data.get("gold")))
+		if reloaded.get_item_count("moon_powder") != 2:
+			fails.append("moon_powder=%d (expected 2 — untouched)" % reloaded.get_item_count("moon_powder"))
+		if int((reloaded.data.get("characteristics", {}) as Dictionary).get("characteristic_clown", 0)) != 1:
+			fails.append("characteristic_clown lost in migration")
+		if fails.is_empty():
+			# Combat dengan save yang dimigrasi: Belati Tua 5 dmg = angka
+			# serangan dasar lama (tikus 4 HP mati satu tebasan).
+			save_state.data = reloaded.data.duplicate(true)
+			save_state.data["active_contract"] = "clear_ruins"
+			start_game()
+			player["madness"] = 0
+			if str(player.get("weapon", "")) != "belati_tua":
+				fails.append("combat weapon=%s (expected belati_tua)" % str(player.get("weapon")))
+			if _weapon_dmg() != 5:
+				fails.append("Belati Tua dmg=%d (expected 5)" % _weapon_dmg())
+			var rat = enemies[0]
+			var rat_hp_before := int(rat.get("hp", 0))
+			rat["pos"] = _find_free_tile_near(1)
+			_player_attack(rat)
+			if int(rat.get("hp", 99)) != rat_hp_before - 5:
+				fails.append("migrated-save attack dealt %d dmg (expected exactly 5: %d -> %d)" % [rat_hp_before - int(rat.get("hp", 0)), rat_hp_before, int(rat.get("hp", 0))])
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-save-migration: PASS - v1 save (S8, 123 gold, Moon Powder x2, characteristic_clown) migrates to v2: sequence 8, phase beyonder, human_done true, Belati Tua dmg 5, Fear = Madness 40, gold/items/characteristics untouched; migrated combat deals exactly 5 damage.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-save-migration: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
 
 
 # --autotest-dungeon-hud (Tugas 3): the Stoneshard-like dungeon HUD.
@@ -8353,6 +9564,14 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-battle-walk":
 		await _autotest_battle_walk()
+		return
+
+	if autotest_mode == "autotest-round-a":
+		await _autotest_round_a()
+		return
+
+	if autotest_mode == "autotest-save-migration":
+		await _autotest_save_migration()
 		return
 
 	if autotest_mode == "autotest-progression":
@@ -9221,6 +10440,21 @@ func _autotest_inheritance() -> void:
 		fails.append("runs_lost=%d after an HP loss (expected still 1)" % int(save_state.data.get("runs_lost", 0)))
 	# Failed drink at S9 (Madness 70 + 30 = 100): the run is lost while
 	# still Sequence 9 — the inheritance must be a Seer characteristic.
+	# Ronde A: run baru di atas mulai sebagai MANUSIA — jadi Seer dulu
+	# (brew S9 jalur bahan + minum pertama, selalu berhasil) sebelum
+	# skenario gagal-minum di S9.
+	var ings9: Dictionary = GameData.RECIPES["potion_s9"]["ingredients"]
+	for iid in ings9.keys():
+		if str(iid).begins_with("characteristic_"):
+			var ch9: Dictionary = save_state.data.get("characteristics", {})
+			ch9[iid] = int(ch9.get(iid, 0)) + int(ings9[iid])
+			save_state.data["characteristics"] = ch9
+		else:
+			save_state.add_item(iid, int(ings9[iid]))
+	_brew_recipe("potion_s9")
+	_drink_potion("")
+	if int(save_state.data.get("sequence", 0)) != 9:
+		fails.append("sequence=%d after the human's first S9 drink (expected 9)" % int(save_state.data.get("sequence", 0)))
 	var ings8b: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
 	for iid in ings8b.keys():
 		if str(iid).begins_with("characteristic_"):
@@ -13346,13 +14580,16 @@ func _autotest_ending() -> void:
 	if str(save_state.data.get("active_contract", "")) != "clear_ruins":
 		fails.append("(5) board unusable after Ending A (active=%s)" % str(save_state.data.get("active_contract", "")))
 	# (6) New Run hanya mempertahankan endings_seen.
+	# Ronde A: run baru mulai sebagai manusia (quest q0a, Sequence 10),
+	# bukan lagi Seer S9 (q1) — yang diuji tetap: story reset + hanya
+	# endings_seen yang dipertahankan + state segar (gold 50).
 	_on_ending_new_run()
-	if str(_story().get("quest", "")) != "q1" or int(_story().get("harvested", -1)) != 0:
+	if str(_story().get("quest", "")) != "q0a" or int(_story().get("harvested", -1)) != 0:
 		fails.append("(6) new run story not reset (quest=%s harvested=%s)" % [
 			str(_story().get("quest", "")), str(_story().get("harvested", ""))])
 	if (_story().get("endings_seen", []) as Array) != ["A"]:
 		fails.append("(6) endings_seen after New Run=%s (expected [A])" % str(_story().get("endings_seen", [])))
-	if int(save_state.data["gold"]) != 50 or int(save_state.data["sequence"]) != 9:
+	if int(save_state.data["gold"]) != 50 or int(save_state.data["sequence"]) != 10:
 		fails.append("(6) new run state not fresh (gold=%d sequence=%d)" % [
 			int(save_state.data["gold"]), int(save_state.data["sequence"])])
 	# (7) Ending B di run baru: +5 max HP / +2 max SP / Madness +10 (penalty).

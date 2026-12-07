@@ -38,6 +38,9 @@ const ITEMS := {
 		"buy": 12, "sell": 6},
 	"torch": {"name": "Torch", "desc": "A source of flame — needed for Flaming Jump (Magician S7) on the destination tile.",
 		"buy": 6, "sell": 3},
+	# --- Amunisi (Ronde A — Human Start) ---
+	"bullet": {"name": "Bullet", "desc": "One revolver / rifle round. Reload at the cost of 1 turn.",
+		"buy": 2, "sell": 1},
 	# --- Bahan potion Seer S9 (kanon, §2 dokumen) ---
 	"lavos_blood": {"name": "Lavos Squid Blood", "desc": "Main ingredient of the Seer S9 potion (canon: 10 ml).",
 		"buy": 40, "sell": 20},
@@ -64,7 +67,7 @@ const ITEMS := {
 	# Satu karakteristik Sequence yang sama bisa menggantikan SEMUA bahan
 	# utama potion — jalan pintas berburu Beyonder. (Pakai: Tahap 3.)
 	"characteristic_seer": {"name": "Seer Beyonder Characteristic", "desc": "Condensed from a fallen Seer Beyonder. Replaces the S9 potion's main ingredients.",
-		"buy": 0, "sell": 50},
+		"buy": 150, "sell": 50},
 	"characteristic_clown": {"name": "Clown Beyonder Characteristic", "desc": "Condensed from a fallen Clown Beyonder. Main ingredient of the S8 potion.",
 		"buy": 0, "sell": 80},
 	"characteristic_magician": {"name": "Magician Beyonder Characteristic", "desc": "Condensed from a fallen Magician Beyonder. Main ingredient of the S7 potion.",
@@ -76,6 +79,61 @@ const ITEMS := {
 		"buy": 0, "sell": 0},
 	"potion_s7": {"name": "Magician Potion (S7)", "desc": "Sequence 7 Magician Potion. Drink at the Brew Workshop to advance to Magician (requires 100% digestion + completed ritual).",
 		"buy": 0, "sell": 0},
+}
+
+
+# --- Senjata permanen (Ronde A — Human Start, DESIGN §1.2–§1.3) ---------
+# weapon id -> {name, dmg, range, mag, reload_turns, noise_radius,
+#   move_bonus, move_penalty, parry_chance, parry_reduction,
+#   silver_vs_spirit, desc, buy, sell, icon}
+#   mag = 0 -> tidak pakai amunisi. noise_radius = 0 -> diam.
+#   buy = 0 -> tidak dijual di toko (senjata awal / warisan migrasi).
+#   sell = harga jual (setengah harga beli, atau nilai tetap bila buy = 0).
+#   silver_vs_spirit: +dmg vs Roh (Wraith) — ATURAN GAME, bukan kanon
+#   (DESIGN §10B: perak vs hantu = trope umum, bukan fakta LOTM).
+#   Kapak Perang move_penalty -1: berat — manusia biasa (1 gerakan)
+#   tidak bisa bergerak sambil memakainya; berguna setelah Body Control.
+const WEAPONS := {
+	"revolver": {"name": "Revolver", "dmg": 6, "range": 4, "mag": 6,
+		"reload_turns": 1, "noise_radius": 3, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "Nighthawk revolver. 6 damage, range 4. 1 bullet per shot (2 gold each), reload = 1 turn. LOUD: a shot draws enemies within 3 tiles.",
+		"buy": 0, "sell": 15, "icon": "res://sprites/icons/weapon_revolver.png"},
+	"hunting_knife": {"name": "Hunting Knife", "dmg": 4, "range": 1, "mag": 0,
+		"reload_turns": 0, "noise_radius": 0, "move_bonus": 1, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "Light hunting knife. 4 damage, range 1. Silent, no ammo, +1 tile of movement per turn.",
+		"buy": 0, "sell": 10, "icon": "res://sprites/icons/weapon_hunting_knife.png"},
+	"military_sword": {"name": "Military Sword", "dmg": 5, "range": 1, "mag": 0,
+		"reload_turns": 0, "noise_radius": 0, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.25, "parry_reduction": 2, "silver_vs_spirit": 0,
+		"desc": "Military sabre. 5 damage, range 1. Parry: 25% chance to reduce a melee hit by 2 damage.",
+		"buy": 0, "sell": 12, "icon": "res://sprites/icons/weapon_military_sword.png"},
+	"belati_tua": {"name": "Old Dagger", "dmg": 5, "range": 1, "mag": 0,
+		"reload_turns": 0, "noise_radius": 0, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "The old dagger every Beyonder starts with — the same 5 damage as the basic attack before Round A. Silent.",
+		"buy": 0, "sell": 5, "icon": "res://sprites/icons/weapon_old_dagger.png"},
+	"revolver_bermutu": {"name": "Fine Revolver", "dmg": 7, "range": 4, "mag": 6,
+		"reload_turns": 1, "noise_radius": 3, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "A well-made revolver. 7 damage, range 4. Same ammo and reload as the standard revolver. LOUD.",
+		"buy": 40, "sell": 20, "icon": "res://sprites/icons/weapon_revolver_fine.png"},
+	"pisau_perak": {"name": "Silver Knife", "dmg": 5, "range": 1, "mag": 0,
+		"reload_turns": 0, "noise_radius": 0, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 2,
+		"desc": "Silver-edged knife. 5 damage, range 1. +2 damage vs Spirits (Wraith) — a GAME rule, not LOTM canon.",
+		"buy": 40, "sell": 20, "icon": "res://sprites/icons/weapon_silver_knife.png"},
+	"senapan": {"name": "Long Rifle", "dmg": 8, "range": 5, "mag": 1,
+		"reload_turns": 2, "noise_radius": 3, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "Long-barrel rifle. 8 damage, range 5. Single shot — reload takes 2 turns. LOUD.",
+		"buy": 120, "sell": 60, "icon": "res://sprites/icons/weapon_rifle.png"},
+	"kapak_perang": {"name": "War Axe", "dmg": 6, "range": 1, "mag": 0,
+		"reload_turns": 0, "noise_radius": 0, "move_bonus": 0, "move_penalty": 1,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "Heavy war axe. 6 damage, range 1. −1 movement per turn (too heavy to move freely with).",
+		"buy": 60, "sell": 30, "icon": "res://sprites/icons/weapon_war_axe.png"},
 }
 
 
@@ -93,6 +151,14 @@ const RECIPES := {
 			"night_vanilla": 1, "gold_mint": 1, "poison_hemlock": 1,
 			"dragon_blood_grass": 1,
 		},
+		# Ronde A (§2.1): jalur KARAKTERISTIK untuk S9 — 1 Seer Beyonder
+		# Characteristic menggantikan SEMUA bahan utama; suplemen tetap
+		# wajib di kedua jalur. "mains" = bahan utama jalur bahan,
+		# "supplements" = suplemen wajib (sama di kedua jalur).
+		"alt_main": {"characteristic_seer": 1},
+		"mains": {"lavos_blood": 1, "star_crystal": 1},
+		"supplements": {"purified_water": 1, "night_vanilla": 1,
+			"gold_mint": 1, "poison_hemlock": 1, "dragon_blood_grass": 1},
 	},
 	"potion_s8": {
 		"name": "Clown Potion — Sequence 8",
@@ -193,6 +259,35 @@ const CONTRACTS := {
 		"reward_items": {"star_crystal": 1},
 		"dungeon": "selokan",
 		"enemies": ["rat", "lavos_squid", "wraith"],
+	},
+	# Ronde A — Act 0 (Human Start, DESIGN §1.5): 3 kontrak baru.
+	# "rat_nest": tutorial combat manusia. "hunt_lavos": buka setelah 1
+	# kontrak selesai (Jalur Bahan S9). "hunt_rogue_seer": buka setelah 2
+	# kontrak selesai (Jalur Karakteristik S9). Pembukaan dihitung dari
+	# contracts_done — lihat _contract_locked_reason di main.gd.
+	"rat_nest": {
+		"name": "Clear the Rat Nest",
+		"desc": "Nighthawks: rats nest in the ruins, and a Brigand uses them as cover. Clear them out — your first real fight.",
+		"reward_gold": 20,
+		"reward_items": {"food": 2},
+		"dungeon": "reruntuhan",
+		"enemies": ["rat", "rat", "brigand"],
+	},
+	"hunt_lavos": {
+		"name": "Hunt the Lavos Squid",
+		"desc": "Nighthawks: a Lavos Squid haunts the flooded sewers. Its blood is the main ingredient of the Seer potion — bring it back.",
+		"reward_gold": 25,
+		"reward_items": {"lavos_blood": 1},
+		"dungeon": "selokan",
+		"enemies": ["lavos_squid", "rat"],
+	},
+	"hunt_rogue_seer": {
+		"name": "Hunt the Wild Beyonder",
+		"desc": "Nighthawks: a Rogue Seer hides in the ruins — a wild Beyonder, gone mad. Dangerous, but his characteristic is the Seer potion itself. A revolver and bandages are advised.",
+		"reward_gold": 50,
+		"reward_items": {"characteristic_seer": 1},
+		"dungeon": "reruntuhan",
+		"enemies": ["beyonder_liar", "rat"],
 	},
 	# Fase 4: kontrak cerita (§1.2–§1.4 desain) — hanya tampil saat quest-nya
 	# aktif (field "story"; lihat _refresh_contracts). Hadiah karakteristik

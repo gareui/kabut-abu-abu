@@ -446,6 +446,12 @@ yang di-tap, dan gerak > 1 tile = DASH.
   Diverifikasi: check-only 0 error, `--autotest-village-board` +
   `--autotest-scroll` PASS, 3 screenshot papan dibaca ulang
   (idle / mid-walk / mid-dash).
+- **Arah dikonfirmasi Klein 14:51 WIB: tetap 2D mirip Stoneshard** —
+  reel Bullet Hell Zombies hanya referensi feel/visual untuk arah itu,
+  bukan pivot ke bullet hell real-time atau perubahan genre; core
+  turn-based grid tetap. Patokan ronde berikut (combat feel):
+  tebasan snappy, angka damage melayang, serangan musuh ditelegrafkan
+  di grid. Tidak ada perubahan scope ronde ini.
 - **Pixel FX assessment (read-only, NOT installed)** — Klein's reel was
   the "Pixel FX" pack (patch-gg/pixelfx, MIT, 244 code-based effects).
   Read the repo: the `moves` category (incl. dash strike) and the acted

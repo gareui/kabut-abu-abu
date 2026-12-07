@@ -106,6 +106,11 @@
 #     all 12 objects exist + tappable; tap object -> walk/dash -> arrival
 #     opens its function; retarget cancels the first walk; empty-tile tap
 #     walks without opening anything; anchor talk changes no state
+#   godot --headless --path . -- --autotest-projectiles -> per-attack FX:
+#     Air Bullet / Paper Dagger / fireball projectiles spawn + resolve,
+#     player + enemy melee slashes spawn per attacker type, Flaming Jump
+#     leaves ember bursts, flame/torch frames animate; damage numbers
+#     unchanged (Air Bullet 8, Paper Dagger 6, melee 5)
 #   (under Xvfb) -- --screenshot-village-walk -> mid-walk frame (1 tile)
 #   (under Xvfb) -- --screenshot-village-dash -> mid-dash frame (gold trail)
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
@@ -133,6 +138,14 @@
 #     the Fullscreen button (dungeon HUD shot: plain --screenshot)
 #   (under Xvfb) -- --screenshot-how-to             -> title screen with
 #     the HOW TO PLAY popup open (main menu ala Minecraft)
+#   (under Xvfb) -- --screenshot-air-bullet        -> Air Bullet mid-flight
+#     (pale air swirl, slow-mo capture)
+#   (under Xvfb) -- --screenshot-paper-dagger      -> Paper Dagger
+#     mid-flight (spinning white diamond)
+#   (under Xvfb) -- --screenshot-slash             -> melee slash mid-swing
+#     (steel arc + red trail on the target tile)
+#   (under Xvfb) -- --screenshot-fire              -> 3 frames: fireball
+#     mid-flight, burning tile (flame frame A), same tile (flame frame B)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -453,7 +466,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -503,6 +516,7 @@ func _parse_args() -> void:
 				"autotest-title-menu",
 				"autotest-story", "autotest-ending", "autotest-suspend",
 				"autotest-scroll", "autotest-village-board",
+				"autotest-projectiles",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -516,7 +530,9 @@ func _parse_args() -> void:
 				"screenshot-quest", "screenshot-scroll",
 				"screenshot-village-walk", "screenshot-village-dash",
 				"screenshot-sefirah", "screenshot-village-inn",
-				"screenshot-how-to"]:
+				"screenshot-how-to", "screenshot-air-bullet",
+				"screenshot-paper-dagger", "screenshot-slash",
+				"screenshot-fire"]:
 			autotest_mode = clean
 
 
@@ -1313,6 +1329,8 @@ func _player_attack(e: Dictionary) -> void:
 	e["hp"] -= dmg
 	_log("You attack %s: -%d HP." % [e["name"], dmg])
 	_fx_hit(e["pos"], dmg)
+	if board != null:
+		board.spawn_slash(e["pos"], "player")
 	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
@@ -2008,7 +2026,10 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 	var dmg := _wound_melee_damage(int(GameData.ABILITIES["paper_dagger"]["damage"]))
 	e["hp"] -= dmg
 	_log("Paper Dagger! A paper dagger strikes %s: -%d HP." % [e["name"], dmg])
-	_fx_hit(e["pos"], dmg)
+	# Angka damage mendarat bersama belatinya (deferred impact) — bukan
+	# _fx_hit langsung, yang akan muncul sebelum belati sampai.
+	if board != null:
+		board.spawn_projectile(player["pos"], e["pos"], "paper_dagger", "-%d" % dmg, Color(1.0, 0.35, 0.3))
 	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
@@ -2039,7 +2060,9 @@ func _execute_air_bullet(e: Dictionary) -> void:
 	var dmg := maxi(int(GameData.ABILITIES["air_bullet"]["damage"]) - _pain_damage_penalty(), 1)
 	e["hp"] -= dmg
 	_log("Air Bullet! A blast of air slams into %s: -%d HP. (A distant blast echoes...)" % [e["name"], dmg])
-	_fx_hit(e["pos"], dmg)
+	# Angka damage mendarat bersama pusarannya (deferred impact).
+	if board != null:
+		board.spawn_projectile(player["pos"], e["pos"], "air_bullet", "-%d" % dmg, Color(1.0, 0.35, 0.3))
 	_sfx("hit")
 	if e["hp"] <= 0:
 		_kill_enemy(e)
@@ -2090,7 +2113,12 @@ func _execute_flaming_jump(t: Vector2i) -> void:
 	player["sp"] -= 4
 	cooldowns["flaming_jump"] = int(GameData.ABILITIES["flaming_jump"]["cooldown"])
 	_apply_ability_madness(0)
+	var _jump_from: Vector2i = player["pos"]
 	player["pos"] = t
+	if board != null:
+		board.spawn_particles(_jump_from, "ember")
+		board.spawn_particles(t, "ember")
+		board.flash_tile(t, Color(1.0, 0.5, 0.1))
 	_log("Flaming Jump! You leap through the flames.")
 	targeting = ""
 	_update_hud()
@@ -2141,6 +2169,8 @@ func _execute_flame_controlling(t: Vector2i) -> void:
 		return
 	player["sp"] -= 2
 	_apply_ability_madness(0)
+	if board != null:
+		board.spawn_projectile(player["pos"], t, "fireball")
 	flames[t] = FLAME_TURNS
 	prep_done = true  # Stage 3: fire lit = Magician preparation
 	_log("Flames burn on that tile for %d turns." % FLAME_TURNS)
@@ -2170,6 +2200,9 @@ func _execute_illusion(t: Vector2i) -> void:
 	_apply_ability_madness(0)
 	illusion_tile = t
 	illusion_turns = ILLUSION_TURNS
+	if board != null:
+		board.spawn_particles(t, "dust")
+		board.flash_tile(t, Color(0.6, 0.75, 1.0))
 	prep_done = true  # Stage 3: illusion created = Magician preparation
 	_log("An illusion of you appears in the fog — enemies will walk toward it and attack it.")
 	targeting = ""
@@ -2328,8 +2361,11 @@ func _enemy_act(e: Dictionary) -> void:
 	var target := _enemy_target(e)
 	# Lured: the enemy reached the illusion — 1 attack shatters it.
 	if target == illusion_tile and chebyshev(e["pos"], illusion_tile) <= 1:
+		var _ill_tile: Vector2i = illusion_tile
 		illusion_tile = Vector2i(-1, -1)
 		illusion_turns = 0
+		if board != null:
+			board.spawn_slash(_ill_tile, str(e.get("type", "")))
 		_log("%s attacks your illusion — the illusion shatters!" % e["name"])
 		return
 	if target == p and adjacent(e["pos"], p):
@@ -2360,6 +2396,8 @@ func _enemy_act(e: Dictionary) -> void:
 		var hit_mad := _gain_madness(HIT_MADNESS)
 		_log("%s attacks you: -%d HP. (+%d Madness)" % [e["name"], e["dmg"], hit_mad])
 		_fx_hit(p, int(e["dmg"]))
+		if board != null:
+			board.spawn_slash(p, str(e.get("type", "")))
 		_sfx("hit")
 		_trigger_shake(4.0, 0.2)
 		# Fase 3: only an enemy attack that CONNECTS can wound — dodged /
@@ -6128,6 +6166,26 @@ func _on_save_sefirah() -> void:
 
 
 # --- Automatic tests (headless) -----------------------------------------------
+# Screenshot helpers (Tugas 2): tunggu sampai sebuah proyektil / tebasan
+# berada di tengah jalan (progres >= min_frac) — maks ~200 frame.
+# False kalau proyektil sudah sampai duluan (jendela terlewat).
+func _screenshot_wait_projectile(min_frac: float) -> bool:
+	var resolved0: int = board.projectiles_resolved
+	var guard := 0
+	while guard < 200 and board.projectiles_resolved == resolved0 and board.projectile_progress() < min_frac:
+		guard += 1
+		await get_tree().process_frame
+	return board.projectiles_resolved == resolved0 and board.projectile_progress() >= min_frac
+
+
+func _screenshot_wait_slash(min_frac: float) -> bool:
+	var guard := 0
+	while guard < 200 and board.slash_progress() < min_frac:
+		guard += 1
+		await get_tree().process_frame
+	return board.slash_progress() >= min_frac
+
+
 func _take_screenshot() -> void:
 	save_state.new_game()
 	if autotest_mode == "screenshot-title":
@@ -6459,6 +6517,158 @@ func _take_screenshot() -> void:
 			await get_tree().process_frame
 			_update_hud()
 			board.queue_redraw()
+	elif autotest_mode == "screenshot-air-bullet":
+		# Air Bullet mid-flight (Tugas 2): S7, foe 3 tiles away, real UI
+		# path (ability button + board tap), fx_slowmo so the 0.28 s
+		# flight lasts long enough to catch mid-air under Xvfb.
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var foe_ab = null
+		for e in enemies:
+			if str(e.get("type", "")) == "wraith":
+				foe_ab = e
+				break
+		if foe_ab == null:
+			foe_ab = enemies[0]
+		var spot_ab := _find_free_tile_near(3)
+		if spot_ab.x >= 0:
+			foe_ab["pos"] = spot_ab
+		board.fx_slowmo = true
+		_on_ability_button("air_bullet")
+		_handle_board_tap(foe_ab["pos"])
+		if not await _screenshot_wait_projectile(0.35):
+			print("SCREENSHOT screenshot-air-bullet: missed the mid-flight window.")
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_ab := get_viewport().get_texture().get_image()
+		img_ab.save_png("/tmp/lotm-shot-air-bullet.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-air-bullet.png")
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-paper-dagger":
+		# Paper Dagger mid-flight (Tugas 2): S8, paper in hand, foe 3
+		# tiles away, real UI path, fx_slowmo.
+		save_state.data["sequence"] = 8
+		save_state.data["max_hp"] = 25
+		save_state.data["hp"] = 25
+		save_state.data["max_sp"] = 12
+		save_state.data["sp"] = 12
+		save_state.add_item("paper", 3)
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var foe_pd = null
+		for e in enemies:
+			if str(e.get("type", "")) == "wraith":
+				foe_pd = e
+				break
+		if foe_pd == null:
+			foe_pd = enemies[0]
+		var spot_pd := _find_free_tile_near(3)
+		if spot_pd.x >= 0:
+			foe_pd["pos"] = spot_pd
+		board.fx_slowmo = true
+		_on_ability_button("paper_dagger")
+		_handle_board_tap(foe_pd["pos"])
+		if not await _screenshot_wait_projectile(0.35):
+			print("SCREENSHOT screenshot-paper-dagger: missed the mid-flight window.")
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_pd := get_viewport().get_texture().get_image()
+		img_pd.save_png("/tmp/lotm-shot-paper-dagger.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-paper-dagger.png")
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-slash":
+		# Melee slash mid-swing (Tugas 2): S9, foe adjacent, real tap
+		# path, fx_slowmo — steel arc + red trail on the target tile.
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var foe_sl = enemies[0]
+		var spot_sl := _find_free_tile_near(1)
+		if spot_sl.x >= 0:
+			foe_sl["pos"] = spot_sl
+		board.fx_slowmo = true
+		_handle_board_tap(foe_sl["pos"])
+		if not await _screenshot_wait_slash(0.3):
+			print("SCREENSHOT screenshot-slash: missed the mid-swing window.")
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		var img_sl := get_viewport().get_texture().get_image()
+		img_sl.save_png("/tmp/lotm-shot-slash.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-slash.png")
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-fire":
+		# Pixel fire, 3 frames (Tugas 2): fireball mid-flight (real
+		# Flame Controlling path, fx_slowmo), then the burning tile at
+		# flame frame A, then the same tile at flame frame B — the
+		# flicker must be visible between A and B.
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_update_hud()
+		_autotest_move_enemies_far()
+		var fire_shot := Vector2i(-1, -1)
+		for f in _flame_tiles_in_range():
+			if f == player["pos"] or is_occupied(f) or torches.has(f):
+				continue
+			fire_shot = f
+			break
+		if fire_shot.x < 0:
+			print("SCREENSHOT screenshot-fire: no free flame tile in range.")
+		else:
+			board.fx_slowmo = true
+			_on_ability_button("flame_controlling")
+			_handle_board_tap(fire_shot)
+			if not await _screenshot_wait_projectile(0.35):
+				print("SCREENSHOT screenshot-fire: missed the fireball window.")
+			_update_hud()
+			board.queue_redraw()
+			await get_tree().process_frame
+			var img_fb := get_viewport().get_texture().get_image()
+			img_fb.save_png("/tmp/lotm-shot-fireball.png")
+			print("SCREENSHOT saved: /tmp/lotm-shot-fireball.png")
+			var guard_fb := 0
+			while guard_fb < 200 and not board.projectiles.is_empty():
+				guard_fb += 1
+				await get_tree().process_frame
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var img_fa := get_viewport().get_texture().get_image()
+			img_fa.save_png("/tmp/lotm-shot-fire-a.png")
+			print("SCREENSHOT saved: /tmp/lotm-shot-fire-a.png")
+			var frame_a: int = board.flame_frame()
+			var guard_f := 0
+			while guard_f < 200 and board.flame_frame() == frame_a:
+				guard_f += 1
+				await get_tree().process_frame
+			var img_fb2 := get_viewport().get_texture().get_image()
+			img_fb2.save_png("/tmp/lotm-shot-fire-b.png")
+			print("SCREENSHOT saved: /tmp/lotm-shot-fire-b.png")
+		get_tree().quit(0)
+		return
 	elif autotest_mode == "screenshot-late-game":
 		# S7 dungeon with the three buffed late-game foes placed near the
 		# player, so the HUD enemy line shows the new HP (Magician 24,
@@ -6699,6 +6909,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-village-board":
 		await _autotest_village_board()
+		return
+
+	if autotest_mode == "autotest-projectiles":
+		await _autotest_projectiles()
 		return
 
 	if autotest_mode == "autotest-progression":
@@ -9762,6 +9976,223 @@ func _autotest_village_board() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-village-board: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- Projectiles autotest (Tugas 2, 7 Des 2026) ---------------------------
+# Per-attack FX, visual only: Air Bullet / Paper Dagger / fireball
+# projectiles spawn with the right kind + from/to and resolve (arrive)
+# after simulated board time; player + enemy melee spawn a slash of the
+# right kind; Flaming Jump leaves ember bursts at both ends; the flame
+# frame flips over time. Damage numbers are asserted too (8 / 6 / 5) —
+# the FX must never change mechanics. Projectile checks run
+# synchronously right after the execute call (no await in between):
+# a headless frame can outlast the 0.28 s flight, so an awaited check
+# could miss a projectile that already resolved.
+func _autotest_projectiles() -> void:
+	var fails: Array[String] = []
+	# (1) Air Bullet (S7): -8 HP + pale air projectile player -> foe.
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["madness"] = 0
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	var foe = enemies[0]
+	var spot := _find_free_tile_near(3)
+	if spot.x >= 0:
+		foe["pos"] = spot
+	var hp_before: int = int(foe["hp"])
+	var resolved0: int = board.projectiles_resolved
+	_execute_air_bullet(foe)
+	if int(foe["hp"]) != hp_before - 8:
+		fails.append("(1) Air Bullet damage: foe hp %d (expected %d)" % [int(foe["hp"]), hp_before - 8])
+	if board.projectiles.size() != 1:
+		fails.append("(1) Air Bullet projectile missing (count=%d)" % board.projectiles.size())
+	else:
+		var pr: Dictionary = board.projectiles[0]
+		if String(pr["kind"]) != "air_bullet":
+			fails.append("(1) projectile kind=%s (expected air_bullet)" % String(pr["kind"]))
+		if pr["to_tile"] != foe["pos"]:
+			fails.append("(1) projectile target=%s (expected foe %s)" % [str(pr["to_tile"]), str(foe["pos"])])
+	for i in range(12):
+		board._process(0.05)
+	if not board.projectiles.is_empty():
+		fails.append("(1) Air Bullet projectile did not resolve after 0.6 s")
+	if board.projectiles_resolved <= resolved0:
+		fails.append("(1) projectiles_resolved did not increase")
+	# (2) Paper Dagger (S8): -6 HP, paper -1, spinning paper projectile.
+	save_state.new_game()
+	save_state.data["sequence"] = 8
+	save_state.data["max_hp"] = 25
+	save_state.data["hp"] = 25
+	save_state.data["max_sp"] = 12
+	save_state.data["sp"] = 12
+	save_state.data["madness"] = 0
+	save_state.add_item("paper", 3)
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	var foe2 = enemies[0]
+	var spot2 := _find_free_tile_near(3)
+	if spot2.x >= 0:
+		foe2["pos"] = spot2
+	var hp2: int = int(foe2["hp"])
+	var paper_before := save_state.get_item_count("paper")
+	_execute_paper_dagger(foe2)
+	if int(foe2["hp"]) != hp2 - 6:
+		fails.append("(2) Paper Dagger damage: foe hp %d (expected %d)" % [int(foe2["hp"]), hp2 - 6])
+	if save_state.get_item_count("paper") != paper_before - 1:
+		fails.append("(2) Paper Dagger paper=%d (expected %d)" % [save_state.get_item_count("paper"), paper_before - 1])
+	if board.projectiles.is_empty() or String((board.projectiles[0] as Dictionary)["kind"]) != "paper_dagger":
+		fails.append("(2) Paper Dagger projectile missing/wrong kind (count=%d)" % board.projectiles.size())
+	for i in range(12):
+		board._process(0.05)
+	if not board.projectiles.is_empty():
+		fails.append("(2) Paper Dagger projectile did not resolve after 0.6 s")
+	# (3) Melee (same S8 dungeon, new turn): -5 HP + player slash.
+	# The target is set to 5 HP so it falls — no counterattack muddies
+	# the slash count.
+	await get_tree().process_frame
+	var foe3 = null
+	for e in enemies:
+		if e != foe2:
+			foe3 = e
+			break
+	if foe3 == null:
+		fails.append("(3) no second enemy for the melee check")
+	else:
+		foe3["hp"] = 5
+		var adj3 := _free_adjacent_tiles(foe3["pos"])
+		if adj3.is_empty():
+			fails.append("(3) no free tile beside the melee target")
+		else:
+			player["pos"] = adj3[0]
+			var sl0: int = board.slashes_spawned
+			var hp3: int = int(foe3["hp"])
+			_player_attack(foe3)
+			if int(foe3["hp"]) != hp3 - 5:
+				fails.append("(3) melee damage: foe hp %d (expected %d)" % [int(foe3["hp"]), hp3 - 5])
+			if board.slashes_spawned != sl0 + 1:
+				fails.append("(3) slashes_spawned=%d (expected %d)" % [board.slashes_spawned, sl0 + 1])
+			if board.last_slash_kind != "player":
+				fails.append("(3) last_slash_kind=%s (expected player)" % board.last_slash_kind)
+	# (4) Enemy slash (fresh S9 dungeon — no Body Control dodge, so the
+	# hit is deterministic): Brigand -2 HP + brigand slash.
+	save_state.new_game()
+	save_state.data["madness"] = 0
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	var brig = null
+	for e in enemies:
+		if str(e.get("type", "")) == "brigand":
+			brig = e
+			break
+	if brig == null:
+		fails.append("(4) no Brigand in clear_ruins")
+	else:
+		var adj4 := _free_adjacent_tiles(player["pos"])
+		if adj4.is_empty():
+			fails.append("(4) no free tile beside the player")
+		else:
+			brig["pos"] = adj4[0]
+			player["hp"] = 20
+			# Wounds OFF for this check: a torso wound from the hit would
+			# clamp max HP to 15 (20-5) and the HP assertion would flake
+			# on the wound roll (30% x 40% torso). The slash + damage
+			# are what this step proves, not the wound system.
+			wounds_enabled = false
+			var sl4: int = board.slashes_spawned
+			var php: int = int(player["hp"])
+			_enemy_act(brig)
+			wounds_enabled = true
+			if int(player["hp"]) != php - int(brig["dmg"]):
+				fails.append("(4) Brigand hit: player hp %d (expected %d)" % [int(player["hp"]), php - int(brig["dmg"])])
+			if board.slashes_spawned != sl4 + 1:
+				fails.append("(4) enemy slashes_spawned=%d (expected %d)" % [board.slashes_spawned, sl4 + 1])
+			if board.last_slash_kind != "brigand":
+				fails.append("(4) last_slash_kind=%s (expected brigand)" % board.last_slash_kind)
+	# (5) Flame Controlling (fresh S7): fireball flies, flame tile burns,
+	# flame frame flips, Flaming Jump leaves ember bursts at both ends.
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["madness"] = 0
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_update_hud()
+	_autotest_move_enemies_far()
+	var fire_tile := Vector2i(-1, -1)
+	for f in _flame_tiles_in_range():
+		if f == player["pos"] or is_occupied(f) or torches.has(f):
+			continue
+		fire_tile = f
+		break
+	if fire_tile.x < 0:
+		fails.append("(5) no free flame tile in range")
+	else:
+		_execute_flame_controlling(fire_tile)
+		if not flames.has(fire_tile):
+			fails.append("(5) flame tile not burning after Flame Controlling")
+		if board.projectiles.is_empty() or String((board.projectiles[0] as Dictionary)["kind"]) != "fireball":
+			fails.append("(5) fireball projectile missing/wrong kind (count=%d)" % board.projectiles.size())
+		for i in range(12):
+			board._process(0.05)
+		if not board.projectiles.is_empty():
+			fails.append("(5) fireball did not resolve after 0.6 s")
+		# Flame frame flips within 0.6 s of board time (2 fps clock).
+		var ff0: int = board.flame_frame()
+		for i in range(12):
+			board._process(0.05)
+		if board.flame_frame() == ff0:
+			fails.append("(5) flame frame never flipped (stuck at %d)" % ff0)
+		# Flaming Jump from the burning tile's neighbour: ember bursts.
+		await get_tree().process_frame
+		var dest := Vector2i(-1, -1)
+		for t in _flaming_jump_targets():
+			if t != fire_tile:
+				dest = t
+				break
+		if dest.x < 0:
+			fails.append("(5) no Flaming Jump destination beside the fire")
+		else:
+			_execute_flaming_jump(dest)
+			if player["pos"] != dest:
+				fails.append("(5) Flaming Jump did not move the player (pos=%s)" % str(player["pos"]))
+			if board.particles.is_empty():
+				fails.append("(5) no ember burst particles after Flaming Jump")
+		# Illusion placement leaves a pale shimmer (dust particles).
+		await get_tree().process_frame
+		var ill := Vector2i(-1, -1)
+		for t in _illusion_targets():
+			ill = t
+			break
+		if ill.x >= 0:
+			_execute_illusion(ill)
+			if illusion_tile != ill:
+				fails.append("(5) illusion not placed at %s" % str(ill))
+			if board.particles.is_empty():
+				fails.append("(5) no shimmer particles after Illusion")
+	if fails.is_empty():
+		print("AUTOTEST autotest-projectiles: PASS - Air Bullet projectile (pale air swirl, -8 HP) + Paper Dagger projectile (-6 HP, paper -1) + melee player slash (-5 HP) + Brigand enemy slash (-2 HP) all spawned and resolved; fireball flew to the burning tile, flame frame flipped, Flaming Jump left ember bursts, Illusion left a shimmer.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-projectiles: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 

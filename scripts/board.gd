@@ -164,12 +164,49 @@ var particles: Array = []    # {pos: Vector2, vel: Vector2, t: float, ttl: float
 const FLASH_TTL := 0.25
 const PARTICLE_CAP := 100
 
+# --- Combat FX: proyektil + tebasan (Tugas 2, 7 Des 2026) ------------------
+# Murni visual: damage sudah diterapkan main.gd SEBELUM efek diterbangkan
+# (projectile/slash tidak pernah mengubah angka, giliran, atau state).
+# Satu jenis per serangan — Air Bullet = pusaran udara pucat, Paper
+# Dagger = belati kertas putih berputar, Flame Controlling = bola api;
+# tebasan melee = busur baja + jejak merah (feel reel Bullet Hell
+# Zombies, diterjemahkan ke grid turn-based: busur diam di tile target
+# + angka damage melayang yang sudah ada). Musuh tidak punya serangan
+# jarak jauh (semua melee, lihat _enemy_act) — jadi tidak ada proyektil
+# musuh; tebasan musuh dibedakan per tipe lewat warna busur.
+var projectiles: Array = []  # {from: Vector2, to: Vector2, to_tile, t, dur, kind, trail_t}
+var slashes: Array = []      # {tile: Vector2i, t, ttl, col, dir}
+var projectiles_resolved := 0  # test hook: projectile yang sampai target
+var slashes_spawned := 0       # test hook: tebasan yang dibuat
+var last_slash_kind := ""      # test hook: jenis tebasan terakhir
+var fx_slowmo := false  # test hook: screenshot memperlambat efek 2.5x
+var _ember_timer := 0.0  # bara naik dari api/obor hidup
+const PROJECTILE_DUR := {"air_bullet": 0.28, "paper_dagger": 0.32, "fireball": 0.36}
+const SLASH_TTL := 0.30
+const SLASH_COLORS := {
+	"player": Color(0.92, 0.93, 0.97),          # baja pucat (tebasan pemain)
+	"brigand": Color(0.92, 0.93, 0.97),         # pedang brigand
+	"wraith": Color(0.62, 0.78, 0.66),          # cakar spektral hijau pucat
+	"beyonder_liar": Color(0.62, 0.38, 0.90),   # ungu Beyonder (rogue S9)
+	"beyonder_liar_s8": Color(0.62, 0.38, 0.90),
+	"beyonder_liar_s7": Color(0.62, 0.38, 0.90),
+	"beyonder_clown": Color(0.85, 0.45, 0.15),  # oranye gosong (Clown terluka)
+	"beyonder_magician": Color(0.25, 0.45, 0.85),  # biru tua (Magician sekarat)
+	"lavos_squid": Color(0.25, 0.75, 0.80),     # tentakel teal
+	"rat": Color(0.65, 0.48, 0.30),             # gigitan cokelat
+	"stone_guardian": Color(0.70, 0.70, 0.75),  # hantaman batu abu-abu
+	"harvester": Color(0.55, 0.30, 0.75),       # sabit ungu gelap
+}
+
 
 func _process(delta: float) -> void:
 	time += delta
 	_update_popups(delta)
 	_update_flashes(delta)
 	_update_particles(delta)
+	_update_projectiles(delta)
+	_update_slashes(delta)
+	_update_fire_embers(delta)
 	queue_redraw()
 
 
@@ -187,6 +224,8 @@ func _draw() -> void:
 	_draw_units()
 	_draw_hallucination()
 	_draw_fog()
+	_draw_projectiles()
+	_draw_slashes()
 	_draw_particles()
 	_draw_popups()
 
@@ -388,35 +427,52 @@ func _draw_units() -> void:
 			draw_arc(c, game.TILE * 0.39, 0, TAU, 32, Color(0.95, 0.15, 0.1), 3.0)
 
 
-# Obor dungeon (Flaming Jump): sprite torch_1/2 (flicker 2-frame)
-# atau tiang + api oranye (fallback).
+# Obor dungeon (Flaming Jump): sprite torch_1/2 (flicker 2-frame,
+# siluet berbeda — nyala tinggi vs pendek+lebar) atau tiang + api
+# oranye (fallback, radius berdenyut). Frame per tile: ubin tetangga
+# berkedip bergantian (pola catur), bukan serentak.
+func _flame_frame_at(t: Vector2i) -> int:
+	return int(time * 2.0 + float((t.x + t.y) % 2) * 0.5) % 2
+
+
+# Frame api global (tile 1,1) — test hook: screenshot menunggu frame
+# ini berbalik untuk membuktikan api beranimasi.
+func flame_frame() -> int:
+	return int(time * 2.0) % 2
+
+
 func _draw_torches() -> void:
-	var frame := int(time * 2.0) % 2
-	var tex: Texture2D = _sprite_for("torch_2" if frame == 1 else "torch_1")
 	for t in game.torches:
+		var frame := _flame_frame_at(t)
+		var tex: Texture2D = _sprite_for("torch_2" if frame == 1 else "torch_1")
 		if tex != null:
 			var full := Rect2(game.BOARD_ORIGIN + Vector2(t) * game.TILE, Vector2(game.TILE, game.TILE))
 			draw_texture_rect(tex, full, false, Color.WHITE, false)
 			continue
 		var c := _tile_center(t)
 		draw_line(c + Vector2(0, game.TILE * 0.06), c + Vector2(0, game.TILE * 0.22), Color(0.4, 0.28, 0.15), 3.0)
-		draw_circle(c + Vector2(0, -game.TILE * 0.03), game.TILE * 0.14, Color(0.95, 0.55, 0.15))
-		draw_circle(c + Vector2(0, -game.TILE * 0.03), game.TILE * 0.08, Color(1.0, 0.85, 0.3))
+		var flick := 0.13 + 0.02 * sin(time * 6.0 + float(t.x * 7 + t.y * 3))
+		draw_circle(c + Vector2(0, -game.TILE * 0.03), game.TILE * flick, Color(0.95, 0.55, 0.15))
+		draw_circle(c + Vector2(0, -game.TILE * 0.03), game.TILE * (flick * 0.55), Color(1.0, 0.85, 0.3))
 
 
-# Api Flame Controlling: sprite flame_1/2 atau tile terbakar (fallback).
+# Api Flame Controlling: sprite flame_1/2 (siluet berbeda + bara lepas
+# di frame 2) atau tile terbakar (fallback, denyut + frame bergantian).
 func _draw_flames() -> void:
-	var frame := int(time * 2.0) % 2
-	var tex: Texture2D = _sprite_for("flame_2" if frame == 1 else "flame_1")
 	for t in game.flames.keys():
+		var frame := _flame_frame_at(t)
+		var tex: Texture2D = _sprite_for("flame_2" if frame == 1 else "flame_1")
 		if tex != null:
 			var full := Rect2(game.BOARD_ORIGIN + Vector2(t) * game.TILE, Vector2(game.TILE, game.TILE))
 			draw_texture_rect(tex, full, false, Color.WHITE, false)
 			continue
 		var r := _tile_rect(t)
 		draw_rect(r, Color(0.9, 0.4, 0.1, 0.35))
-		draw_circle(_tile_center(t), game.TILE * 0.19, Color(0.95, 0.55, 0.15, 0.8))
-		draw_circle(_tile_center(t), game.TILE * 0.09, Color(1.0, 0.85, 0.3, 0.9))
+		var flick := 0.18 + 0.03 * sin(time * 6.0 + float(t.x * 7 + t.y * 3))
+		if frame == 1:
+			flick *= 0.85
+		draw_circle(_tile_center(t), game.TILE * flick, Color(0.95, 0.55, 0.15, 0.8))
+		draw_circle(_tile_center(t), game.TILE * flick * 0.5, Color(1.0, 0.85, 0.3, 0.9))
 
 
 # Ilusi Magician: sprite pemain alpha 0.45 atau bayangan tembus pandang (fallback).
@@ -629,3 +685,191 @@ func _draw_particles() -> void:
 		var col: Color = p["col"]
 		col.a *= frac
 		draw_circle(p["pos"], float(p["size"]), col)
+
+
+# ---------------------------------------------------------------------------
+# Combat FX — proyektil + tebasan (Tugas 2). Murni visual.
+# ---------------------------------------------------------------------------
+
+# Partikel mentah di satu titik (untuk jejak proyektil / bara api).
+func _spawn_particle_at(pos: Vector2, vel: Vector2, col: Color, size: float, ttl: float) -> void:
+	if particles.size() >= PARTICLE_CAP:
+		return
+	particles.append({"pos": pos, "vel": vel, "t": 0.0, "ttl": ttl, "col": col, "size": size})
+
+
+# Terbang dari tile penyerang ke tile target. Damage SUDAH diterapkan
+# pemanggil — tapi angka damage + flash + partikel tabrakan BARU muncul
+# saat sampai (impact_text), supaya "-8" tidak sudah melayang di
+# target selagi proyektil masih di tengah jalan.
+func spawn_projectile(from_tile: Vector2i, to_tile: Vector2i, kind: String,
+		impact_text: String = "", impact_col: Color = Color.WHITE) -> void:
+	var dur: float = float(PROJECTILE_DUR.get(kind, 0.30))
+	if fx_slowmo:
+		dur *= 2.5
+	projectiles.append({
+		"from": _tile_center(from_tile), "to": _tile_center(to_tile),
+		"to_tile": to_tile, "t": 0.0, "dur": dur, "kind": kind, "trail_t": 0.0,
+		"impact_text": impact_text, "impact_col": impact_col,
+	})
+
+
+# Busur tebasan di tile target (melee pemain/musuh). `kind` = "player"
+# atau tipe musuh (warna busur dari SLASH_COLORS). Arah sapuan
+# bergantian per tile (pola catur) supaya dua tebasan berurutan tidak
+# terlihat sama persis.
+func spawn_slash(tile: Vector2i, kind: String) -> void:
+	var ttl := SLASH_TTL * (2.5 if fx_slowmo else 1.0)
+	var col: Color = SLASH_COLORS.get(kind, Color(0.92, 0.93, 0.97))
+	slashes.append({"tile": tile, "t": 0.0, "ttl": ttl, "col": col,
+		"dir": 1 if (tile.x + tile.y) % 2 == 0 else -1})
+	slashes_spawned += 1
+	last_slash_kind = kind
+	# Jejak merah (feel reel Bullet Hell Zombies): 5 partikel darah
+	# gelap menyebar dari titik tebasan, ttl pendek.
+	var c := _tile_center(tile)
+	for i in range(5):
+		var a := randf_range(0.0, TAU)
+		_spawn_particle_at(c, Vector2(cos(a), sin(a)) * randf_range(40.0, 110.0),
+			Color(0.72, 0.14, 0.10, 0.9), randf_range(2.0, 3.5), 0.28)
+
+
+# Progres proyektil terjauh (0..1), -1 kalau tidak ada yang terbang.
+func projectile_progress() -> float:
+	var best := -1.0
+	for pr in projectiles:
+		best = maxf(best, clampf(float(pr["t"]) / float(pr["dur"]), 0.0, 1.0))
+	return best
+
+
+# Progres tebasan terjauh (0..1), -1 kalau tidak ada tebasan aktif.
+func slash_progress() -> float:
+	var best := -1.0
+	for s in slashes:
+		best = maxf(best, clampf(float(s["t"]) / float(s["ttl"]), 0.0, 1.0))
+	return best
+
+
+func _update_projectiles(delta: float) -> void:
+	for i in range(projectiles.size() - 1, -1, -1):
+		var pr: Dictionary = projectiles[i]
+		pr["t"] = float(pr["t"]) + delta
+		var frac := clampf(float(pr["t"]) / float(pr["dur"]), 0.0, 1.0)
+		var pos: Vector2 = (pr["from"] as Vector2).lerp(pr["to"] as Vector2, frac)
+		# Jejak: 1 partikel tiap 0.03 dtk di posisi sekarang.
+		pr["trail_t"] = float(pr["trail_t"]) + delta
+		if float(pr["trail_t"]) >= 0.03 and frac < 1.0:
+			pr["trail_t"] = 0.0
+			match String(pr["kind"]):
+				"air_bullet":
+					_spawn_particle_at(pos, Vector2.ZERO, Color(0.85, 0.88, 0.92, 0.55), 3.0, 0.25)
+				"paper_dagger":
+					_spawn_particle_at(pos, Vector2.ZERO, Color(0.95, 0.93, 0.88, 0.6), 2.5, 0.22)
+				"fireball":
+					_spawn_particle_at(pos + Vector2(randf_range(-4.0, 4.0), randf_range(-2.0, 4.0)),
+						Vector2(randf_range(-8.0, 8.0), randf_range(-55.0, -30.0)),
+						Color(1.0, randf_range(0.45, 0.65), 0.15, 0.85), randf_range(2.0, 3.5), 0.5)
+		if float(pr["t"]) >= float(pr["dur"]):
+			projectiles.remove_at(i)
+			projectiles_resolved += 1
+			var tt: Vector2i = pr["to_tile"]
+			# Angka damage mendarat BERSAMA proyektil (lihat spawn_projectile).
+			if String(pr["impact_text"]) != "":
+				spawn_popup(tt, String(pr["impact_text"]), pr["impact_col"])
+			match String(pr["kind"]):
+				"air_bullet":
+					flash_tile(tt, Color(0.85, 0.88, 0.95))
+					spawn_particles(tt, "hit")
+				"paper_dagger":
+					flash_tile(tt, Color(0.95, 0.93, 0.88))
+					spawn_particles(tt, "hit")
+				"fireball":
+					flash_tile(tt, Color(1.0, 0.5, 0.1))
+					spawn_particles(tt, "ember")
+
+
+func _update_slashes(delta: float) -> void:
+	for i in range(slashes.size() - 1, -1, -1):
+		var s: Dictionary = slashes[i]
+		s["t"] = float(s["t"]) + delta
+		if float(s["t"]) >= float(s["ttl"]):
+			slashes.remove_at(i)
+
+
+# Bara naik dari api/obor yang hidup: 1 partikel tiap 0.4 dtk dari satu
+# tile api (atau obor kalau tidak ada api) — api "bernapas" walau tidak
+# ada yang menyerang. Dibatasi PARTICLE_CAP lewat _spawn_particle_at.
+func _update_fire_embers(delta: float) -> void:
+	_ember_timer += delta
+	if _ember_timer < 0.4:
+		return
+	_ember_timer = 0.0
+	var tile := Vector2i(-1, -1)
+	if not game.flames.is_empty():
+		var keys: Array = game.flames.keys()
+		tile = keys[randi() % keys.size()]
+	elif not game.torches.is_empty():
+		tile = game.torches[randi() % game.torches.size()]
+	if tile.x < 0:
+		return
+	var c := _tile_center(tile)
+	_spawn_particle_at(c + Vector2(randf_range(-8.0, 8.0), randf_range(-6.0, 6.0)),
+		Vector2(randf_range(-6.0, 6.0), randf_range(-45.0, -25.0)),
+		Color(1.0, randf_range(0.5, 0.7), 0.2, 0.8), randf_range(2.0, 3.0), 0.9)
+
+
+func _draw_projectiles() -> void:
+	for pr in projectiles:
+		var frac := clampf(float(pr["t"]) / float(pr["dur"]), 0.0, 1.0)
+		var pos: Vector2 = (pr["from"] as Vector2).lerp(pr["to"] as Vector2, frac)
+		var dirv: Vector2 = (pr["to"] as Vector2) - (pr["from"] as Vector2)
+		if dirv.length() > 0.01:
+			dirv = dirv.normalized()
+		match String(pr["kind"]):
+			"air_bullet":
+				# Pusaran udara pucat: inti putih + 2 busur abu-abu
+				# berputar + garis hembusan di belakang.
+				var spin := float(pr["t"]) * 14.0
+				draw_line(pos - dirv * 32.0, pos - dirv * 10.0, Color(0.85, 0.88, 0.92, 0.8), 3.0)
+				draw_line(pos - dirv * 42.0, pos - dirv * 20.0, Color(0.85, 0.88, 0.92, 0.4), 2.0)
+				draw_arc(pos, 14.0, spin, spin + PI * 0.9, 16, Color(0.88, 0.90, 0.94, 0.9), 3.0)
+				draw_arc(pos, 9.0, spin + PI, spin + PI * 1.8, 16, Color(0.75, 0.78, 0.84, 0.9), 2.5)
+				draw_circle(pos, 6.0, Color(0.96, 0.97, 1.0))
+			"paper_dagger":
+				# Belati kertas putih berputar: belah ketupat + bayangan
+				# abu-abu, putaran cepat selama terbang.
+				var ang := float(pr["t"]) * 18.0
+				var ca := cos(ang)
+				var sa := sin(ang)
+				var pts := PackedVector2Array()
+				for corner in [Vector2(0, -16), Vector2(6, 0), Vector2(0, 16), Vector2(-6, 0)]:
+					pts.append(pos + Vector2(corner.x * ca - corner.y * sa, corner.x * sa + corner.y * ca))
+				draw_colored_polygon(pts, Color(0.96, 0.94, 0.88))
+				draw_polyline(pts + PackedVector2Array([pts[0]]), Color(0.55, 0.53, 0.48), 1.5)
+				draw_line(pos - dirv * 22.0, pos - dirv * 8.0, Color(0.95, 0.93, 0.88, 0.6), 2.0)
+			"fireball":
+				# Bola api: oranye berdenyut + inti emas + pusat krem.
+				var flick := 13.0 + 2.0 * sin(time * 20.0)
+				draw_circle(pos, flick, Color(0.95, 0.45, 0.12, 0.95))
+				draw_circle(pos, flick * 0.62, Color(0.98, 0.70, 0.18, 0.95))
+				draw_circle(pos, flick * 0.32, Color(1.0, 0.88, 0.45, 0.95))
+
+
+func _draw_slashes() -> void:
+	for s in slashes:
+		var frac := clampf(float(s["t"]) / float(s["ttl"]), 0.0, 1.0)
+		var c := _tile_center(s["tile"])
+		var col: Color = s["col"]
+		var dirv := int(s["dir"])
+		# Sapuan 200 derajat: busur jejak merah di belakang bilah,
+		# bilah terang di ujung sapuan — snappy, hilang dalam 0.3 dtk.
+		var a0 := -PI * 0.75
+		var sweep := PI * 1.1 * float(dirv)
+		var a_now := a0 + sweep * frac
+		var trail_col := Color(0.72, 0.14, 0.10, 0.85 * (1.0 - frac))
+		draw_arc(c, 26.0, minf(a0, a_now), maxf(a0, a_now), 24, trail_col, 5.0)
+		var blade_end := c + Vector2(cos(a_now), sin(a_now)) * 26.0
+		var blade_col := col
+		blade_col.a = 1.0 - frac * 0.6
+		draw_line(c, blade_end, blade_col, 4.0)
+		draw_arc(c, 26.0, a_now - 0.25 * float(dirv), a_now + 0.25 * float(dirv), 12, Color(1, 1, 1, 0.9 * (1.0 - frac)), 2.0)

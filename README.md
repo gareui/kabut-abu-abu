@@ -494,6 +494,10 @@ yang di-tap, dan gerak > 1 tile = DASH.
   is invisible, or a tap opens the wrong thing, report exactly which
   object and what happened.
 
+## Combat feel: per-attack projectiles + animated pixel fire (7 Dec 2026)
+
+- **Combat feel — per-attack projectiles + animated pixel fire (Tugas 2)** — Klein (15:08 WIB): "tambahkan efek proyektil masing masing item dan animasi untuk api pixel ya semuanya sesuaikan gayanya aja." Air Bullet = pale air swirl, Paper Dagger = spinning white paper dagger, Flame Controlling = fireball; melee = steel arc + red trail, enemy slashes coloured per attacker type; Flaming Jump leaves ember bursts at both ends, Illusion a pale shimmer. Flame/torch sprites redrawn as two distinct pixel shapes (tall flame vs short+wide + detached ember) with staggered per-tile flicker + rising embers. Visual only — no damage, cost, range, cooldown, or mechanic changed; no enemy ranged attacks exist (all enemies are melee), and shields/info abilities (Spirit Vision, Divination, Damage Transfer, Paper Figurine) deliberately get no projectile. Verification: check-only 0 error, 30/30 autotests PASS (incl. new `--autotest-projectiles`), 1280×720 Xvfb screenshots read directly (air-bullet / paper-dagger / slash mid-flight, fireball + flame frames A/B). Headless CANNOT prove the feel on Klein's phone — playtest: fire Air Bullet and watch the swirl cross the board; light a fire and watch it flicker; check the slash reads on a small screen.
+
 ## Phase 3 changes
 
 - **Wound system (§1)** — enemy attacks that connect can wound (20% +
@@ -1084,6 +1088,7 @@ $GODOT --headless --path . -- --autotest-ending
 $GODOT --headless --path . -- --autotest-suspend
 $GODOT --headless --path . -- --autotest-scroll
 $GODOT --headless --path . -- --autotest-village-board
+$GODOT --headless --path . -- --autotest-projectiles
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-village-walk

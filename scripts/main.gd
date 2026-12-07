@@ -575,6 +575,21 @@ var creation_buttons: Dictionary = {}  # weapon id -> Button
 var creation_desc: Label  # deskripsi senjata yang dipilih
 var creation_start_button: Button
 var _new_game_pending: Dictionary = {}  # nilai warisan/mute menunggu creation
+# --- Ronde B: Brewing Rework + Sealed Artifact + Charms ---------------------
+var village_artifact_label: Label  # artifact yang dipakai, di desa
+var artifact_label: Label  # slot ARTIFAK di HUD dungeon (vitals_box)
+var artifact_icon: TextureRect  # ikon artifact yang dipakai (HUD dungeon)
+var forge_rows: VBoxContainer  # daftar segel + artifact di layar Forge
+var forge_msg: Label
+var forge_scroll: ScrollContainer
+var altar_rows: VBoxContainer  # daftar resep charm di layar Altar
+var altar_msg: Label
+var altar_scroll: ScrollContainer
+var charm_buttons: Dictionary = {}  # charm id -> Button (hotbar dungeon)
+var charm_count_labels: Dictionary = {}  # charm id -> Label (jumlah + sisa)
+var _brew_pending_recipe := ""  # resep menunggu pilihan jalur (popup)
+var _forge_pending_char := ""  # characteristic menunggu pilihan artifact (popup)
+var revolver_maut_used := false  # Revolver Maut sudah menyerang di pertarungan ini
 
 
 func _ready() -> void:
@@ -604,7 +619,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -678,7 +693,7 @@ func _parse_args() -> void:
 				"autotest-projectiles", "autotest-dungeon-hud",
 				"autotest-status-effects",
 				"autotest-admin", "autotest-battle-walk",
-				"autotest-round-a", "autotest-save-migration",
+				"autotest-round-a", "autotest-round-b", "autotest-save-migration",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -697,7 +712,8 @@ func _parse_args() -> void:
 				"screenshot-fire", "screenshot-dungeon-hud",
 				"screenshot-status-effects", "screenshot-admin",
 				"screenshot-battle-dash", "screenshot-creation",
-				"screenshot-human-village", "screenshot-human-dungeon"]:
+				"screenshot-human-village", "screenshot-human-dungeon",
+				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud"]:
 			autotest_mode = clean
 
 
@@ -978,7 +994,9 @@ func start_game() -> void:
 			"pos": pos,
 			"hp": int(t["hp"]), "max_hp": int(t["hp"]),
 			"dmg": int(t["dmg"]), "slow": bool(t["slow"]), "skip": false,
-			"burning": 0})  # Status Effects Langkah 1 (api): sisa giliran terbakar (0 = tidak terbakar)
+			"burning": 0,  # Status Effects Langkah 1 (api): sisa giliran terbakar (0 = tidak terbakar)
+			# Ronde B: status charm/artifact (0 = tidak aktif).
+			"sleep": 0, "passive": 0, "rooted": 0, "skip_next": 0, "dmg_debuff": 0})
 	turn = 1
 	phase = "player"
 	spirit_buff = false
@@ -986,6 +1004,13 @@ func start_game() -> void:
 	dungeon_cleared = false
 	leave_button.visible = false
 	flee_button.visible = true
+	# Ronde B: keberangkatan = 1 ekspedisi baru. Charm kedaluwarsa
+	# dihitung dari sini; Fobia Revolver Maut berlaku untuk ekspedisi
+	# ini (lihat _active_phobias).
+	save_state.data["expeditions"] = int(save_state.data.get("expeditions", 0)) + 1
+	_prune_expired_charms()
+	_prune_phobias()
+	revolver_maut_used = false
 	# Reset Stage 2 combat state.
 	_battle_cancel_walk()
 	targeting = ""
@@ -1027,6 +1052,9 @@ func start_game() -> void:
 	dungeon_info.text = "Contract: %s — defeat all enemies." % cname
 	_rebuild_ability_buttons()
 	show_screen("dungeon")
+	# Ronde B: efek negatif artifact di awal pertarungan (Madness per
+	# ekspedisi, Tawa 10%, Tumbuh Liar 15% — lihat fungsi ini).
+	_apply_artifact_battle_start()
 	_log("You enter the dungeon...")
 	_log("Defeat all enemies to win. Guard your sanity.")
 	# Phase 2: seeing a Wraith costs +5 Madness, once when the dungeon starts.
@@ -1733,6 +1761,20 @@ func _player_attack(e: Dictionary) -> void:
 		_sfx("miss")
 		return
 	var dmg := _wound_melee_damage(_weapon_dmg() + (SPIRIT_BONUS if spirit_buff else 0))
+	# Ronde B — Revolver Maut: serangan pertama tiap pertarungan +4
+	# dmg dan menembus armor (belum ada pengurang armor musuh sebelum
+	# Ronde C, jadi bagian "menembus" itu vacuous di ronde ini).
+	if str(save_state.data.get("weapon", "")) == "revolver_maut":
+		if not revolver_maut_used:
+			dmg += 4
+			_log("Revolver Maut finds the weakness! (+4)")
+		revolver_maut_used = true
+	# Ronde B — Fobia Darah: −1 dmg saat HP < 50%.
+	if _has_phobia("phobia_blood") and int(player.get("hp", 0)) * 2 < int(player.get("max_hp", 1)):
+		dmg = maxi(dmg - 1, 1)
+		_log("Fobia Darah: your hand shakes (−1).")
+	# Ronde B — musuh yang tertidur (Slumber Charm) bangun bila kena damage.
+	_wake_if_sleeping(e)
 	# Pisau Perak: +2 damage vs Roh (Wraith) — ATURAN GAME, bukan kanon.
 	if int(w.get("silver_vs_spirit", 0)) > 0 and str(e.get("type", "")) == "wraith":
 		dmg += int(w["silver_vs_spirit"])
@@ -1835,6 +1877,7 @@ func _burn_tick() -> void:
 			continue
 		if int(e.get("hp", 0)) <= 0:
 			continue
+		_wake_if_sleeping(e)
 		e["hp"] -= BURN_DMG
 		e["burning"] = int(e.get("burning", 0)) - 1
 		_fx_burn(e["pos"], BURN_DMG)
@@ -2047,6 +2090,13 @@ func _weapon_move_delta() -> int:
 func _base_moves_allowance() -> int:
 	var a := 2 if _has_body_control() else 1
 	a += _weapon_move_delta()
+	# Ronde B: Belati Kertas Abadi +1 tile gerakan/giliran (Kontrol
+	# Tubuh artifact); Fobia Gelap −1 gerakan (seluruh dungeon gelap —
+	# belum ada konsep tile gelap sebelum Ronde C).
+	if _artifact_equipped_id() == "belati_kertas":
+		a += 1
+	if _has_phobia("phobia_dark"):
+		a -= 1
 	return maxi(a, 0)
 
 
@@ -2458,6 +2508,32 @@ func _on_ability_button(ability_id: String) -> void:
 			board.queue_redraw()
 
 
+# Ronde B: tekan ikon charm di hotbar. Charm tanpa target langsung
+# dipakai (aksi gratis); charm bertarget meng-arm targeting seperti
+# ability (tap kedua membatalkan).
+func _on_charm_button(charm_id: String) -> void:
+	if phase != "player":
+		return
+	if _battle_walk_busy():
+		return
+	_close_move_preview()
+	var key := "charm_" + charm_id
+	if targeting == key:
+		targeting = ""
+		_log("Cancelled.")
+		_update_hud()
+		board.queue_redraw()
+		return
+	var c: Dictionary = GameData.CHARMS[charm_id]
+	if str(c.get("target", "none")) == "none":
+		_execute_charm(charm_id, null)
+		return
+	targeting = key
+	_log(_targeting_hint(key))
+	_update_hud()
+	board.queue_redraw()
+
+
 func _targeting_hint(ability_id: String) -> String:
 	match ability_id:
 		"paper_dagger":
@@ -2470,6 +2546,16 @@ func _targeting_hint(ability_id: String) -> String:
 			return "Flame Controlling: tap a tile within 3 tiles to set it ablaze."
 		"illusion":
 			return "Illusion: tap an empty tile within 3 tiles to place a lure."
+		"thorn_snare":
+			return "Thorn Snare: tap an enemy within 3 tiles."
+		"charm_slumber":
+			return "Slumber Charm: tap an enemy within 4 tiles to put it to sleep."
+		"charm_flaring_sun":
+			return "Flaring Sun Charm: tap an enemy within 4 tiles."
+		"charm_foulness":
+			return "Language of Foulness: tap an enemy within 3 tiles."
+		"charm_teleport":
+			return "Teleportation Charm: tap an empty tile within 4 tiles."
 	return ""
 
 
@@ -2512,6 +2598,31 @@ func _handle_targeting_click(t: Vector2i) -> void:
 				_execute_illusion(t)
 			else:
 				_log("Illusion: choose an empty tile within 3 tiles (walls block the placement).")
+		"thorn_snare":
+			var e3 = enemy_at(t)
+			if e3 == null:
+				_log("Thorn Snare: choose an enemy as the target.")
+				return
+			if chebyshev(player["pos"], t) > int(GameData.ABILITIES["thorn_snare"]["range"]):
+				_log("Thorn Snare: out of range (max 3 tiles).")
+				return
+			_execute_thorn_snare(e3)
+		"charm_slumber", "charm_flaring_sun", "charm_foulness":
+			var ce = enemy_at(t)
+			if ce == null:
+				_log("Choose an enemy as the target.")
+				return
+			var cdef: Dictionary = GameData.CHARMS[str(targeting.trim_prefix("charm_"))]
+			var crange := int(cdef["range"])
+			if chebyshev(player["pos"], t) > crange:
+				_log("Out of range (max %d tiles)." % crange)
+				return
+			_execute_charm(str(targeting.trim_prefix("charm_")), ce)
+		"charm_teleport":
+			if _teleport_targets().has(t):
+				_execute_charm("charm_teleport", t)
+			else:
+				_log("Teleportation Charm: choose an empty tile you can see within 4 tiles.")
 
 
 # Enemies within range `r` of the player (to disable buttons).
@@ -2592,6 +2703,13 @@ func targeting_enemy_valid(e: Dictionary) -> bool:
 		return chebyshev(player["pos"], e["pos"]) <= int(GameData.ABILITIES["paper_dagger"]["range"])
 	if targeting == "air_bullet":
 		return chebyshev(player["pos"], e["pos"]) <= int(GameData.ABILITIES["air_bullet"]["range"])
+	# Ronde B: Thorn Snare + charm bertarget musuh.
+	if targeting == "thorn_snare":
+		return chebyshev(player["pos"], e["pos"]) <= int(GameData.ABILITIES["thorn_snare"]["range"])
+	if targeting.begins_with("charm_"):
+		var cdef: Dictionary = GameData.CHARMS.get(str(targeting.trim_prefix("charm_")), {})
+		if not cdef.is_empty():
+			return chebyshev(player["pos"], e["pos"]) <= int(cdef.get("range", 0))
 	return false
 
 
@@ -2618,7 +2736,8 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 	if player["sp"] < 2:
 		_log("Not enough Spirituality for Paper Dagger (needs 2).")
 		return
-	if _player_sequence() == 8 and not save_state.has_item("paper", 1):
+	if _player_sequence() == 8 and _artifact_equipped_id() != "belati_kertas" \
+			and not save_state.has_item("paper", 1):
 		_log("Paper Dagger needs 1 paper (buy it at the shop).")
 		return
 	if chebyshev(player["pos"], e["pos"]) > 3:
@@ -2630,11 +2749,14 @@ func _execute_paper_dagger(e: Dictionary) -> void:
 		return
 	_mark_first_attack()
 	player["sp"] -= 2
-	if _player_sequence() == 8:
+	# Ronde B: Belati Kertas Abadi melempar tanpa kertas (Magician S7
+	# juga tidak butuh kertas — Paper as Weapons).
+	if _player_sequence() == 8 and _artifact_equipped_id() != "belati_kertas":
 		save_state.take_item("paper", 1)
 	_apply_ability_madness(0)
 	# Fase 3: Arm/Pain reduce Paper Dagger damage.
 	var dmg := _wound_melee_damage(int(GameData.ABILITIES["paper_dagger"]["damage"]))
+	_wake_if_sleeping(e)
 	e["hp"] -= dmg
 	_log("Paper Dagger! A paper dagger strikes %s: -%d HP." % [e["name"], dmg])
 	# Angka damage mendarat bersama belatinya (deferred impact) — bukan
@@ -2669,6 +2791,7 @@ func _execute_air_bullet(e: Dictionary) -> void:
 	_apply_ability_madness(0)
 	# Fase 3: Air Bullet is not reduced by arm wounds, but Pain still applies.
 	var dmg := maxi(int(GameData.ABILITIES["air_bullet"]["damage"]) - _pain_damage_penalty(), 1)
+	_wake_if_sleeping(e)
 	e["hp"] -= dmg
 	_log("Air Bullet! A blast of air slams into %s: -%d HP. (A distant blast echoes...)" % [e["name"], dmg])
 	# Angka damage mendarat bersama pusarannya (deferred impact).
@@ -2771,6 +2894,11 @@ func _use_paper_figurine() -> void:
 # is on that tile takes 3 damage/turn x 2 turns (enemies AND you).
 func _execute_flame_controlling(t: Vector2i) -> void:
 	if phase != "player":
+		return
+	# Ronde B — Fobia Api (Revolver Maut): tidak bisa pakai Flame
+	# Controlling (baik mantra Magician maupun Topeng Pembohong).
+	if _has_phobia("phobia_fire"):
+		_log("Fobia Api: you cannot use Flame Controlling.")
 		return
 	if player["sp"] < 2:
 		_log("Not enough Spirituality for Flame Controlling (needs 2).")
@@ -2908,6 +3036,9 @@ func _flee_dungeon() -> void:
 	# Fase 3: untreated wounds may get infected on leaving the dungeon.
 	_roll_infection()
 	_sync_combat_to_state()
+	# Ronde B: Revolver Maut — Fobia acak setelah pertarungan (hanya
+	# bila pemain selamat; flee/win sama-sama "setelah pertarungan").
+	_roll_revolver_phobia()
 	# Fase 4: dungeon selesai (flee) — snapshot dibuang; run sudah berakhir,
 	# jadi ambil kontrak baru setelah ini tidak butuh confirm (§5.1).
 	save_state.data["suspended_dungeon"] = null
@@ -2961,6 +3092,10 @@ func _enemy_phase() -> void:
 # the enemy is already standing beside it — the old "attack the illusion
 # first" rule. Otherwise the enemy hunts the player as before.
 func _enemy_target(e: Dictionary) -> Vector2i:
+	# Ronde B — Menarik Roh (Mata Kristal): Wraith selalu menarget
+	# pemain lebih dulu — ia mengabaikan Ilusi dan memburumu.
+	if str(e.get("type", "")) == "wraith" and _artifact_equipped_id() == "mata_kristal":
+		return player["pos"]
 	if illusion_tile.x >= 0:
 		var d_ill := chebyshev(e["pos"], illusion_tile)
 		var d_pl := chebyshev(e["pos"], player["pos"])
@@ -2971,6 +3106,24 @@ func _enemy_target(e: Dictionary) -> Vector2i:
 
 func _enemy_act(e: Dictionary) -> void:
 	var p: Vector2i = player["pos"]
+	# Ronde B: status charm/artifact — musuh yang tertidur / pasif /
+	# kehilangan giliran / terakar tidak beraksi giliran ini.
+	if int(e.get("sleep", 0)) > 0:
+		e["sleep"] = int(e.get("sleep", 0)) - 1
+		_log("%s sleeps..." % e["name"])
+		return
+	if int(e.get("passive", 0)) > 0:
+		e["passive"] = int(e.get("passive", 0)) - 1
+		_log("%s stands calm and passive..." % e["name"])
+		return
+	if int(e.get("skip_next", 0)) > 0:
+		e["skip_next"] = int(e.get("skip_next", 0)) - 1
+		_log("%s loses its turn — the roar still echoes in its head!" % e["name"])
+		return
+	if int(e.get("rooted", 0)) > 0:
+		e["rooted"] = int(e.get("rooted", 0)) - 1
+		_log("%s is rooted by thorns — it cannot move!" % e["name"])
+		return
 	var target := _enemy_target(e)
 	# Lured: the enemy reached the illusion — 1 attack shatters it.
 	if target == illusion_tile and chebyshev(e["pos"], illusion_tile) <= 1:
@@ -3008,6 +3161,17 @@ func _enemy_act(e: Dictionary) -> void:
 		# Ronde A — Parry (Pedang Militer): 25% peluang menahan serangan
 		# melee, −2 damage dari serangan itu.
 		var incoming := int(e["dmg"])
+		# Ronde B — Language of Foulness vs boss: −1 damage di giliran
+		# berikutnya (habis setelah satu serangan).
+		if int(e.get("dmg_debuff", 0)) > 0:
+			incoming = maxi(incoming - 1, 0)
+			e["dmg_debuff"] = 0
+			_log("The roar still dulls %s's blow (−1)." % e["name"])
+			if incoming <= 0:
+				_log("%s's weakened blow does nothing." % e["name"])
+				_fx_miss(p)
+				_sfx("miss")
+				return
 		var wparry: Dictionary = _weapon()
 		if float(wparry.get("parry_chance", 0.0)) > 0.0 and randf() < float(wparry["parry_chance"]):
 			incoming = maxi(incoming - int(wparry.get("parry_reduction", 0)), 0)
@@ -3084,6 +3248,7 @@ func _start_player_turn() -> void:
 					# menyulut musuh (burning 2 giliran; refresh bila kena
 					# api lagi). Diset SEBELUM damage — musuh yang mati
 					# oleh tick api ini mati terbakar, jadi menyebar.
+					_wake_if_sleeping(fe)
 					fe["burning"] = BURN_TURNS
 					fe["hp"] -= FLAME_DMG
 					_log("Flames burn %s: -%d HP." % [fe["name"], FLAME_DMG])
@@ -3234,6 +3399,8 @@ func _win() -> void:
 	# Fase 3: untreated wounds may get infected on leaving the dungeon.
 	_roll_infection()
 	_sync_combat_to_state()
+	# Ronde B: Revolver Maut — Fobia acak setelah pertarungan dimenangkan.
+	_roll_revolver_phobia()
 	# Fase 4: story hooks (§1) — langkah quest dari kontrak yang dimenangkan.
 	var story_text := _story_on_contract_win(cid)
 	# Fase 4: dungeon selesai (win) — snapshot dibuang; kontrak aktif
@@ -3345,6 +3512,11 @@ func _on_return_to_village() -> void:
 #   Magician: battle starts with preparation (fire/illusion/figurine)
 #     before the first attack (+34%/battle).
 func _add_digestion(amount: int, reason: String) -> int:
+	# Ronde B: Topeng Pembohong — pencernaan acting −25% selama dipakai
+	# (emosi mengaburkan peran).
+	if _artifact_equipped_id() == "topeng_pembohong" and amount > 0:
+		amount = maxi(int(amount * 0.75), 0)
+		reason += " (Topeng Pembohong: −25% acting)"
 	var cur := int(save_state.data.get("digestion", 0))
 	if cur >= 100:
 		return 0
@@ -4207,6 +4379,20 @@ func _on_popup_primary() -> void:
 		"suspend_resume":
 			popup_panel.visible = false
 			_resume_suspended()
+		"brew_choose_path":
+			# Ronde B: kedua jalur brew siap — primary = Karakteristik.
+			popup_panel.visible = false
+			var brid := _brew_pending_recipe
+			_brew_pending_recipe = ""
+			if brid != "":
+				_brew_recipe_path(brid, true)
+		"forge_choose_magician":
+			# Ronde B: 1 Magician Characteristic -> Topeng Pembohong.
+			popup_panel.visible = false
+			var fchar := _forge_pending_char
+			_forge_pending_char = ""
+			if fchar != "":
+				_seal_artifact(fchar, "topeng_pembohong")
 		_:
 			popup_panel.visible = false
 
@@ -4223,6 +4409,22 @@ func _on_popup_secondary() -> void:
 		"suspend_resume":
 			popup_panel.visible = false
 			_abandon_suspended()
+			return
+		"brew_choose_path":
+			# Ronde B: kedua jalur brew siap — secondary = Jalur Bahan.
+			popup_panel.visible = false
+			var brid := _brew_pending_recipe
+			_brew_pending_recipe = ""
+			if brid != "":
+				_brew_recipe_path(brid, false)
+			return
+		"forge_choose_magician":
+			# Ronde B: 1 Magician Characteristic -> Revolver Maut.
+			popup_panel.visible = false
+			var fchar := _forge_pending_char
+			_forge_pending_char = ""
+			if fchar != "":
+				_seal_artifact(fchar, "revolver_maut")
 			return
 		_:
 			popup_panel.visible = false
@@ -4496,6 +4698,20 @@ func _update_hud() -> void:
 		if int(w.get("mag", 0)) > 0:
 			wtxt += " · Ammo %d/%d" % [int(player.get("ammo", 0)), int(w["mag"])]
 		weapon_label.text = wtxt
+	# Ronde B: slot ARTIFAK di bawah slot senjata — ikon + nama +
+	# nomor registrasi + Grade. Kabut ungu = tersegel (warna label).
+	if artifact_label != null and artifact_icon != null:
+		var art_id2 := _artifact_equipped_id()
+		if art_id2 == "":
+			artifact_icon.visible = false
+			artifact_label.text = "◆ Artifact: —"
+		else:
+			var adef2: Dictionary = GameData.ARTIFACTS[art_id2]
+			artifact_icon.texture = load(str(adef2["icon"])) as Texture2D
+			artifact_icon.visible = true
+			artifact_label.text = "◆ %s — %s (Grade %d)" % [
+				str(adef2["name"]), str(save_state.data.get("artifact_equipped", "")),
+				int(adef2["grade"])]
 	if reload_button != null:
 		var w2: Dictionary = _weapon()
 		reload_button.visible = int(w2.get("mag", 0)) > 0
@@ -4559,6 +4775,8 @@ func _update_hud() -> void:
 		var ns := save_state.get_item_count("sedative")
 		sedative_button.text = "Use Sedative (%d)" % ns
 		sedative_button.disabled = phase != "player" or ns <= 0
+	# Ronde B: tombol charm di hotbar — jumlah + sisa ekspedisi.
+	_update_charm_buttons()
 	# Danger Intuition: positions of adjacent enemies (red ring in board.gd).
 	# A lured enemy hunts the illusion, not the player — it gets no ring.
 	danger_tiles.clear()
@@ -4593,11 +4811,19 @@ func _update_ability_buttons() -> void:
 				if spirit_buff:
 					dis = true
 			"paper_dagger":
-				if _player_sequence() == 8 and not save_state.has_item("paper", 1):
+				# Ronde B: Belati Kertas Abadi melempar tanpa kertas.
+				if _player_sequence() == 8 and _artifact_equipped_id() != "belati_kertas" \
+						and not save_state.has_item("paper", 1):
 					dis = true
 				if _enemies_in_range(int(a["range"])).is_empty():
 					dis = true
 			"air_bullet":
+				if _enemies_in_range(int(a["range"])).is_empty():
+					dis = true
+			"thorn_snare":
+				# Ronde B: Benih Panen — 1x per pertarungan.
+				if bool(once_used.get(id, false)):
+					dis = true
 				if _enemies_in_range(int(a["range"])).is_empty():
 					dis = true
 			"damage_transfer":
@@ -4612,7 +4838,10 @@ func _update_ability_buttons() -> void:
 				if not save_state.has_item("paper_figurine", 1):
 					dis = true
 			"flame_controlling":
-				pass  # there is always a floor tile within range 3
+				# Ronde B: Fobia Api (Revolver Maut) melarang Flame
+				# Controlling — baik mantra Magician maupun Topeng.
+				if _has_phobia("phobia_fire"):
+					dis = true
 			"illusion":
 				if illusion_tile.x >= 0:
 					dis = true
@@ -4677,25 +4906,49 @@ func _update_passive_labels() -> void:
 		return
 	var seq := _player_sequence()
 	var passives: Array[String] = []
-	# Ronde A: manusia tidak punya passive Beyonder.
-	if seq == HUMAN_SEQUENCE:
+	# Ronde A: manusia tidak punya passive Beyonder — kecuali dari
+	# artifact Grade 3 yang dipakainya (Ronde B: Mata Kristal / Belati).
+	if seq == HUMAN_SEQUENCE and _artifact_equipped_id() == "":
 		passive_label.text = "Passive — Human: no abilities yet. Your weapon is your power — brew the Seer potion to begin."
 		if intent_label != null:
 			intent_label.text = ""
 		if targeting_label != null:
 			targeting_label.text = "WEAPON"
 		return
-	passives.append("Danger Intuition: enemies about to attack are marked with a red ring.")
+	if seq == HUMAN_SEQUENCE:
+		passives.append("Human: no Beyonder passives — your artifact is your power.")
+	else:
+		passives.append("Danger Intuition: enemies about to attack are marked with a red ring.")
 	if seq <= 8:
 		passives.append("Body Control: 2 moves/turn, +25% dodge.")
 		passives.append("Danger Intuition+: the nearest enemy's intent shows below.")
 	if seq <= 7:
 		passives.append("Paper as Weapon: Paper Dagger without paper.")
 		passives.append("Water Breathing + Soft Bones: water costs 1 move in the sewers (instead of your whole move).")
+	# Ronde B: passive dari Sealed Artifact yang dipakai (+ Fobia aktif).
+	var art_p := _artifact_equipped_id()
+	if art_p == "mata_kristal":
+		passives.append("Eye of Crystal: hidden foes visible within 4 tiles, no SP — their HP shown. Spirit Lure: Wraiths hunt you first.")
+	elif art_p == "belati_kertas":
+		passives.append("Endless Paper Dagger: +1 move/turn. Unstoppable Laughter: 10% random action at each battle start.")
+	elif art_p == "topeng_pembohong":
+		passives.append("Mask of Lies: Danger Intuition — the nearest enemy's intent shows below. Emotions Overflow: +5 Madness each battle, acting −25%.")
+	elif art_p == "revolver_maut":
+		passives.append("Death Revolver: first attack each battle +4 damage, pierces armor. Random Phobia after each battle it is used in.")
+	elif art_p == "benih_panen":
+		passives.append("Harvest Seed: Thorn Snare 1x per battle. Wild Growth: 15% cannot move on the first turn.")
+	var ph_p := _active_phobias()
+	if not ph_p.is_empty():
+		var ph_descs: Array[String] = []
+		for pid in ph_p:
+			ph_descs.append("%s (%s)" % [str(GameData.PHOBIAS[pid]["name"]), str(GameData.PHOBIAS[pid]["desc"])])
+		passives.append("Phobia: " + "; ".join(ph_descs))
 	passive_label.text = "Passive — " + " ".join(passives)
 	if intent_label == null:
 		return
-	if seq <= 8 and not enemies.is_empty():
+	# Ronde B: Topeng Pembohong memberi Danger Intuition+ walau pemain
+	# belum Clown (lihat 1 aksi musuh berikutnya).
+	if (seq <= 8 or art_p == "topeng_pembohong") and not enemies.is_empty():
 		var near = null
 		var best := 999
 		for e in enemies:
@@ -4881,6 +5134,8 @@ func _build_hud() -> void:
 	_build_shop_screen()
 	_build_contracts_screen()
 	_build_brew_screen()
+	_build_forge_screen()  # Ronde B: Segel Artifact.
+	_build_altar_screen()  # Ronde B: Altar charm.
 	_build_sefirah_screen()
 	_build_end_panel()
 	_build_popup_panel()
@@ -5608,12 +5863,15 @@ func _build_dungeon_hud() -> void:
 	# the left, a numbered icon hotbar in the middle, actions at the right.
 	# The board (ends y 544) stays the focus in the middle.
 	dungeon_bottom_bar = PanelContainer.new()
-	# panel_style() with 12 px top/bottom margins: the icon row's minimum
+	# panel_style() with 8 px top/bottom margins: the icon row's minimum
 	# height is 127 px, so 16 px margins grew the bar to 175 px and pushed
 	# it past the viewport bottom (the bar is 160 px tall by geometry).
+	# Ronde B: the ARTIFAK slot row in vitals_box added ~10 px to the
+	# bar's minimum height, so margins went 12 -> 8 to keep the bar at
+	# 160 px (bottom edge 712 < 720).
 	var bottom_style := UITheme.panel_style()
-	bottom_style.content_margin_top = 12
-	bottom_style.content_margin_bottom = 12
+	bottom_style.content_margin_top = 8
+	bottom_style.content_margin_bottom = 8
 	dungeon_bottom_bar.add_theme_stylebox_override("panel", bottom_style)
 	dungeon_bottom_bar.position = Vector2(16, 552)
 	dungeon_bottom_bar.size = Vector2(1248, 160)
@@ -5665,6 +5923,24 @@ func _build_dungeon_hud() -> void:
 	weapon_label = _make_label("", 13, UITheme.GOLD)
 	weapon_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	vitals_box.add_child(weapon_label)
+	# Ronde B: slot ARTIFAK di bawah slot senjata — ikon kecil + nama +
+	# nomor registrasi + Grade (kabut ungu = tersegel, lihat _update_hud).
+	# Ikon 16 px (bukan 20) supaya bar bawah tetap 160 px — lihat
+	# komentar margin di atas.
+	var art_row := HBoxContainer.new()
+	art_row.add_theme_constant_override("separation", 6)
+	vitals_box.add_child(art_row)
+	artifact_icon = TextureRect.new()
+	artifact_icon.custom_minimum_size = Vector2(16, 16)
+	artifact_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	artifact_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	artifact_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	artifact_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	artifact_icon.visible = false
+	art_row.add_child(artifact_icon)
+	artifact_label = _make_label("", 13, UITheme.GOLD)
+	artifact_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	art_row.add_child(artifact_label)
 	# Mode Admin/Tester (ronde ini): penanda kecil yang terlihat selama
 	# mode tes aktif — supaya run tes tidak tertukar dengan run asli.
 	# Hanya visible bila tester_active (lihat _update_tester_badges).
@@ -5777,6 +6053,9 @@ func _rebuild_ability_buttons() -> void:
 	ability_buttons.clear()
 	ability_name_labels.clear()
 	ability_cost_labels.clear()
+	# Ronde B: ikon charm ikut di ability_row — ikut dibersihkan di sini.
+	charm_buttons.clear()
+	charm_count_labels.clear()
 	# Ronde A: manusia tidak punya ability — hotbar kosong (bukan Spirit
 	# Vision). _update_ability_buttons / _update_passive_labels aman
 	# dengan ability_buttons kosong.
@@ -5791,6 +6070,22 @@ func _rebuild_ability_buttons() -> void:
 		if bool(a.get("passive", false)):
 			continue
 		_add_ability_icon(id)
+	# Ronde B: skill dari Sealed Artifact yang dipakai — muncul di
+	# hotbar walau Sequence pemain belum sampai (artifact memberi
+	# kekuatan Sequence asalnya). Benih Panen = Thorn Snare (sequence
+	# 99 di data — tidak pernah ditambahkan otomatis, hanya di sini).
+	var art := _artifact_equipped_id()
+	if art == "belati_kertas" and not ability_buttons.has("paper_dagger"):
+		_add_ability_icon("paper_dagger")
+	if art == "topeng_pembohong" and not ability_buttons.has("flame_controlling"):
+		_add_ability_icon("flame_controlling")
+	if art == "benih_panen":
+		_add_ability_icon("thorn_snare")
+	# Ronde B: charm yang dimiliki — satu ikon per jenis charm (aksi
+	# GRATIS, sekali pakai lalu terbakar; jumlah di label bawah ikon).
+	var charm_counts := _charm_counts()
+	for cid in charm_counts.keys():
+		_add_charm_icon(str(cid))
 	_update_portrait()
 	_update_hud()
 
@@ -5837,6 +6132,62 @@ func _add_ability_icon(ability_id: String) -> void:
 	cost.autowrap_mode = TextServer.AUTOWRAP_OFF
 	slot.add_child(cost)
 	ability_cost_labels[ability_id] = cost
+
+
+# Ronde B: satu slot charm di hotbar (pola yang sama dengan
+# _add_ability_icon, tapi dari GameData.CHARMS, bukan ABILITIES).
+# Charm = aksi GRATIS di dungeon — menekan ikon tidak menghabiskan
+# giliran; charm yang butuh target meng-arm targeting seperti ability.
+func _add_charm_icon(charm_id: String) -> void:
+	var c: Dictionary = GameData.CHARMS[charm_id]
+	var slot := VBoxContainer.new()
+	slot.custom_minimum_size = Vector2(64, 0)
+	slot.add_theme_constant_override("separation", 1)
+	ability_row.add_child(slot)
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.custom_minimum_size = Vector2(44, 44)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.expand_icon = true
+	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	b.icon = load(str(c["icon"])) as Texture2D
+	b.tooltip_text = "%s (%s) — %s" % [str(c["name"]), str(c["deity"]), str(c["desc"])]
+	UITheme.apply_icon_button(b)
+	b.add_theme_color_override("icon_normal_color", Color(1, 1, 1))
+	b.add_theme_color_override("icon_hover_color", Color(1, 1, 1))
+	b.add_theme_color_override("icon_pressed_color", Color(1, 1, 1))
+	var dim := UITheme.STONE
+	dim.a = 0.45
+	b.add_theme_color_override("icon_disabled_color", dim)
+	b.pressed.connect(_on_charm_button.bind(charm_id))
+	slot.add_child(b)
+	charm_buttons[charm_id] = b
+	var nm := _make_label(_charm_short_name(charm_id), 11, UITheme.PARCHMENT, true)
+	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nm.custom_minimum_size = Vector2(64, 26)
+	slot.add_child(nm)
+	var count := _make_label("", 11, UITheme.GOLD, true)
+	count.autowrap_mode = TextServer.AUTOWRAP_OFF
+	slot.add_child(count)
+	charm_count_labels[charm_id] = count
+
+
+# Ronde B: refresh tombol charm tiap _update_hud — jumlah yang
+# dimiliki + sisa ekspedisi (yang paling cepat kedaluwarsa), disabled
+# bila bukan giliran pemain.
+func _update_charm_buttons() -> void:
+	for cid in charm_buttons.keys():
+		var b: Button = charm_buttons[cid]
+		var n := _charm_count(cid)
+		b.disabled = phase != "player" or n <= 0
+		var lab: Label = charm_count_labels.get(cid, null)
+		if lab != null:
+			var left := _charm_min_remaining(cid)
+			lab.text = "x%d · %d left" % [n, left]
+		var armed: bool = targeting == "charm_" + cid
+		if bool(b.get_meta("armed", false)) != armed:
+			b.set_meta("armed", armed)
+			UITheme.apply_icon_button(b, armed)
 
 
 # Pixel icon per ability (sprites/icons/ability_*.png, drawn for Tugas 3 in
@@ -6066,6 +6417,10 @@ func _build_village_screen() -> void:
 	village_weapon_label = _make_label("", 15, UITheme.GOLD)
 	stats_box.add_child(village_weapon_label)
 
+	# Ronde B: artifact yang dipakai (teks diisi _refresh_village).
+	village_artifact_label = _make_label("", 15, UITheme.GOLD)
+	stats_box.add_child(village_artifact_label)
+
 	# Tugas 2: desa sebagai PAPAN VISUAL (ala papan catur / Darkest Dungeon
 	# Hamlet) — semua fungsi desa adalah objek di atas papan, di-tap
 	# langsung. Tidak ada lagi daftar tombol di samping.
@@ -6169,6 +6524,9 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		{"id": "inn", "name": "Inn", "tile": Vector2i(1, 1), "span": 2, "icon": "res://sprites/village/inn.png"},
 		{"id": "shop", "name": "Shop", "tile": Vector2i(3, 1), "span": 2, "icon": "res://sprites/village/shop.png"},
 		{"id": "brew", "name": "Brew", "tile": Vector2i(5, 1), "span": 2, "icon": "res://sprites/village/brew.png"},
+		# Ronde B (§3.6): Altar — di samping Brew Workshop; ketuk untuk
+		# panel resep charm (seperti Contract Board -> panel).
+		{"id": "altar", "name": "Altar", "tile": Vector2i(7, 1), "span": 1, "icon": "res://sprites/village/altar.png"},
 		{"id": "mara", "name": "Mara", "tile": Vector2i(0, 2), "span": 1, "icon": "res://sprites/npc/mara.png"},
 		{"id": "thom", "name": "Thom", "tile": Vector2i(2, 2), "span": 1, "icon": "res://sprites/npc/thom.png"},
 		{"id": "dunn", "name": "Dunn", "tile": Vector2i(4, 2), "span": 1, "icon": "res://sprites/npc/dunn.png"},
@@ -6573,6 +6931,8 @@ func _village_run_action(oid: String) -> void:
 			show_screen("shop")
 		"brew":
 			show_screen("brew")
+		"altar":
+			show_screen("altar")
 		"inn":
 			_on_sleep_inn()
 		"sefirah":
@@ -6684,6 +7044,10 @@ func _build_brew_screen() -> void:
 	brew_drink_button = _make_primary_button("DRINK POTION")
 	brew_drink_button.pressed.connect(_on_drink_button_pressed)
 	v.add_child(brew_drink_button)
+	# Ronde B: Forge "Segel Artifact" — tab baru di Brew Workshop.
+	var forge_button := _make_big_button("SEGEL ARTIFAK (Forge) — seal a characteristic")
+	forge_button.pressed.connect(func() -> void: show_screen("forge"))
+	v.add_child(forge_button)
 	# The recipe list can be long — use a ScrollContainer like the shop,
 	# so the DRINK + "Back to Village" buttons stay visible.
 	var scroll := ScrollContainer.new()
@@ -6922,6 +7286,10 @@ func show_screen(sname: String) -> void:
 			_refresh_contracts()
 		"brew":
 			_refresh_brew()
+		"forge":
+			_refresh_forge()
+		"altar":
+			_refresh_altar()
 		"sefirah":
 			# New visit: rest & anchor allowances reset.
 			save_state.data["sefirah_rest_used"] = false
@@ -7182,6 +7550,25 @@ func _refresh_village() -> void:
 				int(save_state.data.get("ammo", 0)), int(vw["mag"]),
 				save_state.get_item_count("bullet")]
 		village_weapon_label.text = vwtxt
+	# Ronde B: artifact yang dipakai (nama + nomor registrasi + Grade)
+	# + Fobia aktif (dari Revolver Maut) di baris yang sama.
+	if village_artifact_label != null:
+		var art_id := _artifact_equipped_id()
+		var atxt := ""
+		if art_id == "":
+			atxt = "Artifact: none equipped (seal one at the Forge, in the Brew Workshop)."
+		else:
+			var adef: Dictionary = GameData.ARTIFACTS[art_id]
+			atxt = "Artifact: %s — %s (Grade %d)" % [
+				str(adef["name"]), str(save_state.data.get("artifact_equipped", "")),
+				int(adef["grade"])]
+		var ph := _active_phobias()
+		if not ph.is_empty():
+			var ph_names: Array[String] = []
+			for pid in ph:
+				ph_names.append(str(GameData.PHOBIAS[pid]["name"]))
+			atxt += "  ·  Phobia: " + ", ".join(ph_names)
+		village_artifact_label.text = atxt
 	# Fase 3: village item buttons show counts + disabled state.
 	if village_bandage_button != null:
 		var nb := save_state.get_item_count("bandage")
@@ -7289,6 +7676,9 @@ func _refresh_shop() -> void:
 	var whead := _make_label("WEAPONS — permanent. Switch anytime in the village; owned weapons are kept.", 16, UITheme.GOLD, true)
 	shop_rows.add_child(whead)
 	for wid in GameData.WEAPONS.keys():
+		# Ronde B: Revolver Maut bukan senjata toko (hanya dari Forge).
+		if wid == "revolver_maut":
+			continue
 		var wp: Dictionary = GameData.WEAPONS[wid]
 		var is_owned := owned_w.has(wid)
 		var is_cur: bool = wid == cur_w
@@ -7810,12 +8200,11 @@ func _refresh_brew() -> void:
 		box.add_child(UITheme.make_divider())
 		box.add_child(_make_label(str(r["desc"]), 14, UITheme.TEXT_MUTED))
 		var ings: Dictionary = r["ingredients"]
-		var lines: Array[String] = []
 		var complete := true
 		if r.has("alt_main"):
-			# Ronde A (§2.1): dua jalur — bahan ATAU karakteristik,
-			# suplemen wajib di KEDUA jalur. (UI dua kolom penuh = Ronde B;
-			# di sini dua baris jalur yang berfungsi.)
+			# Ronde B (§2.5): kartu resep dipecah DUA KOLOM — kiri
+			# "JALUR KARAKTERISTIK", kanan "JALUR BAHAN"; di bawahnya
+			# "SUPLEMEN — wajib di kedua jalur". Centang per baris.
 			var mains: Dictionary = r["mains"]
 			var supps: Dictionary = r["supplements"]
 			var alt: Dictionary = r["alt_main"]
@@ -7828,13 +8217,15 @@ func _refresh_brew() -> void:
 				var have_a: int = _ingredient_count(iid)
 				if have_a < need_a:
 					path_a_ok = false
-				a_parts.append("%s %d/%d" % [str(GameData.ITEMS[iid]["name"]), have_a, need_a])
+				a_parts.append("%s %s %d/%d" % ["✓" if have_a >= need_a else "✗",
+					str(GameData.ITEMS[iid]["name"]), have_a, need_a])
 			for iid in alt.keys():
 				var need_b: int = int(alt[iid])
 				var have_b: int = _ingredient_count(iid)
 				if have_b < need_b:
 					path_b_ok = false
-				b_parts.append("%s %d/%d" % [str(GameData.ITEMS[iid]["name"]), have_b, need_b])
+				b_parts.append("%s %s %d/%d" % ["✓" if have_b >= need_b else "✗",
+					str(GameData.ITEMS[iid]["name"]), have_b, need_b])
 			var supp_ok := true
 			var s_parts: Array[String] = []
 			for iid in supps.keys():
@@ -7842,12 +8233,30 @@ func _refresh_brew() -> void:
 				var have_s: int = _ingredient_count(iid)
 				if have_s < need_s:
 					supp_ok = false
-				s_parts.append("%s %d/%d" % [str(GameData.ITEMS[iid]["name"]), have_s, need_s])
+				s_parts.append("%s %s %d/%d" % ["✓" if have_s >= need_s else "✗",
+					str(GameData.ITEMS[iid]["name"]), have_s, need_s])
 			complete = supp_ok and (path_a_ok or path_b_ok)
-			lines.append("%s JALUR BAHAN: %s" % ["✓" if path_a_ok else "✗", ", ".join(a_parts)])
-			lines.append("%s JALUR KARAKTERISTIK: %s" % ["✓" if path_b_ok else "✗", ", ".join(b_parts)])
-			lines.append("%s SUPLEMEN (wajib di kedua jalur): %s" % ["✓" if supp_ok else "✗", ", ".join(s_parts)])
+			var cols := HBoxContainer.new()
+			cols.add_theme_constant_override("separation", 16)
+			box.add_child(cols)
+			var col_b := VBoxContainer.new()
+			col_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			col_b.add_theme_constant_override("separation", 2)
+			cols.add_child(col_b)
+			col_b.add_child(_make_label("JALUR KARAKTERISTIK %s" % ("✓" if path_b_ok else "✗"), 14, UITheme.GOLD))
+			for part in b_parts:
+				col_b.add_child(_make_label(part, 14))
+			var col_a := VBoxContainer.new()
+			col_a.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			col_a.add_theme_constant_override("separation", 2)
+			cols.add_child(col_a)
+			col_a.add_child(_make_label("JALUR BAHAN %s" % ("✓" if path_a_ok else "✗"), 14, UITheme.GOLD))
+			for part in a_parts:
+				col_a.add_child(_make_label(part, 14))
+			box.add_child(_make_label("SUPLEMEN — wajib di kedua jalur %s: %s" % [
+				"✓" if supp_ok else "✗", ", ".join(s_parts)], 14))
 		else:
+			var lines: Array[String] = []
 			for iid in ings.keys():
 				var need: int = int(ings[iid])
 				var have: int = _ingredient_count(iid)
@@ -7855,7 +8264,7 @@ func _refresh_brew() -> void:
 					complete = false
 				var mark := "✓" if have >= need else "✗"
 				lines.append("%s %s %d/%d" % [mark, str(GameData.ITEMS[iid]["name"]), have, need])
-		box.add_child(_make_label("\n".join(lines), 15))
+			box.add_child(_make_label("\n".join(lines), 15))
 		var brew_b := _make_big_button("BREW")
 		brew_b.disabled = not complete
 		brew_b.pressed.connect(_brew_recipe.bind(rid))
@@ -7870,10 +8279,9 @@ func _brew_recipe(recipe_id: String) -> void:
 	_sfx("click")
 	var r: Dictionary = GameData.RECIPES[recipe_id]
 	var ings: Dictionary = r["ingredients"]
-	# Ronde A (§2.1): resep dengan alt_main (S9) bisa diracik lewat DUA
-	# jalur — bahan ATAU karakteristik — suplemen wajib di keduanya.
-	# Bila kedua jalur siap, jalur karakteristik dipakai dulu (lebih
-	# langka bahannya di tas; bahan bisa dibeli lagi di toko).
+	# Ronde B (§2.5): SEMUA resep kini dua jalur (bahan ATAU
+	# karakteristik — suplemen wajib di keduanya). Bila kedua jalur
+	# siap, pemain memilih lewat popup kecil.
 	if r.has("alt_main"):
 		var mains: Dictionary = r["mains"]
 		var supps: Dictionary = r["supplements"]
@@ -7898,23 +8306,27 @@ func _brew_recipe(recipe_id: String) -> void:
 			brew_msg.text = "Missing supplements (needed in BOTH paths): " + ", ".join(missing_s) + "."
 			return
 		if not path_a_ok and not path_b_ok:
-			brew_msg.text = "Missing main ingredients: brew via the Bahan path (Lavos Blood + Star Crystal) or the Characteristic path (1 Seer Characteristic)."
-			return
-		var use: Dictionary = {}
-		if path_b_ok:
-			for iid in alt.keys():
-				use[iid] = int(alt[iid])
-		else:
+			var missing_a: Array[String] = []
 			for iid in mains.keys():
-				use[iid] = int(mains[iid])
-		for iid in supps.keys():
-			use[iid] = int(supps[iid])
-		_take_brew_ingredients(use)
-		save_state.add_item(str(r["result"]), 1)
-		save_state.save()
-		_refresh_brew()
-		_sfx("brew")
-		brew_msg.text = "Successfully brewed %s! Potion added to inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
+				if _ingredient_count(iid) < int(mains[iid]):
+					missing_a.append(str(GameData.ITEMS[iid]["name"]))
+			var missing_b: Array[String] = []
+			for iid in alt.keys():
+				if _ingredient_count(iid) < int(alt[iid]):
+					missing_b.append(str(GameData.ITEMS[iid]["name"]))
+			brew_msg.text = "Jalur Bahan kurang: %s. Jalur Karakteristik kurang: %s." % [
+				", ".join(missing_a), ", ".join(missing_b)]
+			return
+		if path_a_ok and path_b_ok:
+			_brew_pending_recipe = recipe_id
+			_show_popup("BREW — CHOOSE A PATH",
+				"Both paths are ready for %s.\n\nJALUR BAHAN: %s\nJALUR KARAKTERISTIK: %s\n\nSupplements are required in both paths (already checked)." % [
+					str(r["name"]),
+					", ".join(_ingredient_names(mains)),
+					", ".join(_ingredient_names(alt))],
+				"brew_choose_path", "JALUR KARAKTERISTIK", "JALUR BAHAN")
+			return
+		_brew_recipe_path(recipe_id, path_b_ok)
 		return
 	var missing: Array[String] = []
 	for iid in ings.keys():
@@ -7931,6 +8343,38 @@ func _brew_recipe(recipe_id: String) -> void:
 	brew_msg.text = "Successfully brewed %s! Potion added to inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
 
 
+# Ronde B: nama bahan untuk popup pilihan jalur.
+func _ingredient_names(ings: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	for iid in ings.keys():
+		out.append(str(GameData.ITEMS[iid]["name"]))
+	return out
+
+
+# Ronde B: racik lewat satu jalur yang sudah dicek siap.
+# use_char_path = true -> Jalur Karakteristik, false -> Jalur Bahan.
+func _brew_recipe_path(recipe_id: String, use_char_path: bool) -> void:
+	var r: Dictionary = GameData.RECIPES[recipe_id]
+	var supps: Dictionary = r["supplements"]
+	var use: Dictionary = {}
+	if use_char_path:
+		for iid in (r["alt_main"] as Dictionary).keys():
+			use[iid] = int((r["alt_main"] as Dictionary)[iid])
+	else:
+		for iid in (r["mains"] as Dictionary).keys():
+			use[iid] = int((r["mains"] as Dictionary)[iid])
+	for iid in supps.keys():
+		use[iid] = int(supps[iid])
+	_take_brew_ingredients(use)
+	save_state.add_item(str(r["result"]), 1)
+	save_state.save()
+	_refresh_brew()
+	_sfx("brew")
+	brew_msg.text = "Successfully brewed %s via the %s path! Potion added to inventory." % [
+		str(GameData.ITEMS[str(r["result"])]["name"]),
+		"Characteristic" if use_char_path else "Ingredients"]
+
+
 # Konsumsi bahan brew: karakteristik dari data["characteristics"], bahan
 # lain dari inventory. Dipakai _brew_recipe (kedua jalur).
 func _take_brew_ingredients(use: Dictionary) -> void:
@@ -7943,6 +8387,670 @@ func _take_brew_ingredients(use: Dictionary) -> void:
 			save_state.data["characteristics"] = ch
 		else:
 			save_state.take_item(iid, int(use[iid]))
+
+
+# --- Ronde B: Sealed Artifact + Charms (DESIGN §3.2–§3.6) -----------------
+# Artifact yang dipakai (dicari lewat nomor registrasi di
+# data["artifact_equipped"]); "" = tidak ada.
+func _artifact_equipped_id() -> String:
+	var reg := str(save_state.data.get("artifact_equipped", ""))
+	if reg == "":
+		return ""
+	return str(_artifact_by_reg(reg).get("id", ""))
+
+
+func _artifact_by_reg(reg: String) -> Dictionary:
+	for a in save_state.data.get("artifacts", []):
+		if str(a.get("reg", "")) == reg:
+			return a
+	return {}
+
+
+# Nomor registrasi acak format kanon (§3.2): G3 -> "3-XXXX" (0001–1999),
+# G2 -> "2-XXX" (001–999). Angka kanon yang dikenal dikecualikan
+# (ARTIFACT_REG_EXCLUDED); nomor yang sudah dipakai di run ini tidak
+# dipakai lagi (disimpan di data["used_registrations"]).
+func _artifact_reg_number(grade: int) -> String:
+	var used: Array = save_state.data.get("used_registrations", [])
+	var excluded: Array = GameData.ARTIFACT_REG_EXCLUDED.get(grade, [])
+	var guard := 0
+	while guard < 5000:
+		guard += 1
+		var n := randi_range(1, 1999) if grade == 3 else randi_range(1, 999)
+		if excluded.has(n):
+			continue
+		var reg := "%d-%04d" % [grade, n] if grade == 3 else "%d-%03d" % [grade, n]
+		if used.has(reg):
+			continue
+		used.append(reg)
+		save_state.data["used_registrations"] = used
+		return reg
+	push_error("Ronde B: registration number space exhausted (grade %d)" % grade)
+	return "%d-0000" % grade
+
+
+# Segel: 1 characteristic + 25 gold -> 1 artifact (pemetaan tetap,
+# bukan acak). Dipanggil langsung, atau lewat popup pilihan Magician
+# (Topeng vs Revolver — 1 characteristic = 1 artifact).
+func _seal_artifact(char_id: String, artifact_id: String) -> void:
+	_sfx("click")
+	if not GameData.ARTIFACTS.has(artifact_id):
+		return
+	var adef: Dictionary = GameData.ARTIFACTS[artifact_id]
+	if str(adef["from"]) != char_id:
+		forge_msg.text = "%s cannot be sealed from that characteristic." % str(adef["name"])
+		return
+	if _ingredient_count(char_id) < 1:
+		forge_msg.text = "You don't have a %s." % str(GameData.ITEMS[char_id]["name"])
+		return
+	if int(save_state.data.get("gold", 0)) < GameData.FORGE_SEAL_GOLD:
+		forge_msg.text = "Sealing costs %d gold." % GameData.FORGE_SEAL_GOLD
+		return
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	ch[char_id] = int(ch.get(char_id, 0)) - 1
+	if int(ch[char_id]) <= 0:
+		ch.erase(char_id)
+	save_state.data["characteristics"] = ch
+	save_state.add_gold(-GameData.FORGE_SEAL_GOLD)
+	var reg := _artifact_reg_number(int(adef["grade"]))
+	var owned: Array = save_state.data.get("artifacts", [])
+	owned.append({"id": artifact_id, "reg": reg, "grade": int(adef["grade"])})
+	save_state.data["artifacts"] = owned
+	save_state.save()
+	_refresh_forge()
+	forge_msg.text = "Sealed! %s — %s (Grade %d) now rests in Sefirah Castle." % [
+		str(adef["name"]), reg, int(adef["grade"])]
+
+
+# Equip: max 1 artifact dipakai; ganti hanya di desa (Forge hanya ada
+# di desa). Grade 2 TERKUNCI untuk manusia biasa (§3.2).
+# Revolver Maut menggantikan revolver biasa di slot senjata (tetap
+# butuh peluru); senjata lama disimpan dan dikembalikan saat dilepas.
+func _equip_artifact(reg: String) -> void:
+	_sfx("click")
+	var a := _artifact_by_reg(reg)
+	if a.is_empty():
+		return
+	var art_id := str(a.get("id", ""))
+	var adef: Dictionary = GameData.ARTIFACTS[art_id]
+	if int(adef["grade"]) == 2 and _is_human():
+		forge_msg.text = "Kekuatan ini akan menghancurkan orang biasa. (Grade 2 artifacts cannot be worn by humans.)"
+		return
+	if str(save_state.data.get("artifact_equipped", "")) == reg:
+		return
+	_unequip_artifact()
+	save_state.data["artifact_equipped"] = reg
+	if art_id == "revolver_maut":
+		save_state.data["weapon_before_maut"] = str(save_state.data.get("weapon", "belati_tua"))
+		save_state.data["weapon"] = "revolver_maut"
+		var take := mini(6, save_state.get_item_count("bullet"))
+		save_state.take_item("bullet", take)
+		save_state.data["ammo"] = take
+	save_state.save()
+	_refresh_forge()
+	forge_msg.text = "Equipped %s — %s." % [str(adef["name"]), reg]
+
+
+func _unequip_artifact() -> void:
+	var cur := _artifact_equipped_id()
+	if cur == "":
+		return
+	if cur == "revolver_maut":
+		var prev := str(save_state.data.get("weapon_before_maut", ""))
+		if prev != "" and GameData.WEAPONS.has(prev):
+			save_state.data["weapon"] = prev
+		else:
+			save_state.data["weapon"] = "belati_tua"
+		save_state.data["weapon_before_maut"] = ""
+		# Peluru di magasin Revolver Maut kembali ke tas.
+		save_state.add_item("bullet", int(save_state.data.get("ammo", 0)))
+		save_state.data["ammo"] = 0
+	save_state.data["artifact_equipped"] = ""
+	save_state.save()
+
+
+# Murnikan: 10 gold -> artifact hancur, kembali jadi characteristic
+# aslinya (§3.2 — kanon). Nomor registrasi TIDAK dipakai lagi di run
+# ini (tetap di used_registrations).
+func _purify_artifact(reg: String) -> void:
+	_sfx("click")
+	var a := _artifact_by_reg(reg)
+	if a.is_empty():
+		return
+	if int(save_state.data.get("gold", 0)) < GameData.FORGE_PURIFY_GOLD:
+		forge_msg.text = "Purifying costs %d gold." % GameData.FORGE_PURIFY_GOLD
+		return
+	var art_id := str(a.get("id", ""))
+	var adef: Dictionary = GameData.ARTIFACTS[art_id]
+	if str(save_state.data.get("artifact_equipped", "")) == reg:
+		_unequip_artifact()
+	var owned: Array = save_state.data.get("artifacts", [])
+	owned.erase(a)
+	save_state.data["artifacts"] = owned
+	save_state.add_gold(-GameData.FORGE_PURIFY_GOLD)
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	var cid := str(adef["from"])
+	ch[cid] = int(ch.get(cid, 0)) + 1
+	save_state.data["characteristics"] = ch
+	save_state.save()
+	_refresh_forge()
+	forge_msg.text = "%s — %s is purified back into a %s." % [
+		str(adef["name"]), reg, str(GameData.ITEMS[cid]["name"])]
+
+
+# --- Fobia Revolver Maut (§3.3) --------------------------------------------
+# Phobia aktif selama expeditions <= until (ekspedisi berikutnya
+# setelah didapat). "until" = expeditions saat didapat + 1.
+func _active_phobias() -> Array:
+	var out: Array = []
+	var exp := int(save_state.data.get("expeditions", 0))
+	for p in save_state.data.get("phobias", []):
+		if exp <= int(p.get("until", 0)):
+			out.append(str(p.get("id", "")))
+	return out
+
+
+func _has_phobia(phobia_id: String) -> bool:
+	return _active_phobias().has(phobia_id)
+
+
+func _prune_phobias() -> void:
+	var exp := int(save_state.data.get("expeditions", 0))
+	var kept: Array = []
+	for p in save_state.data.get("phobias", []):
+		if exp <= int(p.get("until", 0)):
+			kept.append(p)
+	save_state.data["phobias"] = kept
+
+
+# Setelah tiap pertarungan di mana Revolver Maut dipakai: 25% peluang
+# mendapat 1 Fobia acak untuk ekspedisi berikutnya. Dipanggil _win /
+# _flee_dungeon (hanya bila pemain selamat dari pertarungan itu).
+func _roll_revolver_phobia() -> void:
+	if str(save_state.data.get("weapon", "")) != "revolver_maut" or not revolver_maut_used:
+		return
+	if randf() >= 0.25:
+		return
+	var ids: Array = GameData.PHOBIAS.keys()
+	var pick := str(ids[randi() % ids.size()])
+	var ph: Array = save_state.data.get("phobias", [])
+	ph.append({"id": pick, "until": int(save_state.data.get("expeditions", 0)) + 1})
+	save_state.data["phobias"] = ph
+	_log("Revolver Maut leaves its mark: %s — for the next expedition." % str(GameData.PHOBIAS[pick]["name"]))
+
+
+# --- Charms (§3.6) ----------------------------------------------------------
+func _owned_charms() -> Array:
+	return save_state.data.get("charms", [])
+
+
+func _charm_counts() -> Dictionary:
+	var out := {}
+	for c in _owned_charms():
+		var cid := str(c.get("id", ""))
+		out[cid] = int(out.get(cid, 0)) + 1
+	return out
+
+
+func _charm_count(charm_id: String) -> int:
+	return int(_charm_counts().get(charm_id, 0))
+
+
+# Sisa ekspedisi charm ini: dibuat di "made", kedaluwarsa setelah 3
+# ekspedisi (CHARM_LIFETIME_EXPEDITIONS).
+func _charm_remaining(entry: Dictionary) -> int:
+	return GameData.CHARM_LIFETIME_EXPEDITIONS - (
+		int(save_state.data.get("expeditions", 0)) - int(entry.get("made", 0)))
+
+
+func _charm_min_remaining(charm_id: String) -> int:
+	var best := 99
+	for c in _owned_charms():
+		if str(c.get("id", "")) == charm_id:
+			best = mini(best, _charm_remaining(c))
+	return 0 if best == 99 else maxi(best, 0)
+
+
+func _charm_short_name(charm_id: String) -> String:
+	match charm_id:
+		"charm_slumber":
+			return "Slumber"
+		"charm_requiem":
+			return "Requiem"
+		"charm_flaring_sun":
+			return "Flaring Sun"
+		"charm_shriek":
+			return "Shriek"
+		"charm_foulness":
+			return "Foulness"
+		"charm_teleport":
+			return "Teleport"
+	return str(GameData.CHARMS[charm_id]["name"])
+
+
+# Charm kedaluwarsa hilang begitu saja saat keberangkatan berikutnya
+# (spirituality-nya habis — §3.6.2). Dipanggil di start_game.
+func _prune_expired_charms() -> void:
+	var kept: Array = []
+	for c in _owned_charms():
+		if _charm_remaining(c) > 0:
+			kept.append(c)
+		else:
+			_log("Your %s crumbles to dust — its spirituality is spent." % str(GameData.CHARMS[str(c.get("id", ""))]["name"]))
+	save_state.data["charms"] = kept
+
+
+# Buat charm di Altar: 1 bahan potion + gold + doa (dewa = domain charm).
+func _craft_charm(charm_id: String) -> void:
+	_sfx("click")
+	var c: Dictionary = GameData.CHARMS[charm_id]
+	var ing := str(c["ingredient"])
+	if not save_state.has_item(ing, 1):
+		altar_msg.text = "You need 1 %s to craft %s." % [str(GameData.ITEMS[ing]["name"]), str(c["name"])]
+		return
+	if int(save_state.data.get("gold", 0)) < int(c["gold"]):
+		altar_msg.text = "Crafting %s costs %d gold (ritual candles, blessed metal)." % [str(c["name"]), int(c["gold"])]
+		return
+	save_state.take_item(ing, 1)
+	save_state.add_gold(-int(c["gold"]))
+	var owned: Array = save_state.data.get("charms", [])
+	owned.append({"id": charm_id, "made": int(save_state.data.get("expeditions", 0))})
+	save_state.data["charms"] = owned
+	save_state.save()
+	_refresh_altar()
+	altar_msg.text = "Crafted %s (%s) — it burns out after %d expeditions." % [
+		str(c["name"]), str(c["deity"]), GameData.CHARM_LIFETIME_EXPEDITIONS]
+
+
+# Efek negatif artifact di awal pertarungan (§3.3). Efek per ekspedisi
+# 2x untuk manusia biasa (§3.2); Topeng (Grade 2) tidak bisa dipakai
+# manusia, jadi tidak ada pengganda di sana.
+func _apply_artifact_battle_start() -> void:
+	var art := _artifact_equipped_id()
+	if art == "":
+		return
+	var mult := 2 if _is_human() else 1
+	if art == "mata_kristal":
+		var g1 := _gain_madness(2 * mult)
+		_log("The Eye of Crystal draws the dead close: +%d %s (Spirit Lure)." % [g1, _sanity_word()])
+	elif art == "belati_kertas":
+		var g2 := _gain_madness(2 * mult)
+		_log("The Endless Paper Dagger hums with laughter: +%d %s." % [g2, _sanity_word()])
+		if randf() < 0.10:
+			var spots := _free_adjacent_tiles(player["pos"])
+			if not spots.is_empty():
+				player["pos"] = spots[randi() % spots.size()]
+				_log("Unstoppable Laughter! Your feet step on their own — 1 random action.")
+	elif art == "topeng_pembohong":
+		var g3 := _gain_madness(5)
+		_log("The Mask of Lies stirs your emotions: +%d Madness." % g3)
+	elif art == "benih_panen":
+		if randf() < 0.15:
+			moves_left = 0
+			_log("Wild Growth! Roots clutch your feet — you cannot move on the first turn.")
+
+
+# Musuh boss (untuk Slumber / Foulness yang dilemahkan vs boss).
+func _is_boss(e: Dictionary) -> bool:
+	return str(e.get("type", "")) == "harvester"
+
+
+# Tidur berakhir bila musuh kena damage ("Bangun bila kena damage").
+func _wake_if_sleeping(e: Dictionary) -> void:
+	if int(e.get("sleep", 0)) > 0:
+		e["sleep"] = 0
+		_log("%s wakes up!" % str(e.get("name", "")))
+
+
+# Tile tujuan Teleportation Charm: tile kosong yang terlihat dalam
+# radius 4 (BFS-reachable = terlihat di papan; tidak memicu serangan
+# kesempatan — gerakan tidak pernah memicu serangan di game ini).
+func _teleport_targets() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for t in _reachable_floor_tiles(player["pos"]):
+		if t == player["pos"]:
+			continue
+		if chebyshev(player["pos"], t) > 4:
+			continue
+		if is_occupied(t) or is_water(t):
+			continue
+		out.append(t)
+	return out
+
+
+# Pakai charm di dungeon — AKSI GRATIS (§3.6.2): tidak menghabiskan
+# giliran, tidak memanggil _end_player_turn. Charm terbakar & hilang.
+# target: musuh (Dictionary) untuk slumber/flaring/foulness, tile
+# (Vector2i) untuk teleport, null untuk requiem/shriek.
+func _execute_charm(charm_id: String, target: Variant) -> void:
+	if phase != "player":
+		return
+	# Konsumsi: salinan yang paling cepat kedaluwarsa terbakar dulu.
+	var owned: Array = save_state.data.get("charms", [])
+	var idx := -1
+	var best_left := 999
+	for i in range(owned.size()):
+		var cc: Dictionary = owned[i]
+		if str(cc.get("id", "")) != charm_id:
+			continue
+		var left := _charm_remaining(cc)
+		if left < best_left:
+			best_left = left
+			idx = i
+	if idx < 0:
+		_log("You have no %s left." % str(GameData.CHARMS[charm_id]["name"]))
+		return
+	owned.remove_at(idx)
+	save_state.data["charms"] = owned
+	var cdef: Dictionary = GameData.CHARMS[charm_id]
+	targeting = ""
+	_log(str(cdef["mantra"]))
+	match charm_id:
+		"charm_slumber":
+			var e = target
+			var turns := 1 if _is_boss(e) else 2
+			e["sleep"] = turns
+			_log("%s falls asleep for %d turn%s." % [str(e.get("name", "")), turns, "s" if turns > 1 else ""])
+			if board != null:
+				board.flash_tile(e["pos"], Color(0.5, 0.6, 1.0))
+		"charm_requiem":
+			var calmed := 0
+			for e2 in enemies:
+				if str(e2.get("type", "")) == "wraith" and chebyshev(player["pos"], e2["pos"]) <= int(cdef["range"]):
+					e2["passive"] = 3
+					calmed += 1
+			player["madness"] = maxi(int(player.get("madness", 0)) - 5, 0)
+			if calmed > 0:
+				_log("The Wraiths grow quiet — passive for 3 turns. Madness −5.")
+			else:
+				_log("No spirits nearby — only the calm remains. Madness −5.")
+		"charm_flaring_sun":
+			var e3 = target
+			_wake_if_sleeping(e3)
+			e3["hp"] -= 8
+			e3["burning"] = BURN_TURNS
+			_log("A pillar of light strikes %s: −8 HP, burning!" % str(e3.get("name", "")))
+			_fx_burn(e3["pos"], 8)
+			if int(e3["hp"]) <= 0:
+				_kill_enemy(e3)
+		"charm_shriek":
+			var hit := 0
+			for e4 in enemies.duplicate():
+				if chebyshev(player["pos"], e4["pos"]) <= int(cdef["range"]):
+					_wake_if_sleeping(e4)
+					e4["hp"] -= 3
+					hit += 1
+					_log("The shriek tears through %s: −3 HP." % str(e4.get("name", "")))
+					if int(e4["hp"]) <= 0:
+						_kill_enemy(e4)
+			if hit == 0:
+				_log("The shriek fades — no enemy close enough.")
+		"charm_foulness":
+			var e5 = target
+			if _is_boss(e5):
+				e5["dmg_debuff"] = 1
+				_log("%s hears the roar — −1 damage on its next turn." % str(e5.get("name", "")))
+			else:
+				e5["skip_next"] = 1
+				_log("%s hears a terrible roar — it loses its next turn!" % str(e5.get("name", "")))
+		"charm_teleport":
+			var dest: Vector2i = target
+			var dist := chebyshev(player["pos"], dest)
+			player["pos"] = dest
+			if board != null:
+				board.spawn_particles(dest, "dust")
+				board.flash_tile(dest, Color(0.5, 0.7, 1.0))
+			_log("You step through the Door — and appear %d tiles away." % dist)
+	save_state.save()
+	_rebuild_ability_buttons()
+	_update_hud()
+	board.queue_redraw()
+	_check_end()
+
+
+# Thorn Snare (Benih Panen, §3.3): 1x per pertarungan, 3 dmg + musuh
+# tidak bisa bergerak 1 giliran. 0 SP — kekuatan artifact, bukan mantra.
+func _execute_thorn_snare(e: Dictionary) -> void:
+	if phase != "player":
+		return
+	if bool(once_used.get("thorn_snare", false)):
+		_log("Thorn Snare already used in this battle.")
+		return
+	if chebyshev(player["pos"], e["pos"]) > 3:
+		_log("Thorn Snare: target out of range.")
+		return
+	_mark_first_attack()
+	once_used["thorn_snare"] = true
+	_wake_if_sleeping(e)
+	e["hp"] -= 3
+	e["rooted"] = 1
+	_log("Thorn Snare! Roots erupt under %s: −3 HP, it cannot move for 1 turn." % str(e.get("name", "")))
+	if board != null:
+		board.spawn_particles(e["pos"], "dust")
+		board.flash_tile(e["pos"], Color(0.4, 0.7, 0.3))
+	_sfx("hit")
+	if int(e["hp"]) <= 0:
+		_kill_enemy(e)
+	targeting = ""
+	_update_hud()
+	board.queue_redraw()
+	_end_player_turn()
+
+
+# --- Screen: Forge "Segel Artifact" (Ronde B, §3.2) ------------------------
+func _build_forge_screen() -> void:
+	var v := _new_screen("forge")
+	v.add_theme_constant_override("separation", 8)
+	v.add_child(_make_title_label("FORGE — SEAL ARTIFACT", 32, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
+	v.add_child(_make_label("The gray fog above Sefirah Castle seals a Beyonder Characteristic into a Sealed Artifact. 1 characteristic + 25 gold = 1 artifact. Max 1 artifact worn at a time — swap only here, in the village. Artifacts cannot be sold; purify one (10 gold) to get its characteristic back.",
+		15, UITheme.TEXT_MUTED, true))
+	var scroll := ScrollContainer.new()
+	forge_scroll = scroll
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(0, 380)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
+	v.add_child(scroll)
+	forge_rows = VBoxContainer.new()
+	forge_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	forge_rows.add_theme_constant_override("separation", 16)
+	scroll.add_child(forge_rows)
+	forge_msg = _make_label("", 15, UITheme.GOLD, true)
+	v.add_child(forge_msg)
+	var back := _make_big_button("Back to Brew Workshop")
+	back.pressed.connect(func() -> void: show_screen("brew"))
+	v.add_child(back)
+
+
+func _refresh_forge() -> void:
+	forge_msg.text = ""
+	for c in forge_rows.get_children():
+		forge_rows.remove_child(c)
+		c.queue_free()
+	var gold := int(save_state.data.get("gold", 0))
+	var equipped_reg := str(save_state.data.get("artifact_equipped", ""))
+	forge_rows.add_child(_make_label("Gold: %d  ·  Worn now: %s" % [
+		gold, equipped_reg if equipped_reg != "" else "—"], 16, UITheme.GOLD, true))
+	# --- Segel: satu baris per characteristic yang bisa disegel ---
+	forge_rows.add_child(_make_label("SEAL A CHARACTERISTIC — 1 characteristic + 25 gold", 16, UITheme.GOLD, true))
+	var ch_owned: Dictionary = save_state.data.get("characteristics", {})
+	for aid in GameData.ARTIFACTS.keys():
+		var adef: Dictionary = GameData.ARTIFACTS[aid]
+		# Magician punya 2 artifact (Topeng / Revolver) — satu baris
+		# saja, pilihannya lewat popup saat SEAL ditekan.
+		if aid == "revolver_maut":
+			continue
+		var cid := str(adef["from"])
+		var have := int(ch_owned.get(cid, 0))
+		var box := VBoxContainer.new()
+		box.add_theme_constant_override("separation", 4)
+		var target_txt := str(adef["name"])
+		if cid == "characteristic_magician":
+			target_txt = "Topeng Pembohong OR Revolver Maut (choose when sealing)"
+		box.add_child(_make_label("%s x%d  →  %s (Grade %d)" % [
+			str(GameData.ITEMS[cid]["name"]), have, target_txt, int(adef["grade"])], 16, UITheme.PARCHMENT))
+		box.add_child(_make_label(str(adef["desc"]), 14, UITheme.TEXT_MUTED))
+		if cid == "characteristic_harvest_priest":
+			box.add_child(_make_label("Only from the Harvest Priest boss (Round D) — not from brewing.", 14, UITheme.TEXT_MUTED))
+		var seal_b := _make_big_button("SEAL — 25 gold")
+		seal_b.disabled = have < 1 or gold < GameData.FORGE_SEAL_GOLD
+		if cid == "characteristic_magician":
+			seal_b.pressed.connect(_on_seal_magician_pressed)
+		else:
+			seal_b.pressed.connect(_seal_artifact.bind(cid, aid))
+		box.add_child(seal_b)
+		var card := UITheme.make_card()
+		card.add_child(box)
+		forge_rows.add_child(card)
+	# --- Artifact yang dimiliki ---
+	forge_rows.add_child(_make_label("YOUR ARTIFACTS — max 1 worn (swap only here)", 16, UITheme.GOLD, true))
+	var owned: Array = save_state.data.get("artifacts", [])
+	if owned.is_empty():
+		forge_rows.add_child(_make_label("No artifacts yet — seal a characteristic above.", 15, UITheme.TEXT_MUTED))
+	for a in owned:
+		var aid2 := str(a.get("id", ""))
+		var adef2: Dictionary = GameData.ARTIFACTS[aid2]
+		var reg := str(a.get("reg", ""))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var icon := TextureRect.new()
+		icon.custom_minimum_size = Vector2(44, 44)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.texture = load(str(adef2["icon"])) as Texture2D
+		row.add_child(icon)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 2)
+		info.add_child(_make_label("%s — %s (Grade %d)%s" % [
+			str(adef2["name"]), reg, int(adef2["grade"]),
+			"  ★ WORN" if reg == equipped_reg else ""], 16))
+		info.add_child(_make_label(str(adef2["desc"]), 14, UITheme.TEXT_MUTED))
+		info.add_child(_make_label("Negative: " + str(adef2["negative"]), 14, UITheme.BLOOD_TEXT))
+		row.add_child(info)
+		if reg == equipped_reg:
+			var un_b := _make_button("UNEQUIP", 16)
+			un_b.custom_minimum_size = Vector2(84, 48)
+			un_b.pressed.connect(_on_unequip_artifact_pressed)
+			row.add_child(un_b)
+		else:
+			var eq_b := _make_button("EQUIP", 16)
+			eq_b.custom_minimum_size = Vector2(84, 48)
+			eq_b.disabled = int(adef2["grade"]) == 2 and _is_human()
+			eq_b.pressed.connect(_equip_artifact.bind(reg))
+			row.add_child(eq_b)
+		var pur_b := _make_button("PURIFY 10", 16)
+		pur_b.custom_minimum_size = Vector2(84, 48)
+		pur_b.disabled = gold < GameData.FORGE_PURIFY_GOLD
+		pur_b.pressed.connect(_purify_artifact.bind(reg))
+		row.add_child(pur_b)
+		var card2 := UITheme.make_card()
+		card2.add_child(row)
+		forge_rows.add_child(card2)
+	# --- Fobia aktif (ikon + nama) ---
+	var ph := _active_phobias()
+	if not ph.is_empty():
+		forge_rows.add_child(_make_label("ACTIVE PHOBIAS (Revolver Maut — next expedition)", 16, UITheme.GOLD, true))
+		for pid in ph:
+			var prow := HBoxContainer.new()
+			prow.add_theme_constant_override("separation", 8)
+			var picon := TextureRect.new()
+			picon.custom_minimum_size = Vector2(32, 32)
+			picon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			picon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			picon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			picon.texture = load(str(GameData.PHOBIAS[pid]["icon"])) as Texture2D
+			prow.add_child(picon)
+			prow.add_child(_make_label("%s — %s" % [
+				str(GameData.PHOBIAS[pid]["name"]), str(GameData.PHOBIAS[pid]["desc"])], 15))
+			forge_rows.add_child(prow)
+	forge_rows.add_child(_make_label("Rules: an artifact gives no acting digestion and never raises your Sequence. It is lost when a new run begins (like any item). Humans may only wear Grade 3 — their negative effects are doubled.",
+		14, UITheme.TEXT_MUTED))
+
+
+func _on_seal_magician_pressed() -> void:
+	_forge_pending_char = "characteristic_magician"
+	_show_popup("SEAL — CHOOSE ONE",
+		"1 Magician Characteristic can become only ONE artifact:\n\nTOPEMG PEMBOHONG (Grade 2) — Flame Controlling + Danger Intuition. Negative: +5 Madness each battle, acting −25%.\n\nREVOLVER MAUT (Grade 2) — replaces your revolver; first attack each battle +4 damage, pierces armor. Negative: Random Phobia after each battle it is used in.",
+		"forge_choose_magician", "TOPEMG PEMBOHONG", "REVOLVER MAUT")
+
+
+func _on_unequip_artifact_pressed() -> void:
+	_sfx("click")
+	_unequip_artifact()
+	_refresh_forge()
+	forge_msg.text = "Artifact put away in Sefirah Castle."
+
+
+# --- Screen: Altar (Ronde B, §3.6) ------------------------------------------
+func _build_altar_screen() -> void:
+	var v := _new_screen("altar")
+	v.add_theme_constant_override("separation", 8)
+	v.add_child(_make_title_label("ALTAR — PRAYER CHARMS", 32, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
+	v.add_child(_make_label("Pray to a god and bind its blessing into a charm: 1 potion ingredient + gold. A charm is a FREE action in the dungeon — once used it burns to ash. It expires after 3 expeditions. Charms are never sold in the shop and cannot be sold back. Anyone can craft them — even a human.",
+		15, UITheme.TEXT_MUTED, true))
+	var scroll := ScrollContainer.new()
+	altar_scroll = scroll
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.custom_minimum_size = Vector2(0, 380)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
+	v.add_child(scroll)
+	altar_rows = VBoxContainer.new()
+	altar_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	altar_rows.add_theme_constant_override("separation", 16)
+	scroll.add_child(altar_rows)
+	altar_msg = _make_label("", 15, UITheme.GOLD, true)
+	v.add_child(altar_msg)
+	var back := _make_big_button("Back to Village")
+	back.pressed.connect(func() -> void: show_screen("village"))
+	v.add_child(back)
+
+
+func _refresh_altar() -> void:
+	altar_msg.text = ""
+	for c in altar_rows.get_children():
+		altar_rows.remove_child(c)
+		c.queue_free()
+	var gold := int(save_state.data.get("gold", 0))
+	altar_rows.add_child(_make_label("Gold: %d" % gold, 16, UITheme.GOLD, true))
+	for cid in GameData.CHARMS.keys():
+		var cdef: Dictionary = GameData.CHARMS[cid]
+		var ing := str(cdef["ingredient"])
+		var have_ing := save_state.get_item_count(ing)
+		var have_n := _charm_count(cid)
+		var left := _charm_min_remaining(cid)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var icon := TextureRect.new()
+		icon.custom_minimum_size = Vector2(44, 44)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.texture = load(str(cdef["icon"])) as Texture2D
+		row.add_child(icon)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_theme_constant_override("separation", 2)
+		info.add_child(_make_label("%s (%s)%s" % [
+			str(cdef["name"]), str(cdef["deity"]),
+			("  ·  Owned x%d (%d left)" % [have_n, left]) if have_n > 0 else ""], 16))
+		info.add_child(_make_label(str(cdef["desc"]), 14, UITheme.TEXT_MUTED))
+		info.add_child(_make_label("Needs: %s x1 (owned %d) + %d gold" % [
+			str(GameData.ITEMS[ing]["name"]), have_ing, int(cdef["gold"])], 14, UITheme.TEXT_MUTED))
+		info.add_child(_make_label("\"%s\"" % str(cdef["mantra"]), 13, UITheme.TEXT_MUTED))
+		row.add_child(info)
+		var craft_b := _make_button("CRAFT %d" % int(cdef["gold"]), 16)
+		craft_b.custom_minimum_size = Vector2(84, 48)
+		craft_b.disabled = have_ing < 1 or gold < int(cdef["gold"])
+		craft_b.pressed.connect(_craft_charm.bind(cid))
+		row.add_child(craft_b)
+		var card := UITheme.make_card()
+		card.add_child(row)
+		altar_rows.add_child(card)
 
 
 # --- Sefirah Castle actions ---------------------------------------------------
@@ -8290,6 +9398,60 @@ func _take_screenshot() -> void:
 		show_screen("shop")
 	elif autotest_mode == "screenshot-contracts":
 		show_screen("contracts")
+	elif autotest_mode == "screenshot-forge":
+		# Ronde B: Forge — 1 Mata Kristal tersegel + dipakai, 1 Topeng
+		# tersegel, 1 Seer Characteristic tersisa untuk disegel.
+		save_state.add_gold(200)
+		var chf: Dictionary = save_state.data.get("characteristics", {})
+		chf["characteristic_seer"] = 1
+		chf["characteristic_magician"] = 1
+		save_state.data["characteristics"] = chf
+		_seal_artifact("characteristic_seer", "mata_kristal")
+		_seal_artifact("characteristic_magician", "topeng_pembohong")
+		var artsf: Array = save_state.data.get("artifacts", [])
+		if artsf.size() > 0:
+			_equip_artifact(str(artsf[0].get("reg", "")))
+		var chf2: Dictionary = save_state.data.get("characteristics", {})
+		chf2["characteristic_seer"] = 1
+		save_state.data["characteristics"] = chf2
+		show_screen("forge")
+	elif autotest_mode == "screenshot-altar":
+		# Ronde B: Altar — 6 resep charm + 2 charm sudah dibuat (Slumber
+		# x1, Flaring Sun x1) dengan sisa ekspedisi.
+		save_state.add_gold(200)
+		save_state.add_item("night_vanilla", 2)
+		save_state.add_item("dragon_blood_grass", 1)
+		save_state.add_item("star_crystal", 2)
+		save_state.add_item("tornapple_juice", 1)
+		save_state.add_item("poison_hemlock", 1)
+		save_state.add_item("droplet_gem_powder", 1)
+		_craft_charm("charm_slumber")
+		_craft_charm("charm_flaring_sun")
+		show_screen("altar")
+	elif autotest_mode == "screenshot-artifact-hud":
+		# Ronde B: dungeon S7 dengan Mata Kristal dipakai (slot ARTIFAK
+		# di HUD + passive Eye of Crystal) + 1 Slumber Charm di hotbar.
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		save_state.add_gold(100)
+		var cha: Dictionary = save_state.data.get("characteristics", {})
+		cha["characteristic_seer"] = 1
+		save_state.data["characteristics"] = cha
+		_seal_artifact("characteristic_seer", "mata_kristal")
+		var artsa: Array = save_state.data.get("artifacts", [])
+		if artsa.size() > 0:
+			_equip_artifact(str(artsa[0].get("reg", "")))
+		save_state.add_item("night_vanilla", 1)
+		_craft_charm("charm_slumber")
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		_update_hud()
+		board.queue_redraw()
 	elif autotest_mode == "screenshot-brew":
 		# Brew screen at S9: digestion 100%, ritual S9->S8 complete,
 		# potion S8 already brewed — DRINK button ready.
@@ -8944,6 +10106,12 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-human-village.png"
 	elif autotest_mode == "screenshot-human-dungeon":
 		path = "/tmp/lotm-shot-human-dungeon.png"
+	elif autotest_mode == "screenshot-forge":
+		path = "/tmp/lotm-shot-forge.png"
+	elif autotest_mode == "screenshot-altar":
+		path = "/tmp/lotm-shot-altar.png"
+	elif autotest_mode == "screenshot-artifact-hud":
+		path = "/tmp/lotm-shot-artifact-hud.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -9406,6 +10574,514 @@ func _autotest_save_migration() -> void:
 		get_tree().quit(1)
 
 
+# --autotest-round-b (Ronde B: Brewing Rework + Sealed Artifact + Charms).
+# Brew S8/S7 dua jalur (kanon) + popup pilihan jalur; Forge segel /
+# equip / murnikan + nama registrasi unik format kanon + kunci Grade 2
+# untuk manusia; Benih Panen (Thorn Snare); Revolver Maut (+4 serangan
+# pertama, Fobia); Topeng −25% acting; charm buat/pakai (terbakar,
+# aksi gratis) + kedaluwarsa 3 ekspedisi; save round-trip field baru.
+func _autotest_round_b() -> void:
+	var fails: Array[String] = []
+
+	# (1) Brew S8 via JALUR BAHAN (mains + suplemen kanon baru).
+	save_state.new_game()
+	var mains8: Dictionary = GameData.RECIPES["potion_s8"]["mains"]
+	var supps8: Dictionary = GameData.RECIPES["potion_s8"]["supplements"]
+	for iid in mains8.keys():
+		save_state.add_item(iid, int(mains8[iid]))
+	for iid in supps8.keys():
+		save_state.add_item(iid, int(supps8[iid]))
+	_brew_recipe("potion_s8")
+	if save_state.get_item_count("potion_s8") != 1:
+		fails.append("(1) S8 bahan-path brew failed (potions=%d, msg='%s')" % [save_state.get_item_count("potion_s8"), str(brew_msg.text)])
+	if save_state.get_item_count("hornacis_crystal") != 0 or save_state.get_item_count("human_rose") != 0:
+		fails.append("(1) S8 mains not consumed (hornacis=%d rose=%d)" % [save_state.get_item_count("hornacis_crystal"), save_state.get_item_count("human_rose")])
+	if save_state.get_item_count("tornapple_juice") != 0:
+		fails.append("(1) S8 supplement Tornapple not consumed (still %d)" % save_state.get_item_count("tornapple_juice"))
+
+	# (2) Brew S8 via JALUR KARAKTERISTIK.
+	var ch2: Dictionary = save_state.data.get("characteristics", {})
+	ch2["characteristic_clown"] = 1
+	save_state.data["characteristics"] = ch2
+	for iid in supps8.keys():
+		save_state.add_item(iid, int(supps8[iid]))
+	_brew_recipe("potion_s8")
+	if save_state.get_item_count("potion_s8") != 2:
+		fails.append("(2) S8 characteristic-path brew failed (potions=%d, msg='%s')" % [save_state.get_item_count("potion_s8"), str(brew_msg.text)])
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_clown", 0)) != 0:
+		fails.append("(2) Clown Characteristic not consumed by the brew")
+
+	# (3) Brew S7 via KEDUA jalur.
+	var mains7: Dictionary = GameData.RECIPES["potion_s7"]["mains"]
+	var supps7: Dictionary = GameData.RECIPES["potion_s7"]["supplements"]
+	for iid in mains7.keys():
+		save_state.add_item(iid, int(mains7[iid]))
+	for iid in supps7.keys():
+		save_state.add_item(iid, int(supps7[iid]))
+	_brew_recipe("potion_s7")
+	if save_state.get_item_count("potion_s7") != 1:
+		fails.append("(3) S7 bahan-path brew failed (potions=%d, msg='%s')" % [save_state.get_item_count("potion_s7"), str(brew_msg.text)])
+	var ch3: Dictionary = save_state.data.get("characteristics", {})
+	ch3["characteristic_magician"] = 1
+	save_state.data["characteristics"] = ch3
+	for iid in supps7.keys():
+		save_state.add_item(iid, int(supps7[iid]))
+	_brew_recipe("potion_s7")
+	if save_state.get_item_count("potion_s7") != 2:
+		fails.append("(3) S7 characteristic-path brew failed (potions=%d, msg='%s')" % [save_state.get_item_count("potion_s7"), str(brew_msg.text)])
+	if save_state.get_item_count("mist_treant_root") != 0 or save_state.get_item_count("panther_bone_fluid") != 0:
+		fails.append("(3) S7 mains not consumed (root=%d fluid=%d)" % [save_state.get_item_count("mist_treant_root"), save_state.get_item_count("panther_bone_fluid")])
+
+	# (4) Kedua jalur siap -> popup pilihan; primary = Karakteristik
+	# (bahan utuh), lalu brew lagi -> Jalur Bahan yang terpakai.
+	save_state.new_game()
+	var ch4: Dictionary = save_state.data.get("characteristics", {})
+	ch4["characteristic_clown"] = 1
+	save_state.data["characteristics"] = ch4
+	for iid in mains8.keys():
+		save_state.add_item(iid, int(mains8[iid]))
+	for iid in supps8.keys():
+		save_state.add_item(iid, int(supps8[iid]))
+	_brew_recipe("potion_s8")
+	if not popup_panel.visible or popup_mode != "brew_choose_path":
+		fails.append("(4) no brew path popup with both paths ready (visible=%s mode='%s')" % [str(popup_panel.visible), popup_mode])
+	else:
+		_on_popup_primary()
+		if save_state.get_item_count("potion_s8") != 1:
+			fails.append("(4) popup primary (Characteristic) did not brew (potions=%d)" % save_state.get_item_count("potion_s8"))
+		if save_state.get_item_count("hornacis_crystal") != 1 or save_state.get_item_count("human_rose") != 1:
+			fails.append("(4) Characteristic path consumed the Bahan mains (hornacis=%d rose=%d)" % [save_state.get_item_count("hornacis_crystal"), save_state.get_item_count("human_rose")])
+		for iid in supps8.keys():
+			save_state.add_item(iid, int(supps8[iid]))
+		_brew_recipe("potion_s8")
+		if save_state.get_item_count("potion_s8") != 2:
+			fails.append("(4) second brew (Bahan path) failed (potions=%d)" % save_state.get_item_count("potion_s8"))
+		if save_state.get_item_count("hornacis_crystal") != 0:
+			fails.append("(4) Bahan mains not consumed on the second brew")
+	popup_panel.visible = false
+	# (4b) Pesan kekurangan menyebut jalur mana kurang apa (suplemen
+	# lengkap, kedua jalur utama kosong -> pesan per jalur).
+	save_state.new_game()
+	for iid in supps8.keys():
+		save_state.add_item(iid, int(supps8[iid]))
+	_brew_recipe("potion_s8")
+	if not str(brew_msg.text).contains("Jalur Bahan kurang") or not str(brew_msg.text).contains("Jalur Karakteristik kurang"):
+		fails.append("(4b) missing-ingredient message wrong: '%s'" % str(brew_msg.text))
+	# (4c) Suplemen kurang -> pesan suplemen (dicek dulu, sebelum jalur).
+	save_state.new_game()
+	_brew_recipe("potion_s8")
+	if not str(brew_msg.text).contains("Missing supplements"):
+		fails.append("(4c) missing-supplement message wrong: '%s'" % str(brew_msg.text))
+
+	# (5) Forge: segel Mata Kristal 2x — nomor registrasi unik format
+	# kanon G3, angka kanon dikecualikan, gold -25 per segel.
+	save_state.new_game()
+	save_state.add_gold(100)
+	var ch5: Dictionary = save_state.data.get("characteristics", {})
+	ch5["characteristic_seer"] = 2
+	save_state.data["characteristics"] = ch5
+	_seal_artifact("characteristic_seer", "mata_kristal")
+	var arts5: Array = save_state.data.get("artifacts", [])
+	if arts5.size() != 1:
+		fails.append("(5) first seal produced %d artifacts (expected 1)" % arts5.size())
+	var reg1 := str(arts5[0].get("reg", "")) if arts5.size() > 0 else ""
+	if not _round_b_reg_ok(reg1, 3):
+		fails.append("(5) bad G3 registration '%s' (expected 3-XXXX, 0001-1999, canon numbers excluded)" % reg1)
+	if int(save_state.data.get("gold", 0)) != 125:
+		fails.append("(5) gold=%s after 1 seal (expected 125 = 150 - 25)" % str(save_state.data.get("gold")))
+	_seal_artifact("characteristic_seer", "mata_kristal")
+	var reg2 := str((save_state.data.get("artifacts", []) as Array)[1].get("reg", "")) if (save_state.data.get("artifacts", []) as Array).size() > 1 else ""
+	if reg2 == reg1 or reg2 == "":
+		fails.append("(5) second seal registration not unique ('%s' vs '%s')" % [reg2, reg1])
+	if not _round_b_reg_ok(reg2, 3):
+		fails.append("(5) bad G3 registration '%s' on the second seal" % reg2)
+	if int(save_state.data.get("gold", 0)) != 100:
+		fails.append("(5) gold=%s after 2 seals (expected 100)" % str(save_state.data.get("gold")))
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", 0)) != 0:
+		fails.append("(5) Seer Characteristics not consumed by the seals")
+
+	# (6) Equip Mata Kristal, lalu murnikan kembali jadi characteristic.
+	_equip_artifact(reg1)
+	if str(save_state.data.get("artifact_equipped", "")) != reg1:
+		fails.append("(6) equip failed (equipped='%s', expected '%s')" % [str(save_state.data.get("artifact_equipped")), reg1])
+	if _artifact_equipped_id() != "mata_kristal":
+		fails.append("(6) equipped id='%s' (expected mata_kristal)" % _artifact_equipped_id())
+	_purify_artifact(reg1)
+	if (save_state.data.get("artifacts", []) as Array).size() != 1:
+		fails.append("(6) purify did not remove the artifact (still %d)" % (save_state.data.get("artifacts", []) as Array).size())
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", 0)) != 1:
+		fails.append("(6) purify did not return the characteristic (seer=%d)" % int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", 0)))
+	if int(save_state.data.get("gold", 0)) != 90:
+		fails.append("(6) gold=%s after purify (expected 90 = 100 - 10)" % str(save_state.data.get("gold")))
+	if str(save_state.data.get("artifact_equipped", "")) != "":
+		fails.append("(6) purifying the worn artifact left it equipped")
+	if not (save_state.data.get("used_registrations", []) as Array).has(reg1):
+		fails.append("(6) purified registration '%s' dropped from used_registrations (must stay — never reused in this run)" % reg1)
+
+	# (7) Magician: popup pilihan -> Revolver Maut (secondary); equip
+	# mengganti senjata; unequip mengembalikan senjata + peluru.
+	# Lalu Topeng (primary) + acting −25%.
+	save_state.new_game()
+	save_state.add_gold(100)
+	var ch7: Dictionary = save_state.data.get("characteristics", {})
+	ch7["characteristic_magician"] = 2
+	save_state.data["characteristics"] = ch7
+	_on_seal_magician_pressed()
+	if not popup_panel.visible or popup_mode != "forge_choose_magician":
+		fails.append("(7) no Magician artifact-choice popup (visible=%s mode='%s')" % [str(popup_panel.visible), popup_mode])
+	else:
+		_on_popup_secondary()
+		var arts7: Array = save_state.data.get("artifacts", [])
+		if arts7.size() != 1 or str(arts7[0].get("id", "")) != "revolver_maut":
+			fails.append("(7) popup secondary did not seal Revolver Maut (artifacts=%s)" % str(arts7))
+		var reg7 := str(arts7[0].get("reg", "")) if arts7.size() > 0 else ""
+		if not _round_b_reg_ok(reg7, 2):
+			fails.append("(7) bad G2 registration '%s' (expected 2-XXX, 001-999)" % reg7)
+		save_state.add_item("bullet", 6)
+		_equip_artifact(reg7)
+		if str(save_state.data.get("weapon", "")) != "revolver_maut":
+			fails.append("(7) weapon=%s after equipping Revolver Maut" % str(save_state.data.get("weapon")))
+		if int(save_state.data.get("ammo", -1)) != 6:
+			fails.append("(7) ammo=%s after equipping Revolver Maut (expected 6 from the pack)" % str(save_state.data.get("ammo")))
+		if save_state.get_item_count("bullet") != 0:
+			fails.append("(7) pack bullets=%d after equipping (expected 0 — loaded into the mag)" % save_state.get_item_count("bullet"))
+		_on_unequip_artifact_pressed()
+		if str(save_state.data.get("weapon", "")) != "belati_tua":
+			fails.append("(7) weapon=%s after unequipping Revolver Maut (expected belati_tua back)" % str(save_state.data.get("weapon")))
+		if save_state.get_item_count("bullet") != 6:
+			fails.append("(7) pack bullets=%d after unequip (expected 6 back from the mag)" % save_state.get_item_count("bullet"))
+		# Topeng lewat primary, lalu acting −25%: 20% -> 15%.
+		_on_seal_magician_pressed()
+		_on_popup_primary()
+		var arts7b: Array = save_state.data.get("artifacts", [])
+		var reg_top := ""
+		for a in arts7b:
+			if str(a.get("id", "")) == "topeng_pembohong":
+				reg_top = str(a.get("reg", ""))
+		if reg_top == "":
+			fails.append("(7) popup primary did not seal Topeng Pembohong")
+		else:
+			_equip_artifact(reg_top)
+			save_state.data["digestion"] = 0
+			var gained := _add_digestion(20, "test")
+			if gained != 15:
+				fails.append("(7) Topeng digestion 20%% -> +%d%% (expected 15 = −25%%)" % gained)
+	popup_panel.visible = false
+
+	# (8) Grade 2 TERKUNCI untuk manusia; Grade 3 boleh dipakai.
+	_begin_human_run("revolver")
+	save_state.add_gold(100)
+	var ch8h: Dictionary = save_state.data.get("characteristics", {})
+	ch8h["characteristic_magician"] = 1
+	ch8h["characteristic_seer"] = 1
+	save_state.data["characteristics"] = ch8h
+	_seal_artifact("characteristic_magician", "topeng_pembohong")
+	var arts8: Array = save_state.data.get("artifacts", [])
+	var reg8 := str(arts8[0].get("reg", "")) if arts8.size() > 0 else ""
+	_equip_artifact(reg8)
+	if str(save_state.data.get("artifact_equipped", "")) != "":
+		fails.append("(8) human equipped a Grade 2 artifact (must be locked)")
+	if not str(forge_msg.text).contains("menghancurkan"):
+		fails.append("(8) human G2 lock message wrong: '%s'" % str(forge_msg.text))
+	_seal_artifact("characteristic_seer", "mata_kristal")
+	var arts8b: Array = save_state.data.get("artifacts", [])
+	var reg8b := ""
+	for a in arts8b:
+		if str(a.get("id", "")) == "mata_kristal":
+			reg8b = str(a.get("reg", ""))
+	_equip_artifact(reg8b)
+	if _artifact_equipped_id() != "mata_kristal":
+		fails.append("(8) human could not equip Grade 3 Mata Kristal (equipped='%s')" % _artifact_equipped_id())
+
+	# (9) Benih Panen: segel dari Harvest Priest Characteristic, equip
+	# -> Thorn Snare di hotbar; pakai -> 3 dmg + root (musuh tidak
+	# bergerak di giliran musuh).
+	save_state.new_game()
+	save_state.add_gold(100)
+	var ch9: Dictionary = save_state.data.get("characteristics", {})
+	ch9["characteristic_harvest_priest"] = 1
+	save_state.data["characteristics"] = ch9
+	_seal_artifact("characteristic_harvest_priest", "benih_panen")
+	var arts9: Array = save_state.data.get("artifacts", [])
+	if arts9.size() != 1 or str(arts9[0].get("id", "")) != "benih_panen" \
+			or int(arts9[0].get("grade", 0)) != 2:
+		fails.append("(9) Benih Panen seal wrong (artifacts=%s)" % str(arts9))
+	var reg9 := str(arts9[0].get("reg", "")) if arts9.size() > 0 else ""
+	_equip_artifact(reg9)
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	if not ability_buttons.has("thorn_snare"):
+		fails.append("(9) Thorn Snare icon missing with Benih Panen worn")
+	else:
+		var foe9 = enemies[0]
+		var spot9 := _find_free_tile_near(2)
+		if spot9.x >= 0:
+			foe9["pos"] = spot9
+		var hp9 := int(foe9["hp"])
+		_execute_thorn_snare(foe9)
+		if int(foe9["hp"]) != hp9 - 3:
+			fails.append("(9) Thorn Snare dealt %d dmg (expected 3: %d -> %d)" % [hp9 - int(foe9["hp"]), hp9, int(foe9["hp"])])
+		if not bool(once_used.get("thorn_snare", false)):
+			fails.append("(9) Thorn Snare not marked once-used after use")
+		# Root langsung: musuh tidak bergerak di _enemy_act.
+		var foe9b = enemies[0] if not enemies.is_empty() else null
+		if foe9b != null:
+			foe9b["rooted"] = 1
+			var pos9: Vector2i = foe9b["pos"]
+			_enemy_act(foe9b)
+			if foe9b["pos"] != pos9:
+				fails.append("(9) rooted enemy moved (pos %s -> %s)" % [str(pos9), str(foe9b["pos"])])
+			if int(foe9b.get("rooted", -1)) != 0:
+				fails.append("(9) rooted counter not consumed by _enemy_act (=%d)" % int(foe9b.get("rooted", -1)))
+
+	# (10) Revolver Maut: serangan pertama +4; Fobia Darah −1 dmg di
+	# bawah 50% HP; Fobia Gelap −1 gerakan.
+	save_state.new_game()
+	save_state.add_gold(100)
+	var ch10: Dictionary = save_state.data.get("characteristics", {})
+	ch10["characteristic_magician"] = 1
+	save_state.data["characteristics"] = ch10
+	_seal_artifact("characteristic_magician", "revolver_maut")
+	var arts10: Array = save_state.data.get("artifacts", [])
+	var reg10 := str(arts10[0].get("reg", "")) if arts10.size() > 0 else ""
+	save_state.add_item("bullet", 6)
+	_equip_artifact(reg10)
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	var wraith10 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "wraith":
+			wraith10 = e
+	if wraith10 == null:
+		fails.append("(10) clear_ruins has no Wraith for the Revolver Maut test")
+	else:
+		wraith10["pos"] = _find_free_tile_near(2)
+		_player_attack(wraith10)
+		if int(wraith10.get("hp", -1)) != 8:
+			fails.append("(10) Revolver Maut first attack left Wraith at %s HP (expected 8 = 18 − 6 − 4)" % str(wraith10.get("hp")))
+		if not revolver_maut_used:
+			fails.append("(10) revolver_maut_used not set after the first attack")
+	# Fobia Darah: belati biasa 5 dmg -> 4 dmg saat HP < 50%.
+	save_state.new_game()
+	save_state.data["phobias"] = [{"id": "phobia_blood", "until": 99}]
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	player["hp"] = 5
+	var brig10 = enemies[0]
+	brig10["pos"] = _find_free_tile_near(1)
+	_player_attack(brig10)
+	if int(brig10.get("hp", -1)) != 4:
+		fails.append("(10) Fobia Darah: brigand HP=%s after a 5-dmg attack at low HP (expected 4 = 8 − 5 + 1)" % str(brig10.get("hp")))
+	# Fobia Gelap: −1 gerakan (S9: 1 -> 0).
+	save_state.new_game()
+	save_state.data["phobias"] = [{"id": "phobia_dark", "until": 99}]
+	if _base_moves_allowance() != 0:
+		fails.append("(10) Fobia Gelap: moves=%d (expected 0 for S9)" % _base_moves_allowance())
+	save_state.data["phobias"] = []
+
+	# (11) Charm: buat 6 charm, pakai (terbakar, aksi gratis), efek
+	# tiap charm, lalu kedaluwarsa setelah 3 ekspedisi.
+	save_state.new_game()
+	save_state.add_gold(200)
+	save_state.add_item("night_vanilla", 2)
+	save_state.add_item("dragon_blood_grass", 1)
+	save_state.add_item("star_crystal", 1)
+	save_state.add_item("tornapple_juice", 1)
+	save_state.add_item("poison_hemlock", 1)
+	save_state.add_item("droplet_gem_powder", 1)
+	_craft_charm("charm_slumber")
+	_craft_charm("charm_requiem")
+	_craft_charm("charm_flaring_sun")
+	_craft_charm("charm_shriek")
+	_craft_charm("charm_foulness")
+	_craft_charm("charm_teleport")
+	if (save_state.data.get("charms", []) as Array).size() != 6:
+		fails.append("(11) crafted %d charms (expected 6)" % (save_state.data.get("charms", []) as Array).size())
+	if int(save_state.data.get("gold", 0)) != 181:
+		fails.append("(11) gold=%s after crafting 6 charms (expected 181 = 250 − 69)" % str(save_state.data.get("gold")))
+	if save_state.get_item_count("night_vanilla") != 1:
+		fails.append("(11) Night Vanilla=%d after crafting Slumber (expected 1 left of 2)" % save_state.get_item_count("night_vanilla"))
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	for cid11 in ["charm_slumber", "charm_requiem", "charm_flaring_sun", "charm_shriek", "charm_foulness", "charm_teleport"]:
+		if not charm_buttons.has(cid11):
+			fails.append("(11) charm icon '%s' missing from the hotbar" % cid11)
+	# Slumber: musuh tidur 2 giliran, aksi GRATIS (phase tetap player).
+	var foe11 = enemies[0]
+	var spot11 := _find_free_tile_near(3)
+	if spot11.x >= 0:
+		foe11["pos"] = spot11
+	var n11 := _charm_count("charm_slumber")
+	_execute_charm("charm_slumber", foe11)
+	if int(foe11.get("sleep", -1)) != 2:
+		fails.append("(11) Slumber sleep=%s (expected 2)" % str(foe11.get("sleep")))
+	if _charm_count("charm_slumber") != n11 - 1:
+		fails.append("(11) Slumber charm not consumed (still %d)" % _charm_count("charm_slumber"))
+	if phase != "player":
+		fails.append("(11) charm use ended the turn (phase=%s — charms are a FREE action)" % phase)
+	# Musuh tidur tidak beraksi; bangun bila kena damage.
+	var pos11: Vector2i = foe11["pos"]
+	_enemy_act(foe11)
+	if foe11["pos"] != pos11:
+		fails.append("(11) sleeping enemy moved")
+	if int(foe11.get("sleep", -1)) != 1:
+		fails.append("(11) sleep counter not ticked by _enemy_act (=%s)" % str(foe11.get("sleep")))
+	foe11["pos"] = _find_free_tile_near(1)
+	_player_attack(foe11)
+	if int(foe11.get("sleep", -1)) != 0:
+		fails.append("(11) sleeping enemy did not wake when damaged (sleep=%s)" % str(foe11.get("sleep")))
+	# Requiem: Wraith radius 3 pasif 3 giliran + Madness −5.
+	var wraith11 = null
+	for e in enemies:
+		if str(e.get("type", "")) == "wraith":
+			wraith11 = e
+	if wraith11 == null:
+		fails.append("(11) no Wraith left for the Requiem test")
+	else:
+		wraith11["pos"] = _find_free_tile_near(2)
+		player["madness"] = 20
+		_execute_charm("charm_requiem", null)
+		if int(wraith11.get("passive", -1)) != 3:
+			fails.append("(11) Requiem passive=%s (expected 3)" % str(wraith11.get("passive")))
+		if int(player.get("madness", -1)) != 15:
+			fails.append("(11) Requiem Madness=%s (expected 15 = 20 − 5)" % str(player.get("madness")))
+	# Shriek: semua musuh radius 2 kena 3 dmg.
+	var spots11: Array[Vector2i] = []
+	for t in _reachable_floor_tiles(player["pos"]):
+		if chebyshev(player["pos"], t) == 2 and not is_occupied(t):
+			spots11.append(t)
+	if spots11.size() < 2:
+		fails.append("(11) no 2 free tiles at distance 2 for the Shriek test")
+	else:
+		var s1 = enemies[0]
+		var s2 = enemies[1]
+		s1["pos"] = spots11[0]
+		s2["pos"] = spots11[1]
+		var h1 := int(s1["hp"])
+		var h2 := int(s2["hp"])
+		_execute_charm("charm_shriek", null)
+		if int(s1["hp"]) != h1 - 3 or int(s2["hp"]) != h2 - 3:
+			fails.append("(11) Shriek damage wrong (s1 %d->%d, s2 %d->%d, expected −3 each)" % [h1, int(s1["hp"]), h2, int(s2["hp"])])
+	# Teleport: pindah ke tile kosong radius 4, aksi gratis.
+	var tp_targets := _teleport_targets()
+	if tp_targets.is_empty():
+		fails.append("(11) no teleport target tiles")
+	else:
+		var dest11: Vector2i = tp_targets[0]
+		_execute_charm("charm_teleport", dest11)
+		if player["pos"] != dest11:
+			fails.append("(11) Teleport did not move the player (pos=%s, expected %s)" % [str(player["pos"]), str(dest11)])
+		if phase != "player":
+			fails.append("(11) Teleport ended the turn (phase=%s)" % phase)
+	# Flaring Sun: 8 dmg + burning 2. Foulness: skip_next 1 (boss: −1 dmg).
+	var foe11b = enemies[0]
+	var spot11b := _find_free_tile_near(3)
+	if spot11b.x >= 0:
+		foe11b["pos"] = spot11b
+	var hp11b := int(foe11b["hp"])
+	_execute_charm("charm_flaring_sun", foe11b)
+	if int(foe11b["hp"]) != hp11b - 8:
+		fails.append("(11) Flaring Sun dealt %d dmg (expected 8: %d -> %d)" % [hp11b - int(foe11b["hp"]), hp11b, int(foe11b["hp"])])
+	if int(foe11b.get("burning", -1)) != 2:
+		fails.append("(11) Flaring Sun burning=%s (expected 2)" % str(foe11b.get("burning")))
+	var foe11c = enemies[0]
+	var spot11c := _find_free_tile_near(2)
+	if spot11c.x >= 0:
+		foe11c["pos"] = spot11c
+	_execute_charm("charm_foulness", foe11c)
+	if int(foe11c.get("skip_next", -1)) != 1:
+		fails.append("(11) Foulness skip_next=%s (expected 1)" % str(foe11c.get("skip_next")))
+	var boss11 := {"type": "harvester", "name": "Harvester", "pos": Vector2i(5, 5), "hp": 24, "dmg": 6}
+	_execute_charm("charm_foulness", boss11)
+	# Foulness terakhir sudah terpakai — beri 1 lagi untuk tes boss.
+	save_state.add_item("poison_hemlock", 1)
+	_craft_charm("charm_foulness")
+	_execute_charm("charm_foulness", boss11)
+	if int(boss11.get("dmg_debuff", -1)) != 1:
+		fails.append("(11) Foulness vs boss dmg_debuff=%s (expected 1)" % str(boss11.get("dmg_debuff")))
+	if int(boss11.get("skip_next", 0)) != 0:
+		fails.append("(11) Foulness vs boss set skip_next (bosses only take −1 dmg)")
+	# Kedaluwarsa: charm dibuat di expeditions 0 -> habis setelah 3
+	# keberangkatan (sisa 2 -> 1 -> 0/hilang).
+	save_state.new_game()
+	save_state.add_item("night_vanilla", 1)
+	save_state.add_gold(50)
+	_craft_charm("charm_slumber")
+	if _charm_min_remaining("charm_slumber") != 3:
+		fails.append("(11) fresh charm remaining=%d (expected 3)" % _charm_min_remaining("charm_slumber"))
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	if _charm_min_remaining("charm_slumber") != 2:
+		fails.append("(11) charm remaining=%d after 1 expedition (expected 2)" % _charm_min_remaining("charm_slumber"))
+	start_game()
+	if _charm_min_remaining("charm_slumber") != 1:
+		fails.append("(11) charm remaining=%d after 2 expeditions (expected 1)" % _charm_min_remaining("charm_slumber"))
+	start_game()
+	if _charm_count("charm_slumber") != 0:
+		fails.append("(11) charm not expired after 3 expeditions (still %d)" % _charm_count("charm_slumber"))
+
+	# (12) Save round-trip: field baru Ronde B bertahan save/load.
+	save_state.new_game()
+	save_state.add_gold(100)
+	var ch12: Dictionary = save_state.data.get("characteristics", {})
+	ch12["characteristic_seer"] = 1
+	save_state.data["characteristics"] = ch12
+	_seal_artifact("characteristic_seer", "mata_kristal")
+	var arts12: Array = save_state.data.get("artifacts", [])
+	var reg12 := str(arts12[0].get("reg", "")) if arts12.size() > 0 else ""
+	_equip_artifact(reg12)
+	save_state.add_item("night_vanilla", 1)
+	_craft_charm("charm_slumber")
+	save_state.data["phobias"] = [{"id": "phobia_fire", "until": 5}]
+	save_state.data["expeditions"] = 3
+	save_state.save()
+	var reloaded := GameState.new()
+	if not reloaded.load():
+		fails.append("(12) save did not reload")
+	else:
+		if (reloaded.data.get("artifacts", []) as Array).size() != 1:
+			fails.append("(12) artifacts lost in save round-trip")
+		if str(reloaded.data.get("artifact_equipped", "")) != reg12:
+			fails.append("(12) equipped artifact lost in save round-trip")
+		if not (reloaded.data.get("used_registrations", []) as Array).has(reg12):
+			fails.append("(12) used_registrations lost in save round-trip")
+		if (reloaded.data.get("charms", []) as Array).size() != 1:
+			fails.append("(12) charms lost in save round-trip")
+		if (reloaded.data.get("phobias", []) as Array).size() != 1:
+			fails.append("(12) phobias lost in save round-trip")
+		if int(reloaded.data.get("expeditions", 0)) != 3:
+			fails.append("(12) expeditions=%s after round-trip (expected 3)" % str(reloaded.data.get("expeditions")))
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-round-b: PASS - brew S8/S7 both paths (canon mains + supplements, popup choice, per-path missing messages); Forge seal (Mata Kristal x2, unique G3 registrations) + equip + purify back to characteristic (gold 25/10, registration never reused); Magician choice popup (Revolver Maut G2, weapon swap + ammo round-trip; Topeng acting -25%%); G2 locked for humans, G3 allowed; Benih Panen Thorn Snare (3 dmg + root); Revolver Maut first attack +4, Fobia Darah -1 dmg, Fobia Gelap -1 move; 6 charms crafted (69 gold), Slumber 2 turns + free action + wake on damage, Requiem passive 3 + Madness -5, Shriek 3 dmg radius 2, Teleport radius 4, Flaring Sun 8 dmg + burning 2, Foulness skip/boss -1 dmg; charm expires after 3 expeditions; save round-trip keeps artifacts/charms/phobias/expeditions.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-round-b: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# Ronde B: validasi nomor registrasi artifact (format kanon + angka
+# kanon dikecualikan). Dipakai autotest-round-b.
+func _round_b_reg_ok(reg: String, grade: int) -> bool:
+	var parts := reg.split("-")
+	if parts.size() != 2:
+		return false
+	if int(parts[0]) != grade:
+		return false
+	var n := int(parts[1])
+	if grade == 3:
+		if parts[1].length() != 4 or n < 1 or n > 1999:
+			return false
+	else:
+		if parts[1].length() != 3 or n < 1 or n > 999:
+			return false
+	var excluded: Array = GameData.ARTIFACT_REG_EXCLUDED.get(grade, [])
+	return not excluded.has(n)
+
+
 # --autotest-dungeon-hud (Tugas 3): the Stoneshard-like dungeon HUD.
 # Verifies the new layout through the real UI path: 8 icon slots (Spirit
 # Vision + 7 abilities) with icons, tooltips, short names and SP lines;
@@ -9570,6 +11246,10 @@ func _run_autotest() -> void:
 		await _autotest_round_a()
 		return
 
+	if autotest_mode == "autotest-round-b":
+		await _autotest_round_b()
+		return
+
 	if autotest_mode == "autotest-save-migration":
 		await _autotest_save_migration()
 		return
@@ -9662,8 +11342,42 @@ func _run_autotest() -> void:
 		if save_state.get_item_count("potion_s9") == 1 \
 				and save_state.get_item_count("lavos_blood") == 0 \
 				and save_state.get_item_count("star_crystal") == 0:
-			print("AUTOTEST autotest-brew: PASS - brewed potion S9, potion in inventory, ingredients consumed.")
-			get_tree().quit(0)
+			# Ronde B: resep S8 kanon — jalur karakteristik + suplemen
+			# baru; Moon Powder / Silver Ink / Phoenix Ash TIDAK lagi
+			# di resep mana pun (item tetap ada, bisa dijual).
+			var r8: Dictionary = GameData.RECIPES["potion_s8"]
+			var r7: Dictionary = GameData.RECIPES["potion_s7"]
+			var brew2_ok := true
+			var brew2_why := ""
+			if (r8["ingredients"] as Dictionary).has("moon_powder") \
+					or (r8["ingredients"] as Dictionary).has("silver_ink") \
+					or (r7["ingredients"] as Dictionary).has("phoenix_ash") \
+					or (r7["ingredients"] as Dictionary).has("dragon_blood_grass"):
+				brew2_ok = false
+				brew2_why = "provisional item still in an S8/S7 recipe"
+			var ings8: Dictionary = GameData.RECIPES["potion_s8"]["ingredients"]
+			for iid in ings8.keys():
+				if str(iid).begins_with("characteristic_"):
+					var ch8: Dictionary = save_state.data.get("characteristics", {})
+					ch8[iid] = int(ch8.get(iid, 0)) + int(ings8[iid])
+					save_state.data["characteristics"] = ch8
+				else:
+					save_state.add_item(iid, int(ings8[iid]))
+			_brew_recipe("potion_s8")
+			if save_state.get_item_count("potion_s8") != 1 \
+					or int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_clown", 0)) != 0 \
+					or save_state.get_item_count("tornapple_juice") != 0:
+				brew2_ok = false
+				brew2_why = "S8 characteristic-path brew failed (potion_s8=%d clown_char=%d tornapple=%d)" % [
+					save_state.get_item_count("potion_s8"),
+					int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_clown", 0)),
+					save_state.get_item_count("tornapple_juice")]
+			if brew2_ok:
+				print("AUTOTEST autotest-brew: PASS - brewed potion S9, potion in inventory, ingredients consumed; brewed potion S8 via the characteristic path with the new canon supplements (Tornapple Juice consumed); Moon Powder / Silver Ink / Phoenix Ash no longer in any recipe.")
+				get_tree().quit(0)
+			else:
+				print("AUTOTEST autotest-brew: FAIL - S9 OK, S8: %s." % brew2_why)
+				get_tree().quit(1)
 		else:
 			print("AUTOTEST autotest-brew: FAIL - potion_s9=%d lavos_blood=%d star_crystal=%d." % [
 				save_state.get_item_count("potion_s9"),
@@ -10123,9 +11837,13 @@ func _autotest_progression() -> void:
 	if int(ch8.get("characteristic_clown", 0)) != 1:
 		fails.append("Clown Beyonder Characteristic did not enter state (=%d)" % int(ch8.get("characteristic_clown", 0)))
 	# Supplements bought in the shop (real path), then brew potion S8.
+	# Ronde B: resep kanon — suplemen S8 baru (Tornapple, Sunflower,
+	# Golden Cloak, Hemlock), bukan lagi Moon Powder / Silver Ink.
 	_buy_item("purified_water")
-	_buy_item("moon_powder")
-	_buy_item("silver_ink")
+	_buy_item("tornapple_juice")
+	_buy_item("sunflower_powder")
+	_buy_item("golden_cloak_powder")
+	_buy_item("poison_hemlock")
 	_brew_recipe("potion_s8")
 	if save_state.get_item_count("potion_s8") != 1:
 		fails.append("brew potion_s8 failed (potion_s8=%d)" % save_state.get_item_count("potion_s8"))
@@ -10219,9 +11937,13 @@ func _autotest_progression() -> void:
 	var ch7: Dictionary = save_state.data.get("characteristics", {})
 	if int(ch7.get("characteristic_magician", 0)) != 1:
 		fails.append("Magician Beyonder Characteristic did not enter state (=%d)" % int(ch7.get("characteristic_magician", 0)))
+	# Ronde B: resep kanon — suplemen S7 baru (Mist Treant Juice,
+	# Droplet Gem, Fantasy Grass), bukan lagi Dragon Blood Grass /
+	# Phoenix Ash (keduanya keluar dari resep S7).
 	_buy_item("purified_water")
-	_buy_item("dragon_blood_grass")
-	_buy_item("phoenix_ash")
+	_buy_item("mist_treant_juice")
+	_buy_item("droplet_gem_powder")
+	_buy_item("fantasy_grass_oil")
 	_brew_recipe("potion_s7")
 	if save_state.get_item_count("potion_s7") != 1:
 		fails.append("brew potion_s7 failed (potion_s7=%d)" % save_state.get_item_count("potion_s7"))
@@ -14444,6 +16166,12 @@ func _autotest_story() -> void:
 	for iid in ings.keys():
 		save_state.add_item(iid, int(ings[iid]))
 	_brew_recipe("potion_s9")
+	# Ronde B (§2.5): step (8) re-earned a Seer Characteristic, and the
+	# test just added the Bahan-path mains — BOTH paths are ready, so
+	# _brew_recipe shows the path-choice popup instead of brewing
+	# immediately. Pick the Characteristic path (either path brews).
+	if popup_panel.visible and popup_mode == "brew_choose_path":
+		_on_popup_primary()
 	if save_state.get_item_count("potion_s9") != 1:
 		fails.append("(9) brew blocked by story (potion_s9=%d)" % save_state.get_item_count("potion_s9"))
 	var probe := GameState.new().new_game()

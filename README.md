@@ -158,6 +158,107 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   quest q0a — the mechanics they prove are unchanged). Human-phase feel
   on a real phone is NOT verifiable headless — needs Klein's playtest.
 
+## Ronde B — Brewing Rework + Sealed Artifact + Charms (8 Dec 2026, tag `round-b`)
+
+- **Brewing, two paths (canon recipes)** — S8 and S7 now use the canon
+  recipes from the design doc (§2.3), each with TWO main-ingredient
+  paths (OR) + supplements MANDATORY in both paths: S8 = Hornacis Horn
+  Crystal + Human-Faced Rose OR 1 Clown Characteristic; supplements
+  Purified Water, Tornapple Juice, Black-Rimmed Sunflower Powder,
+  Golden Cloak Grass Powder, Poison Hemlock. S7 = Mist Treant True Root
+  + Dark Panther Bone Fluid OR 1 Magician Characteristic; supplements
+  Purified Water, Mist Treant Juice, Droplet Gem Powder, Fantasy Grass
+  Essential Oil. S9 is unchanged (Lavos Squid Blood + Star Crystal OR
+  1 Seer Characteristic). Moon Powder / Silver Ink / Phoenix Ash are
+  OUT of all recipes (the items still exist and can be sold; old saves
+  holding them are unaffected). The brew card shows both paths side by
+  side ("JALUR KARAKTERISTIK" / "JALUR BAHAN") with a tick per row and
+  "SUPLEMEN — wajib di kedua jalur" below; one BREW POTION button, active
+  when either path + supplements are ready; when BOTH paths are ready a
+  small popup asks which path to brew; the missing-ingredient message
+  names which path lacks what. Hunt the Wounded Clown now rewards
+  Tornapple Juice + Black-Rimmed Sunflower Powder; Hunt the Dying
+  Magician rewards Mist Treant Juice + Fantasy Grass Essential Oil.
+  The 10 new ingredients are in the shop (Hornacis 45, Rose 40,
+  Tornapple 10, Sunflower 12, Golden Cloak 12, Mist Treant Root 60,
+  Panther Bone Fluid 60, Mist Treant Juice 15, Droplet Gem 14,
+  Fantasy Grass 14 gold).
+- **Forge "Segel Artifak" (Brew Workshop tab)** — seal 1 Beyonder
+  Characteristic + 25 gold → 1 artifact (fixed mapping, never random);
+  purify 10 gold → the artifact breaks back into its characteristic.
+  Max 1 artifact worn; the rest sit in the Castle (inactive, no
+  negative effects); swap only in the village. Artifacts cannot be
+  sold, give no acting, do not raise Sequence, and vanish on a new run
+  like other items. Humans MAY wear Grade 3 (negatives doubled);
+  Grade 2 is LOCKED for humans ("Kekuatan ini akan menghancurkan orang
+  biasa."). Each artifact gets a random canon-format registration
+  number at sealing — G3 `3-XXXX` (0001–1999), G2 `2-XXX` (001–999),
+  known canon numbers excluded (G3: 0217, 0611, 0625, 0782, 1328; G2:
+  037, 105, 111, 125, 166), never reused within a run (kept in the
+  save). The number is identity only — it never changes power.
+  The 5 artifacts: **Mata Kristal** (Seer, G3: Spirit Sight passive
+  radius 4 + see HP; negative Spirit Lure — Wraiths target you first,
+  +2 Madness/expedition, +4 Fear for humans; full Wraith invisibility
+  interaction arrives in Ronde C); **Belati Kertas Abadi** (Clown, G3:
+  Paper Dagger 6 dmg, range 3, 2 SP, needs no paper item + +1 move/turn;
+  negative 10% random action at battle start, +2 Madness/expedition);
+  **Topeng Pembohong** (Magician, G2: Flame Controlling + Danger
+  Intuition; negative +5 Madness/battle, acting digestion −25% while
+  worn); **Revolver Maut** (Magician, G2: first attack each battle +4
+  dmg and pierces armor — replaces the normal revolver in the weapon
+  slot, still needs bullets; negative Random Phobia — 25% after a
+  battle it was used in: Fobia Api / Fobia Gelap / Fobia Darah for the
+  next expedition); **Benih Panen** (Harvest Priest Characteristic, G2:
+  Thorn Snare 1×/battle — 3 dmg + root 1 turn at range 3; negative
+  Wild Growth — 15% no movement on the first turn). Sealing a Magician
+  Characteristic asks Topeng vs Revolver in a popup (1 characteristic
+  = 1 artifact). The Harvest Priest boss that drops its characteristic
+  arrives in Ronde D — in this round the artifact + sealing path exist
+  and are tested with a granted characteristic.
+- **Charms (Altar, village board next to the Brew Workshop)** — 6
+  charms v1, crafted from 1 ingredient + gold, a FREE action in the
+  dungeon, single-use (burns after use), expires 3 expeditions after
+  crafting (inventory shows "N ekspedisi tersisa"): **Slumber Charm**
+  (Evernight, Night Vanilla + 10g: target within 4 sleeps 2 turns,
+  wakes on damage; boss 1 turn); **Requiem Charm** (Evernight, Dragon
+  Blood Grass + 12g: all Wraiths radius 3 passive 3 turns + player
+  Madness −5; vs non-Spirits only the Madness −5 applies); **Flaring
+  Sun Charm** (Sun, Star Crystal + 15g: 1 enemy within 4 takes 8 dmg +
+  burning 2 turns); **Shriek Charm** (Chained, Tornapple Juice + 10g:
+  all enemies radius 2 take 3 dmg, pierces Stone armor); **Language of
+  Foulness** (Hanged Man, Poison Hemlock + 10g: target within 3 loses
+  its next turn; boss only −1 dmg next turn); **Teleportation Charm**
+  (Door, Droplet Gem Powder + 12g: move to any visible empty tile
+  within 4, no opportunity attack). Charms are usable by humans, are
+  not sold in the shop, cannot be resold, use no ARTIFAK slot, and
+  give no acting. Each use logs its mantra (flavor §3.6.2). Wave 2
+  (Dream, Language Comprehension, Aquatic Affinity) is NOT in v1.
+- **HUD + save** — the dungeon HUD has an ARTIFAK slot under the
+  weapon slot (icon + "◆ name — reg (Grade N)"); the village shows the
+  worn artifact + active Phobias; the bottom bar keeps its 160 px
+  height (margins 12 → 8 px, artifact icon 16 px) so it stays inside
+  the 1280×720 viewport. New save fields (`artifacts`,
+  `artifact_equipped`, `used_registrations`, `charms`, `expeditions`,
+  `phobias`, `weapon_before_maut`) backfill automatically — old v1/v2
+  saves still load unharmed. Fobia Gelap is −1 move/turn until Ronde C
+  adds dark tiles; Revolver Maut's armor-pierce is vacuous until Ronde C
+  adds enemy armor reduction.
+- **Verification:** check-only 0 error on all scripts; 37/37 autotest
+  modes PASS (incl. new `--autotest-round-b` and new screenshot modes
+  `screenshot-forge`, `screenshot-altar`, `screenshot-artifact-hud`);
+  screenshots Xvfb 1280×720 read directly (two-column brew card,
+  Forge with registrations, artifact HUD slot, Altar + charm recipes).
+  The sweep caught 2 real regressions from this round, both fixed:
+  the brew-path popup left `autotest-story` step (9) unbrewed when
+  both paths were ready (the test now picks a path through the popup),
+  and the ARTIFAK row pushed the dungeon bottom bar 2 px past the
+  viewport (margins/icon shrunk). `autotest-manual-leave` and
+  `autotest-ending` failed once each in the sweep on an unlucky random
+  seed and pass 3/3 on re-run — flaky scripted combat, not a
+  regression (both pass on base `fa08d93` and on this round). Artifact
+  / charm feel on a real phone is NOT verifiable headless — needs
+  Klein's playtest.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

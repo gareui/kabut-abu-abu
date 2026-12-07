@@ -133,6 +133,29 @@ func new_game() -> Dictionary:
 		"weapons_owned": ["belati_tua"],
 		"ammo": 0,
 		"fear": 0,
+		# Ronde B — Sealed Artifact + Charms + nama registrasi (DESIGN
+		# §3.2–§3.6). Backfill otomatis: load() mengisi field yang belum
+		# ada dari default new_game() ini, jadi save v1/v2 lama tetap
+		# bisa dimuat tanpa reset.
+		#   artifacts: [{id, reg, grade}] — artifact yang dimiliki
+		#     (reg = nomor registrasi acak, mis. "3-0417").
+		#   artifact_equipped: reg artifact yang dipakai ("" = tidak ada).
+		#   used_registrations: nomor registrasi yang sudah dipakai di
+		#     run ini (tidak dipakai lagi di run yang sama).
+		#   charms: [{id, made}] — charm yang dimiliki; made = nilai
+		#     "expeditions" saat dibuat (kedaluwarsa setelah 3 ekspedisi).
+		#   expeditions: jumlah keberangkatan ke dungeon di run ini.
+		#   phobias: [{id, until}] — Fobia Revolver Maut, aktif selama
+		#     expeditions <= until (ekspedisi berikutnya setelah didapat).
+		#   weapon_before_maut: senjata sebelum Revolver Maut dipakai
+		#     (dikembalikan saat artifact dilepas/dimurnikan).
+		"artifacts": [],
+		"artifact_equipped": "",
+		"used_registrations": [],
+		"charms": [],
+		"expeditions": 0,
+		"phobias": [],
+		"weapon_before_maut": "",
 	}
 	return data
 

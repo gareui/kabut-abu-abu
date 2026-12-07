@@ -56,6 +56,29 @@ const ITEMS := {
 		"buy": 12, "sell": 6},
 	"dragon_blood_grass": {"name": "Dragon Blood Grass Powder", "desc": "Potion supplement (canon Seer S9: 9 g).",
 		"buy": 15, "sell": 7},
+	# --- Bahan potion S8/S7 (kanon, DESIGN §2.3–§2.4 — Ronde B) ---
+	# Harga toko dari §2.4. Item lama Moon Powder / Silver Ink /
+	# Phoenix Ash tetap ada di bawah (keluar dari resep, masih bisa dijual).
+	"hornacis_crystal": {"name": "Hornacis Horn Crystal", "desc": "Main ingredient of the Clown S8 potion (canon: 1 mature crystal from a Hornacis Mountain Goat).",
+		"buy": 45, "sell": 22},
+	"human_rose": {"name": "Human-Faced Rose", "desc": "Main ingredient of the Clown S8 potion (canon: 1 complete human-faced rose).",
+		"buy": 40, "sell": 20},
+	"tornapple_juice": {"name": "Tornapple Juice", "desc": "Clown S8 potion supplement (canon: 5 drops).",
+		"buy": 10, "sell": 5},
+	"sunflower_powder": {"name": "Black-Rimmed Sunflower Powder", "desc": "Clown S8 potion supplement (canon: 7 g).",
+		"buy": 12, "sell": 6},
+	"golden_cloak_powder": {"name": "Golden Cloak Grass Powder", "desc": "Clown S8 potion supplement (canon: 10 g).",
+		"buy": 12, "sell": 6},
+	"mist_treant_root": {"name": "Mist Treant True Root", "desc": "Main ingredient of the Magician S7 potion (canon: 1 true root).",
+		"buy": 60, "sell": 30},
+	"panther_bone_fluid": {"name": "Dark Panther Bone Fluid", "desc": "Main ingredient of the Magician S7 potion (canon: all spinal fluid of a Dark Patterned Black Panther).",
+		"buy": 60, "sell": 30},
+	"mist_treant_juice": {"name": "Mist Treant Juice", "desc": "Magician S7 potion supplement (canon: 30 ml).",
+		"buy": 15, "sell": 7},
+	"droplet_gem_powder": {"name": "Droplet Gem Powder", "desc": "Magician S7 potion supplement (canon: 3 g).",
+		"buy": 14, "sell": 7},
+	"fantasy_grass_oil": {"name": "Fantasy Grass Essential Oil", "desc": "Magician S7 potion supplement (canon: 4 drops).",
+		"buy": 14, "sell": 7},
 	# --- Bahan potion S8/S7 (TODO verifikasi kanon — lihat RECIPES) ---
 	"moon_powder": {"name": "Moon Powder", "desc": "Potion supplement (S8 recipe — canon TBD).",
 		"buy": 14, "sell": 7},
@@ -72,6 +95,11 @@ const ITEMS := {
 		"buy": 0, "sell": 80},
 	"characteristic_magician": {"name": "Magician Beyonder Characteristic", "desc": "Condensed from a fallen Magician Beyonder. Main ingredient of the S7 potion.",
 		"buy": 0, "sell": 120},
+	# Ronde B (§3.3, §6.1): Harvest Priest Characteristic — HANYA dari
+	# boss Harvest Priest (Ronde D). Di Ronde B baru ada definisi item +
+	# jalur segelnya (Benih Panen); boss drop-nya BUKAN bagian ronde ini.
+	"characteristic_harvest_priest": {"name": "Harvest Priest Beyonder Characteristic", "desc": "Condensed from a fallen Harvest Priest (Mother S7). Seal it into the Benih Panen artifact — or sell it for 150 gold.",
+		"buy": 0, "sell": 150},
 	# --- Hasil brew (tidak dijual di toko) ---
 	"potion_s9": {"name": "Seer Potion (S9)", "desc": "Sequence 9 Seer Pathway potion. Drink to become a Seer.",
 		"buy": 0, "sell": 0},
@@ -134,6 +162,15 @@ const WEAPONS := {
 		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
 		"desc": "Heavy war axe. 6 damage, range 1. −1 movement per turn (too heavy to move freely with).",
 		"buy": 60, "sell": 30, "icon": "res://sprites/icons/weapon_war_axe.png"},
+	# Ronde B (§3.3): Revolver Maut — Sealed Artifact Grade 2 dari
+	# Magician Characteristic. BUKAN senjata toko: hanya didapat lewat
+	# Forge; menggantikan revolver biasa di slot senjata (tetap butuh
+	# peluru). _refresh_shop melewatinya (lihat main.gd).
+	"revolver_maut": {"name": "Revolver Maut", "dmg": 6, "range": 4, "mag": 6,
+		"reload_turns": 1, "noise_radius": 3, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "Sealed Artifact 2-XXX — a black-iron revolver. First attack each battle +4 damage and pierces armor. Negative: Random Phobia after each battle it is used in.",
+		"buy": 0, "sell": 0, "icon": "res://sprites/icons/artifact_revolver_maut.png"},
 }
 
 
@@ -164,29 +201,41 @@ const RECIPES := {
 		"name": "Clown Potion — Sequence 8",
 		"sequence": 8,
 		"result": "potion_s8",
-		# TODO verifikasi kanon: dokumen §2/§4 TIDAK memberi resep Clown S8.
-		# Bahan di bawah ini masuk akal untuk game (karakteristik Clown sebagai
-		# bahan utama + suplemen penstabil), tapi WAJIB dicek ke wiki LOTM
-		# (Fool Pathway/Advancement) sebelum dipakai sebagai kanon.
-		"desc": "PROVISIONAL recipe — canon TBD (the design doc gives no S8 recipe). Main ingredient: 1 Clown Beyonder Characteristic; supplements: Purified Water, Moon Powder, Silver Ink.",
+		# Ronde B (§2.3): resep KANON, dua jalur. Jalur Bahan: Kristal
+		# Tanduk Hornacis + Human-Faced Rose. Jalur Karakteristik: 1
+		# Clown Characteristic. Suplemen wajib di kedua jalur.
+		# "ingredients" = jalur karakteristik lengkap (kompatibilitas:
+		# autotest lama + screenshot-brew/popup membacanya).
+		"desc": "CANON recipe (§2 of the design doc): main 1 Hornacis Horn Crystal + 1 Human-Faced Rose, OR 1 Clown Beyonder Characteristic; supplements 80 ml Purified Water, 5 drops Tornapple Juice, 7 g Black-Rimmed Sunflower Powder, 10 g Golden Cloak Grass Powder, 3 drops Poison Hemlock.",
 		"ingredients": {
 			"characteristic_clown": 1, "purified_water": 1,
-			"moon_powder": 1, "silver_ink": 1,
+			"tornapple_juice": 1, "sunflower_powder": 1,
+			"golden_cloak_powder": 1, "poison_hemlock": 1,
 		},
+		"alt_main": {"characteristic_clown": 1},
+		"mains": {"hornacis_crystal": 1, "human_rose": 1},
+		"supplements": {"purified_water": 1, "tornapple_juice": 1,
+			"sunflower_powder": 1, "golden_cloak_powder": 1,
+			"poison_hemlock": 1},
 	},
 	"potion_s7": {
 		"name": "Magician Potion — Sequence 7",
 		"sequence": 7,
 		"result": "potion_s7",
-		# TODO verifikasi kanon: dokumen §2/§4 TIDAK memberi resep Magician S7.
-		# Bahan di bawah ini masuk akal untuk game (karakteristik Magician
-		# sebagai bahan utama + suplemen penstabil), tapi WAJIB dicek ke wiki
-		# LOTM (Fool Pathway/Advancement) sebelum dipakai sebagai kanon.
-		"desc": "PROVISIONAL recipe — canon TBD (the design doc gives no S7 recipe). Main ingredient: 1 Magician Beyonder Characteristic; supplements: Purified Water, Dragon Blood Grass, Phoenix Ash.",
+		# Ronde B (§2.3): resep KANON, dua jalur. Jalur Bahan: Akar
+		# Sejati Mist Treant + Cairan Tulang Dark Panther. Jalur
+		# Karakteristik: 1 Magician Characteristic. Suplemen wajib di
+		# kedua jalur.
+		"desc": "CANON recipe (§2 of the design doc): main 1 Mist Treant True Root + Dark Panther Bone Fluid, OR 1 Magician Beyonder Characteristic; supplements 60 ml Purified Water, 30 ml Mist Treant Juice, 3 g Droplet Gem Powder, 4 drops Fantasy Grass Essential Oil.",
 		"ingredients": {
 			"characteristic_magician": 1, "purified_water": 1,
-			"dragon_blood_grass": 1, "phoenix_ash": 1,
+			"mist_treant_juice": 1, "droplet_gem_powder": 1,
+			"fantasy_grass_oil": 1,
 		},
+		"alt_main": {"characteristic_magician": 1},
+		"mains": {"mist_treant_root": 1, "panther_bone_fluid": 1},
+		"supplements": {"purified_water": 1, "mist_treant_juice": 1,
+			"droplet_gem_powder": 1, "fantasy_grass_oil": 1},
 	},
 }
 
@@ -229,7 +278,7 @@ const CONTRACTS := {
 		"name": "Hunt the Wounded Clown",
 		"desc": "Nighthawks: a Clown Beyonder, gravely wounded after a clash with the Nighthawks and half-mad, hides in the ruins, guarded by a Wraith. He is a shadow of a healthy Sequence 8 — that is why a Seer can finish him. His characteristic is the main ingredient of the Clown S8 potion.",
 		"reward_gold": 80,
-		"reward_items": {"moon_powder": 1, "silver_ink": 1},
+		"reward_items": {"tornapple_juice": 1, "sunflower_powder": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["beyonder_clown", "wraith"],
 	},
@@ -237,7 +286,7 @@ const CONTRACTS := {
 		"name": "Hunt the Dying Magician",
 		"desc": "Nighthawks: a Magician Beyonder, dying and on the edge of losing control, rules the lower ruins, guarded by a Wraith. Hunt him — his characteristic is the main ingredient of the Magician S7 potion. For Clowns only.",
 		"reward_gold": 100,
-		"reward_items": {"dragon_blood_grass": 1, "phoenix_ash": 1},
+		"reward_items": {"mist_treant_juice": 1, "fantasy_grass_oil": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["beyonder_magician", "wraith"],
 	},
@@ -426,6 +475,110 @@ const ABILITIES := {
 		"effect": "Paper Dagger evolved — turn paper into many weapons (staff, brick, and more).",
 		"limit": "Needs paper (item).",
 	},
+	# Ronde B (§3.3): Thorn Snare — kekuatan Benih Panen (Sealed
+	# Artifact dari Harvest Priest Characteristic). sequence 99 = BUKAN
+	# ability Sequence: tidak pernah ditambahkan otomatis di
+	# _rebuild_ability_buttons; hanya muncul bila artifact dipakai.
+	"thorn_snare": {
+		"name": "Thorn Snare", "sequence": 99, "cost_sp": 0, "range": 3,
+		"cooldown": 0, "damage": 3, "passive": false,
+		"effect": "Thorn roots erupt under 1 enemy within 3 tiles: 3 damage + the enemy cannot move for 1 turn.",
+		"limit": "1x per battle (Benih Panen artifact).",
+	},
+}
+
+
+# --- Sealed Artifact (Ronde B, DESIGN §3.2–§3.3) ---------------------------
+# id -> {name, from (characteristic id), grade, desc, negative, icon}.
+# "from" HARUS characteristic yang ada di GameData.ITEMS. Dua artifact
+# dari characteristic_magician (topeng_pembohong / revolver_maut) — pemain
+# memilih salah satu saat menyegel (1 characteristic = 1 artifact).
+const ARTIFACTS := {
+	"mata_kristal": {"name": "Mata Kristal", "from": "characteristic_seer", "grade": 3,
+		"desc": "Spirit Sight (passive): hidden foes are visible within 4 tiles, no SP, and you see their HP.",
+		"negative": "Spirit Lure: Wraiths hunt you first; +2 Madness each expedition (humans: Fear +4).",
+		"icon": "res://sprites/icons/artifact_mata_kristal.png"},
+	"belati_kertas": {"name": "Belati Kertas Abadi", "from": "characteristic_clown", "grade": 3,
+		"desc": "Paper Dagger without paper (6 dmg, range 3, 2 SP) + +1 tile of movement per turn.",
+		"negative": "Unstoppable Laughter: 10% chance of 1 random action at the start of each battle; +2 Madness each expedition.",
+		"icon": "res://sprites/icons/artifact_belati_kertas.png"},
+	"topeng_pembohong": {"name": "Topeng Pembohong", "from": "characteristic_magician", "grade": 2,
+		"desc": "Flame Controlling (fire 3 dmg/turn x2, 2 SP, range 3) + Danger Intuition (see 1 enemy's next action).",
+		"negative": "Overflowing Emotions: +5 Madness each battle; acting digestion −25% while worn.",
+		"icon": "res://sprites/icons/artifact_topeng_pembohong.png"},
+	"revolver_maut": {"name": "Revolver Maut", "from": "characteristic_magician", "grade": 2,
+		"desc": "Replaces your revolver (still needs bullets). First attack each battle +4 damage and pierces armor.",
+		"negative": "Random Phobia: after each battle it is used in, 25% chance of a Phobia for the next expedition.",
+		"icon": "res://sprites/icons/artifact_revolver_maut.png"},
+	"benih_panen": {"name": "Benih Panen", "from": "characteristic_harvest_priest", "grade": 2,
+		"desc": "Thorn Snare (1x per battle): thorn roots under 1 enemy within 3 tiles — 3 damage + the enemy cannot move for 1 turn.",
+		"negative": "Wild Growth: 15% chance at the start of each battle that you cannot move on the first turn.",
+		"icon": "res://sprites/icons/artifact_benih_panen.png"},
+}
+
+# Nomor registrasi kanon yang DIKECUALIKAN dari randomizer (§3.2): angka
+# yang sudah dipakai artifact kanon yang dikenal — supaya artifact
+# pemain tidak bentrok dengan yang sudah ada di novel.
+const ARTIFACT_REG_EXCLUDED := {
+	3: [217, 611, 625, 782, 1328],
+	2: [37, 105, 111, 125, 166],
+}
+
+# Biaya Forge (§3.2): segel 25 gold, murnikan 10 gold.
+const FORGE_SEAL_GOLD := 25
+const FORGE_PURIFY_GOLD := 10
+
+
+# --- Charms (Ronde B, DESIGN §3.6) ------------------------------------------
+# id -> {name, deity, ingredient (1 bahan potion), gold, range,
+#   target ("enemy" | "tile" | "none"), desc, mantra, icon}.
+# Sekali pakai (terbakar), aksi GRATIS di dungeon, kedaluwarsa 3
+# ekspedisi sejak dibuat. Gelombang 2 (Dream, Language Comprehension,
+# Aquatic Affinity) BUKAN v1 — jangan ditambahkan di sini.
+const CHARMS := {
+	"charm_slumber": {"name": "Slumber Charm", "deity": "Evernight",
+		"ingredient": "night_vanilla", "gold": 10, "range": 4, "target": "enemy",
+		"desc": "Target enemy within 4 tiles sleeps for 2 turns (wakes when damaged). Bosses sleep only 1 turn.",
+		"mantra": "You whisper a prayer to Evernight — the slumber charm burns to ash.",
+		"icon": "res://sprites/icons/charm_slumber.png"},
+	"charm_requiem": {"name": "Requiem Charm", "deity": "Evernight",
+		"ingredient": "dragon_blood_grass", "gold": 12, "range": 3, "target": "none",
+		"desc": "All Wraiths within 3 tiles become passive for 3 turns + your Madness −5. Against non-spirits only the Madness −5 applies.",
+		"mantra": "You whisper a requiem to Evernight — the charm burns to ash, and the dead grow quiet.",
+		"icon": "res://sprites/icons/charm_requiem.png"},
+	"charm_flaring_sun": {"name": "Flaring Sun Charm", "deity": "Eternal Blazing Sun",
+		"ingredient": "star_crystal", "gold": 15, "range": 4, "target": "enemy",
+		"desc": "A pillar of pure light strikes 1 enemy within 4 tiles: 8 damage + burning for 2 turns.",
+		"mantra": "You call upon the Eternal Blazing Sun — the charm burns to ash in a pillar of light.",
+		"icon": "res://sprites/icons/charm_flaring_sun.png"},
+	"charm_shriek": {"name": "Shriek Charm", "deity": "Chained",
+		"ingredient": "tornapple_juice", "gold": 10, "range": 2, "target": "none",
+		"desc": "An unseen sound wave sweeps all enemies within 2 tiles: 3 damage (pierces stone armor — sound passes through stone).",
+		"mantra": "You whisper to the Chained — the charm burns to ash with a sound no ear should hear.",
+		"icon": "res://sprites/icons/charm_shriek.png"},
+	"charm_foulness": {"name": "Language of Foulness", "deity": "Hanged Man",
+		"ingredient": "poison_hemlock", "gold": 10, "range": 3, "target": "enemy",
+		"desc": "Target enemy within 3 tiles hears a terrible roar: it loses its next turn. Bosses only take −1 damage on their next turn.",
+		"mantra": "You whisper to the Hanged Man — the charm burns to ash, and something roars back.",
+		"icon": "res://sprites/icons/charm_foulness.png"},
+	"charm_teleport": {"name": "Teleportation Charm", "deity": "Door",
+		"ingredient": "droplet_gem_powder", "gold": 12, "range": 4, "target": "tile",
+		"desc": "You step to any empty tile you can see within 4 tiles (a way out; it does not provoke attacks).",
+		"mantra": "You whisper to the Door — the charm burns to ash, and the world folds around you.",
+		"icon": "res://sprites/icons/charm_teleport.png"},
+}
+
+# Masa berlaku charm: kedaluwarsa setelah 3 ekspedisi sejak dibuat (§3.6.2).
+const CHARM_LIFETIME_EXPEDITIONS := 3
+
+# Fobia Revolver Maut (§3.3): id -> {name, desc, icon}.
+const PHOBIAS := {
+	"phobia_fire": {"name": "Fobia Api", "desc": "Cannot use Flame Controlling.",
+		"icon": "res://sprites/icons/phobia_fire.png"},
+	"phobia_dark": {"name": "Fobia Gelap", "desc": "−1 movement per turn (the whole dungeon is dark).",
+		"icon": "res://sprites/icons/phobia_dark.png"},
+	"phobia_blood": {"name": "Fobia Darah", "desc": "−1 damage while HP is below 50%.",
+		"icon": "res://sprites/icons/phobia_blood.png"},
 }
 
 

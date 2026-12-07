@@ -194,6 +194,48 @@ const CONTRACTS := {
 		"dungeon": "selokan",
 		"enemies": ["rat", "lavos_squid", "wraith"],
 	},
+	# Fase 4: kontrak cerita (§1.2–§1.4 desain) — hanya tampil saat quest-nya
+	# aktif (field "story"; lihat _refresh_contracts). Hadiah karakteristik
+	# di-scale ke Sequence pemain (lihat _scaled_contract_reward_items).
+	"investigate_empty_house": {
+		"name": "Investigate the Empty House",
+		"desc": "Nighthawks: a tenant vanished overnight — boots still by the door, a smell like burnt candles. Search the empty house. (Story — Act 1)",
+		"reward_gold": 40,
+		"reward_items": {"characteristic_seer": 1},
+		"dungeon": "reruntuhan",
+		"enemies": ["brigand", "wraith", "beyonder_liar"],
+		"story": "q2",
+	},
+	"search_drowned_chapel": {
+		"name": "Search the Drowned Chapel",
+		"desc": "Nighthawks: the trail leads down — a chapel drowned with the sewers, where the Collector keeps his cache. (Story — Act 2)",
+		"reward_gold": 60,
+		"reward_items": {"characteristic_seer": 1},
+		"dungeon": "selokan",
+		"enemies": ["rat", "lavos_squid", "wraith", "beyonder_liar"],
+		"story": "q4",
+	},
+	"descend_backlund_ruins": {
+		"name": "Descend to the Backlund Ruins",
+		"desc": "Nighthawks: the ruins beneath Backlund — the darkest place in the game. The way down is guarded. For Magicians only. (Story — Act 3)",
+		"reward_gold": 100,
+		"reward_items": {"characteristic_seer": 1},
+		"dungeon": "backlund_ruins",
+		# Fase 4 balance lever (§1.4 desain): komposisi awal 3 musuh
+		# (Guardian + Wraith + Rogue Magician, 72 HP) 0/10 menang di arena
+		# S7 — Wraith dibuang (54 HP), tanpa stat baru / nerf pemain.
+		"enemies": ["stone_guardian", "beyonder_liar_s7"],
+		"story": "q6",
+	},
+	"face_the_harvester": {
+		"name": "Face the Harvester",
+		"desc": "The wild Magician who gathers characteristics the way other men gather coin. A fair fight — Magician against Magician. End it. (Story — Act 3)",
+		"reward_gold": 120,
+		"reward_items": {},
+		"dungeon": "backlund_ruins",
+		"enemies": ["harvester", "wraith"],
+		"story": "q7",
+	},
 }
 
 
@@ -388,5 +430,13 @@ const ENEMY_TYPES := {
 		"name": "Stone Guardian", "hp": 30, "dmg": 4, "slow": true,
 		"drops": {},
 		"desc": "An ancient stone guardian. Slow but hits hard — moves every other enemy turn. Falls → 15–20 gold.",
+	},
+	# Fase 4: The Harvester (§2.5 desain) — stat SALINAN Rogue Magician,
+	# bukan stat baru. Magician liar, Sequence 7 = Sequence pemain:
+	# duel adil, bukan Beyonder terluka/sekarat.
+	"harvester": {
+		"name": "The Harvester", "hp": 24, "dmg": 6, "slow": false,
+		"drops": {"characteristic_magician": 1},
+		"desc": "A wild Magician who gathers Beyonder Characteristics the way other men gather coin — to force an advancement the church would never grant him. He is your own Sequence, and he is not wounded, not dying. This one is a fair fight.",
 	},
 }

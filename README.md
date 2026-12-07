@@ -1,4 +1,4 @@
-# GRAY FOG — Phase 3 COMPLETE
+# GRAY FOG — Phase 4 COMPLETE
 
 A turn-based grid game in the style of Stoneshard, themed on **Lord of the Mysteries**.
 **Mobile-first: landscape 1280×720, every action via buttons / taps.**
@@ -16,6 +16,12 @@ do not modify) into this new project.
 > through acting → perform the ritual → drink the potion and advance
 > Sequence (Clown S8, Magician S7). Madness gnaws at every step — and
 > a lost anchor never comes back.
+>
+> Phase 4 adds the full story: someone is harvesting Beyonder
+> characteristics in Tingen (7 quests, 3 acts). Hand the harvest to the
+> church and become the Church's Hound — or keep it and pay with your
+> sanity. Your expedition survives a closed tab: suspend-save resumes
+> the exact fight.
 
 ![Title screen](screenshot-title.png)
 ![Village screenshot](screenshot-village.png)
@@ -87,6 +93,104 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
    while drinking = **LOSING CONTROL** — the run ends; in Phase 2 the
    next run starts with 1 inherited Beyonder characteristic (see
    "Phase 2 changes").
+
+## Phase 4 changes
+
+- **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"
+  line under the village stats (`scripts/story.gd`, data-only like
+  `dialogue.gd`). Q1: talk to Sgt. Dunn + Mara, then complete any 1
+  contract after the story starts (+20 gold). Q2: Investigate the
+  Empty House — the ruins, Brigand + Wraith + Rogue (40 gold + a
+  scaled characteristic, the first harvested). Q3: talk to Thom, then
+  Clear the Sewers (+30 gold). Q4: Search the Drowned Chapel — the
+  sewers, Rat + Lavos Squid + Wraith + Rogue, the only 4-enemy
+  contract (60 gold + characteristic). Q5: talk to Dunn + Mara (Act
+  3). Q6: Descend to the Backlund Ruins — Stone Guardian + Rogue
+  Magician (100 gold + characteristic; Magician S7 required). Q7:
+  Face the Harvester — Harvester + Wraith (120 gold, no items). Story
+  contracts only appear on the board when their quest is active, and
+  the S7 gate blocks Q6/Q7 below Magician. Ignoring the story changes
+  nothing — the progression autotest still runs S9→S8→S7 with the
+  story untouched.
+- **Nighthawks Standing + surrender (§1.5)** — a Standing block at the
+  top of the Contract Board: UNKNOWN / WATCHED / KNOWN / TRUSTED
+  (from harvested + surrendered counts) and "Harvest recovered: N ·
+  Handed to the church: N · Kept: N". The surrender button names the
+  exact characteristic it takes ("Hand over 1 Clown Beyonder
+  Characteristic"), prefers the player's current Sequence, otherwise
+  the lowest Sequence held, and asks for confirmation — with a warning
+  when it is the ingredient of the next potion. Surrender is always
+  optional; characteristics can be re-earned from hunts, so it can
+  never soft-lock progression. Ending A needs surrendered ≥ 2 of 3.
+- **Two endings (§2)** — after winning Q7 the normal VICTORY panel is
+  replaced by the finale choice "THE HARVEST" (text computed from the
+  real counts). Ending A "The Church's Hound" (surrendered ≥ 2):
+  surrender ALL held characteristics, all lost anchors restored
+  (Madness already gained is NOT refunded), +200 gold, title
+  "Nighthawk — Official". Ending B "The Wild One" (always available):
+  +5 max HP / +2 max SP (exactly one Sequence-up gain) and a permanent
+  Madness +10 (a `madness_penalty` feeding the safe Madness limit).
+  The ending screen reuses the end-panel pattern: title, 3-paragraph
+  epilogue, computed stats, [Keep Playing] / [New Run]. Keep Playing
+  returns to the village with the board still working; New Run
+  preserves only `endings_seen` (shown on the title screen as
+  "Endings found: A · B"). No New Game+, no cutscenes.
+- **Backlund Ruins + the Harvester (§2.4–2.5)** — new dungeon type
+  `backlund_ruins` ("The Ruins Beneath Backlund", dark purple-gray
+  floor tint, 2 dry torches, no water) with 2 wall templates: "The
+  Dais" (central 2×2 block + 2 pillars, 6 walls) and "The Collapsed
+  Hall" (broken diagonal, 7 walls). The Harvester is a new enemy
+  (Rogue Magician stats copied: HP 24, dmg 6, drops 1 Magician
+  characteristic) — dark purple, the only enemy in that color, sprite
+  `sprites/enemy/harvester_idle.png`. A pre-fight popup (mode
+  "story_beat", once when the Q7 dungeon starts) delivers the
+  Harvester's line. Balance lever, from data: the first Q6 mix
+  (Guardian + Wraith + Rogue Magician, 72 HP) went 0/10 in the S7
+  arena, so the Wraith was dropped (54 HP) — no new stats, no player
+  nerf. S7 arena after the lever: Q6 3/10 wins, Q7 6/10 (scripted
+  player; a human plays better — Flame Controlling / Flaming Jump are
+  not in the scripted kit).
+- **Suspend-save (§4, 3 layers)** — (1) the game file is written on
+  every mutation: take contract, buy, sell, brew; (2) a turn-boundary
+  autosave snapshots the whole dungeon into
+  `data["suspended_dungeon"]` (versioned, every field derived from
+  `start_game()`'s reset block) — the snapshot is at most one turn
+  stale; (3) tab-close / visibility-change via JavaScriptBridge
+  (guarded, never crashes headless or non-web). Continue on the title
+  screen offers "Resume Expedition" (single-use, exact state) or
+  "Abandon" (= flee: HP/Madness/loot sync, no reward, contract stays
+  active). Version mismatch discards the snapshot with a village
+  message; old saves backfill to null. The snapshot clears on win /
+  lose / flee / ending / new game. Bed-save (Inn) is kept alongside.
+- **Dialogue (§3)** — 17 new lines with final text from the design:
+  Dunn D6–D13, Mara M8–M10, Thom T6–T7, Lena L3–L4, Bram B3–B4, plus 4
+  new condition keys (`story_quest`, `story_act`, `story_ending`,
+  `story_surrendered_gte` — D9 uses `story_surrendered_lt: 2`). Anchor
+  lookup is now lost line > ending line > normal line. No new NPCs.
+- **Polish (§5)** — tap-to-confirm audit: surrender always confirms;
+  the resume prompt IS the abandon confirm; taking a new contract
+  confirms only when the active contract has progress (its dungeon was
+  entered) — "Abandon <contract> and take <new>?", otherwise no
+  confirm. Verified at 1280×720 by screenshot: Story line (one label),
+  Standing block (top of the contracts scroll, first card visible),
+  ending screen and resume prompt fit with no overflow; the dungeon
+  HUD does NOT show the Story line (the contract name is the
+  objective). Known pre-existing layout debt, NOT introduced by Phase
+  4: the village screen already scrolled at the base commit (4e2837c)
+  — the item row sits below the fold even without the Story line; the
+  design's prescribed fix is to shorten the objective text, not to
+  rebuild the village, so this was left as-is and is recorded here.
+- **New autotests** — `--autotest-story` (full quest chain, gates,
+  surrender + standing, re-earn, objective lines),
+  `--autotest-ending` (finale winnable by the scripted S7 player,
+  popup buttons at surrendered 0/1/2/3, "Not yet" re-opens via Dunn,
+  both endings end-to-end, Keep Playing / New Run),
+  `--autotest-suspend` (snapshot round-trip, single-use resume,
+  abandon = flee, version mismatch, old-save backfill, save-on-
+  mutation). `--autotest-balance` gains the S7 arena variant and a
+  story-contract step in the economy trace; `--autotest-dialogue`
+  covers the new lines + keys; `--autotest-progression` regresses
+  story-ignored play. 25 autotest modes total.
 
 ## Phase 3 changes
 
@@ -647,6 +751,8 @@ $GODOT --headless --check-only --path . --script scripts/main.gd
 $GODOT --headless --check-only --path . --script scripts/board.gd
 $GODOT --headless --check-only --path . --script scripts/data.gd
 $GODOT --headless --check-only --path . --script scripts/state.gd
+$GODOT --headless --check-only --path . --script scripts/story.gd
+$GODOT --headless --check-only --path . --script scripts/dialogue.gd
 $GODOT --headless --path . -- --autotest
 $GODOT --headless --path . -- --autotest-madness
 $GODOT --headless --path . -- --autotest-lose
@@ -668,6 +774,10 @@ $GODOT --headless --path . -- --autotest-sewer
 $GODOT --headless --path . -- --autotest-sprites
 $GODOT --headless --path . -- --autotest-audio
 $GODOT --headless --path . -- --autotest-dialogue
+$GODOT --headless --path . -- --autotest-fullscreen
+$GODOT --headless --path . -- --autotest-story
+$GODOT --headless --path . -- --autotest-ending
+$GODOT --headless --path . -- --autotest-suspend
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-abilities
@@ -682,6 +792,10 @@ $GODOT --headless --path . -- --autotest-dialogue
 #                             xvfb-run $GODOT --path . -- --screenshot-dialogue
 #                             xvfb-run $GODOT --path . -- --screenshot-settings
 #                             xvfb-run $GODOT --path . -- --screenshot-sprites
+#                             xvfb-run $GODOT --path . -- --screenshot-story
+#                             xvfb-run $GODOT --path . -- --screenshot-ending
+#                             xvfb-run $GODOT --path . -- --screenshot-suspend
+#                             xvfb-run $GODOT --path . -- --screenshot-harvester
 ```
 
 `ERROR: Condition "status < 0" ... ERR_CANT_OPEN` warnings when running

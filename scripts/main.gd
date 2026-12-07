@@ -311,6 +311,20 @@ var popup_text: Label
 var popup_primary: Button
 var popup_secondary: Button
 var popup_mode := ""  # confirm_drink | drink_success | drink_fail | lose_control
+# Fase 4: story + endings + suspend-save (§1–§4 desain).
+var dungeon_type := "reruntuhan"  # tipe dungeon aktif (tint lantai board.gd)
+var story_label: Label  # Story line di village (§1.1)
+var title_endings_label: Label  # "Endings found: ..." di title screen (§1.1)
+var surrender_button: Button  # tombol surrender (dibangun ulang tiap _refresh_contracts)
+var ending_panel: PanelContainer  # layar ending (§2.3)
+var ending_title: Label
+var ending_text: Label
+var ending_keep_button: Button
+var ending_new_button: Button
+var _ending_primary := ""  # pilihan ending tombol primary popup (§2.2)
+var _ending_secondary := ""  # pilihan ending tombol secondary ("" = "Not yet")
+var _take_contract_pending := ""  # kontrak menunggu confirm (§5.1)
+var _surrender_pending := ""  # karakteristik menunggu confirm surrender (§1.5)
 
 
 func _ready() -> void:
@@ -327,6 +341,9 @@ func _ready() -> void:
 		audio.set_music_volume(float(_prev_save.data.get("music_volume", 1.0)))
 		audio.set_sfx_volume(float(_prev_save.data.get("sfx_volume", 1.0)))
 	_parse_args()
+	# Fase 4 (§4.2 Layer 3): dengarkan tab disembunyikan/ditutup (web) —
+	# guarded: tidak ada yang crash kalau bridge tidak ada (headless/non-web).
+	_register_suspend_callback()
 	_generate_dungeon("reruntuhan")
 	board = $Board
 	board.game = self
@@ -337,10 +354,19 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
+
+
+# Fase 4 (§4.2 Layer 3): tutup aplikasi / tab — simpan snapshot dulu.
+# Di web event ini best-effort (browser bisa membunuh halaman sebelum
+# handler jalan); Layer 2 (autosave tiap giliran) adalah mekanisme
+# sebenarnya, ini bonus. Tidak boleh crash di headless/non-web.
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		_suspend_save()
 
 
 # Screen shake (Phase 2): decays each frame; the board returns to (0,0).
@@ -371,6 +397,7 @@ func _parse_args() -> void:
 				"autotest-illusion", "autotest-lore",
 				"autotest-wounds", "autotest-sewer", "autotest-sprites",
 				"autotest-audio", "autotest-dialogue", "autotest-fullscreen",
+				"autotest-story", "autotest-ending", "autotest-suspend",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -378,7 +405,8 @@ func _parse_args() -> void:
 				"screenshot-late-game", "screenshot-rogue",
 				"screenshot-wounds", "screenshot-sewer", "screenshot-dialogue",
 				"screenshot-settings", "screenshot-sprites",
-				"screenshot-fullscreen"]:
+				"screenshot-fullscreen", "screenshot-story", "screenshot-ending",
+				"screenshot-suspend", "screenshot-harvester"]:
 			autotest_mode = clean
 
 
@@ -412,6 +440,18 @@ func _generate_dungeon(dungeon_type: String) -> void:
 			[Vector2i(2, 2), Vector2i(5, 1), Vector2i(9, 2),
 				Vector2i(3, 4), Vector2i(7, 4),
 				Vector2i(10, 6), Vector2i(5, 6)],
+		]
+	elif dungeon_type == "backlund_ruins":
+		# Fase 4 (§2.4): The Ruins Beneath Backlund — 2 template dinding,
+		# tanpa air. Ruangan tergelap di game (tint di board.gd).
+		templates = [
+			# A: "The Dais" — blok tengah 2x2 + 2 pilar samping. 6 dinding.
+			[Vector2i(5, 3), Vector2i(6, 3), Vector2i(5, 4), Vector2i(6, 4),
+				Vector2i(3, 2), Vector2i(8, 5)],
+			# B: "The Collapsed Hall" — diagonal patah. 7 dinding.
+			[Vector2i(3, 2), Vector2i(4, 3), Vector2i(5, 4),
+				Vector2i(7, 3), Vector2i(8, 4),
+				Vector2i(2, 5), Vector2i(9, 2)],
 		]
 	elif dungeon_type == "selokan":
 		# Fase 3: Flooded Sewers — 3 template air (pilih acak seperti reruntuhan).
@@ -589,9 +629,11 @@ func _scaled_liar_type(seq: int) -> String:
 
 # Hunt the Wraith pays a Beyonder Characteristic of the player's own
 # Sequence (the rogue that condenses there is the player's Sequence).
-# Other contracts pay fixed rewards.
+# Other contracts pay fixed rewards. Fase 4: kontrak cerita Q2/Q4/Q6
+# memakai aturan yang sama (karakteristik sesuai Sequence pemain).
 func _scaled_contract_reward_items(cid: String) -> Dictionary:
-	if cid != "hunt_wraith":
+	if cid != "hunt_wraith" and cid != "investigate_empty_house" \
+			and cid != "search_drowned_chapel" and cid != "descend_backlund_ruins":
 		return GameData.CONTRACTS[cid]["reward_items"]
 	var seq := int(save_state.data.get("sequence", 9))
 	var ch := "characteristic_seer"
@@ -617,6 +659,10 @@ func start_game() -> void:
 	var dtype := "reruntuhan"
 	if cid != "" and GameData.CONTRACTS.has(cid):
 		dtype = str(GameData.CONTRACTS[cid].get("dungeon", "reruntuhan"))
+	dungeon_type = dtype
+	# Fase 4 (§5.1): kontrak aktif sudah dimasuki — ambil kontrak baru
+	# setelah ini butuh confirm (kontrak aktif berprogres).
+	save_state.data["active_contract_started"] = true
 	_generate_dungeon(dtype)
 	# Enemy composition from the active contract (GameData.CONTRACTS).
 	var comp: Array = ["brigand", "brigand", "wraith"]
@@ -679,6 +725,8 @@ func start_game() -> void:
 		cname = GameData.CONTRACTS[cid]["name"]
 	if dtype == "selokan":
 		cname = "Flooded Sewers"
+	elif dtype == "backlund_ruins":
+		cname = "The Ruins Beneath Backlund"
 	dungeon_title.text = "GRAY FOG  ·  %s  ·  %s S%d" % [cname, _sequence_name(seq_n), seq_n]
 	dungeon_info.text = "Contract: %s — defeat all enemies." % cname
 	_rebuild_ability_buttons()
@@ -696,6 +744,10 @@ func start_game() -> void:
 		_log("A Wraith's gaze chills you: +%d Madness. (Seeing it)" % mad_gain)
 	_update_hud()
 	board.queue_redraw()
+	# Fase 4 (§2.5): baris pre-fight Harvester — popup sekali saat dungeon
+	# dimulai (game turn-based, popup tidak butuh pause logic).
+	if cid == "face_the_harvester":
+		_show_popup("THE HARVESTER", GameStory.HARVESTER_LINE, "story_beat", "BEGIN THE FIGHT")
 
 
 # Write combat hp/sp/madness back to save_state (without saving the file).
@@ -1946,6 +1998,10 @@ func _flee_dungeon() -> void:
 	# Fase 3: untreated wounds may get infected on leaving the dungeon.
 	_roll_infection()
 	_sync_combat_to_state()
+	# Fase 4: dungeon selesai (flee) — snapshot dibuang; run sudah berakhir,
+	# jadi ambil kontrak baru setelah ini tidak butuh confirm (§5.1).
+	save_state.data["suspended_dungeon"] = null
+	save_state.data["active_contract_started"] = false
 	save_state.save()
 	phase = "over"
 	show_screen("village")
@@ -2135,6 +2191,10 @@ func _start_player_turn() -> void:
 		_log("Your intuition screams: %s will attack!" % ", ".join(names))
 	_update_hud()
 	board.queue_redraw()
+	# Fase 4 (§4.2 Layer 2): turn-boundary autosave — snapshot ditulis
+	# tiap awal giliran pemain, jadi tutup tab di tengah dungeon paling
+	# banter kehilangan satu giliran yang sedang berjalan.
+	_autosave_suspend()
 
 
 func _check_end() -> bool:
@@ -2210,11 +2270,27 @@ func _win() -> void:
 	# Fase 3: untreated wounds may get infected on leaving the dungeon.
 	_roll_infection()
 	_sync_combat_to_state()
+	# Fase 4: story hooks (§1) — langkah quest dari kontrak yang dimenangkan.
+	var story_text := _story_on_contract_win(cid)
+	# Fase 4: dungeon selesai (win) — snapshot dibuang; kontrak aktif
+	# sudah dibersihkan di atas, run berakhir.
+	save_state.data["suspended_dungeon"] = null
+	save_state.data["active_contract_started"] = false
 	save_state.save()
+	# Fase 4 (§2.2): finale Q7 — panel VICTORY normal DIGANTI popup
+	# pilihan ending (reward sudah diberikan di atas).
+	if cid == "face_the_harvester" and bool((_story().get("flags", {}) as Dictionary).get("q7_won", false)) \
+			and str(_story().get("ending", "")) == "":
+		_log("The Harvester is dead. The harvest lies at your feet.")
+		_update_hud()
+		board.queue_redraw()
+		_show_ending_choice()
+		return
 	end_title.text = "VICTORY"
 	end_text.text = ("All enemies have fallen. The fog recedes — for tonight.\n"
 		+ "Contract complete." + reward_text
-		+ ("\n" + loot_text if loot_text != "" else ""))
+		+ ("\n" + loot_text if loot_text != "" else "")
+		+ ("\n" + story_text if story_text != "" else ""))
 	end_button.text = "Back to Village"
 	# One log line: the reward used to start with "\n\n", which pushed the
 	# log to 7 visual lines in a 5-line box and drew over the action row.
@@ -2262,6 +2338,9 @@ func _lose(kind: String) -> void:
 					+ "remind you who you are. Guard your sanity — or you will be lost forever.")
 			_log("Anchor lost: %s! Madness +10, safe limit now %d." % [
 				str(lost_one.get("name", "?")), _safe_madness_limit()])
+	# Fase 4: dungeon selesai (lose) — snapshot dibuang; run berakhir.
+	save_state.data["suspended_dungeon"] = null
+	save_state.data["active_contract_started"] = false
 	save_state.save()
 	end_title.text = "DEFEAT"
 	if kind == "madness":
@@ -2408,7 +2487,10 @@ func _lost_anchor_count() -> int:
 
 
 func _safe_madness_limit() -> int:
-	return PLAYER_MAX_MADNESS - ANCHOR_SAFE_MADNESS * _lost_anchor_count()
+	# Fase 4: Ending B menambah madness_penalty permanen (+10) — batas
+	# aman turun seperti kehilangan anchor (§2.1).
+	return PLAYER_MAX_MADNESS - ANCHOR_SAFE_MADNESS * _lost_anchor_count() \
+		- int(_story().get("madness_penalty", 0))
 
 
 func _anchor_status_text() -> String:
@@ -2417,6 +2499,500 @@ func _anchor_status_text() -> String:
 		var mark := "✗ lost" if bool(a.get("lost", false)) else "✓"
 		parts.append("%s %s" % [str(a.get("name", "?")), mark])
 	return " · ".join(parts)
+
+
+# --- Fase 4: STORY (§1 desain) ----------------------------------------------
+# Story state hidup di save_state.data["story"] (backfill save lama = q1).
+# Quest maju dari dua tempat: bicara ke NPC (_story_flag via _show_dialogue)
+# dan menang kontrak (_story_on_contract_win via _win).
+func _story() -> Dictionary:
+	return save_state.data.get("story", {})
+
+
+func _story_flag(key: String) -> void:
+	var s := _story()
+	var flags: Dictionary = s.get("flags", {})
+	flags[key] = true
+	s["flags"] = flags
+	_story_check_advance()
+
+
+# Quest bicara selesai? Q1 (dunn+mara+kontrak) -> q2 + 20 gold;
+# Q3 (thom+sewers) -> q4 + 30 gold; Q5 (dunn+mara) -> q6 + act 3.
+func _story_check_advance() -> void:
+	var s := _story()
+	var q := str(s.get("quest", ""))
+	var flags: Dictionary = s.get("flags", {})
+	if q == "q1" and bool(flags.get("q1_dunn", false)) \
+			and bool(flags.get("q1_mara", false)) and bool(flags.get("q1_contract", false)):
+		s["quest"] = "q2"
+		save_state.add_gold(GameStory.QUEST_Q1_GOLD)
+		save_state.save()
+	elif q == "q3" and bool(flags.get("q3_thom", false)) and bool(flags.get("q3_sewers", false)):
+		s["quest"] = "q4"
+		save_state.add_gold(GameStory.QUEST_Q3_GOLD)
+		save_state.save()
+	elif q == "q5" and bool(flags.get("q5_dunn", false)) and bool(flags.get("q5_mara", false)):
+		s["quest"] = "q6"
+		s["act"] = 3
+		var ch: Dictionary = s.get("choices", {})
+		ch["chapel"] = "promised" if int(s.get("surrendered", 0)) >= 1 else "kept"
+		s["choices"] = ch
+		save_state.save()
+
+
+# Langkah quest dari bicara ke NPC (§1.2–§1.3).
+func _story_talk_flag(npc_id: String) -> void:
+	var q := str(_story().get("quest", ""))
+	match npc_id:
+		"dunn":
+			if q == "q1":
+				_story_flag("q1_dunn")
+			elif q == "q5":
+				_story_flag("q5_dunn")
+		"mara":
+			if q == "q1":
+				_story_flag("q1_mara")
+			elif q == "q5":
+				_story_flag("q5_mara")
+		"thom":
+			if q == "q3":
+				_story_flag("q3_thom")
+
+
+# Langkah quest dari kontrak yang dimenangkan (§1.2–§1.4). Dipanggil _win
+# SETELAH reward diberikan. Mengembalikan teks story untuk panel VICTORY
+# ("" kalau tidak ada kemajuan). Q1 menghitung HANYA kontrak yang selesai
+# setelah story dimulai — kontrak lama di contracts_done tidak dihitung.
+func _story_on_contract_win(cid: String) -> String:
+	var s := _story()
+	var q := str(s.get("quest", ""))
+	if q == "q1":
+		_story_flag("q1_contract")
+		if str(s.get("quest", "")) == "q2":
+			return "Story: the investigation is complete — Dunn pays 20 gold. Next: Investigate the Empty House."
+		return ""
+	if q == "q2" and cid == "investigate_empty_house":
+		s["harvested"] = int(s.get("harvested", 0)) + 1
+		s["quest"] = "q3"
+		s["act"] = 2
+		return "Story: you found one — still warm. Next: ask Old Thom, then clear the sewers."
+	if q == "q3" and cid == "clear_sewers":
+		_story_flag("q3_sewers")
+		if str(s.get("quest", "")) == "q4":
+			return "Story: the trail is warm — Dunn pays 30 gold. Next: Search the Drowned Chapel."
+		return ""
+	if q == "q4" and cid == "search_drowned_chapel":
+		s["harvested"] = int(s.get("harvested", 0)) + 1
+		s["quest"] = "q5"
+		return "Story: the Collector's cache — one more characteristic recovered. Next: report to Sergeant Dunn, then Mara."
+	if q == "q6" and cid == "descend_backlund_ruins":
+		s["harvested"] = int(s.get("harvested", 0)) + 1
+		s["quest"] = "q7"
+		return "Story: the way down is open. Next: Face the Harvester."
+	if q == "q7" and cid == "face_the_harvester":
+		var flags: Dictionary = s.get("flags", {})
+		flags["q7_won"] = true
+		s["flags"] = flags
+		return "Story: the Harvester is dead."
+	return ""
+
+
+# --- Fase 4: SURRENDER (§1.5 desain) ----------------------------------------
+# Karakteristik yang diserahkan: utamakan Sequence pemain, kalau tidak ada
+# yang terendah. "" = tidak memegang karakteristik apa pun.
+func _story_surrender_choice() -> String:
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	if ch.is_empty():
+		return ""
+	var seq := int(save_state.data.get("sequence", 9))
+	var order: Array[String] = []
+	match seq:
+		9:
+			order = ["characteristic_seer", "characteristic_clown", "characteristic_magician"]
+		8:
+			order = ["characteristic_clown", "characteristic_seer", "characteristic_magician"]
+		_:
+			order = ["characteristic_magician", "characteristic_clown", "characteristic_seer"]
+	for cid in order:
+		if int(ch.get(cid, 0)) > 0:
+			return cid
+	return ""
+
+
+# Apakah karakteristik ini bahan utama potion berikutnya (atau potion
+# Sequence saat ini)? Kalau ya, popup confirm memperingatkan (§1.5).
+func _is_next_potion_characteristic(cid: String) -> bool:
+	var seq := int(save_state.data.get("sequence", 9))
+	if seq == 9:
+		return cid in ["characteristic_seer", "characteristic_clown"]
+	if seq == 8:
+		return cid in ["characteristic_clown", "characteristic_magician"]
+	return cid == "characteristic_magician"
+
+
+func _on_surrender_pressed() -> void:
+	var choice := _story_surrender_choice()
+	if choice == "":
+		return
+	_surrender_pending = choice
+	var warn := ""
+	if _is_next_potion_characteristic(choice):
+		warn = "\n(This is the main ingredient of your next potion.)"
+	_show_popup("HAND OVER A CHARACTERISTIC",
+		"Hand over 1 %s to the Nighthawks? This cannot be undone. The church remembers.%s" % [
+			str(GameData.ITEMS[choice]["name"]), warn],
+		"confirm_surrender", "Hand it over", "Keep it")
+
+
+func _do_surrender() -> void:
+	var cid := _surrender_pending
+	_surrender_pending = ""
+	if cid == "":
+		return
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	if int(ch.get(cid, 0)) <= 0:
+		return
+	ch[cid] = int(ch[cid]) - 1
+	if int(ch[cid]) <= 0:
+		ch.erase(cid)
+	save_state.data["characteristics"] = ch
+	var s := _story()
+	s["surrendered"] = int(s.get("surrendered", 0)) + 1
+	save_state.save()
+	_refresh_contracts()
+	contracts_msg.text = "You hand over 1 %s. Dunn nods. The church remembers." % str(GameData.ITEMS[cid]["name"])
+
+
+# --- Fase 4: ENDINGS (§2 desain) --------------------------------------------
+# Popup pilihan ending — teks dihitung dari jumlah nyata (§2.2).
+func _show_ending_choice() -> void:
+	var s := _story()
+	var surrendered := int(s.get("surrendered", 0))
+	var harvested := int(s.get("harvested", 0))
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	var held := 0
+	for k in ch.keys():
+		held += int(ch[k])
+	var trust_line := ""
+	if GameStory.ending_a_available(s):
+		trust_line = "The church trusts you — Sergeant Dunn will vouch for you."
+	else:
+		trust_line = "You kept what you found. The church will not take you — Dunn told you so."
+	var text := ("Sergeant Dunn: \"%s\"\n\nThe Harvester is dead. His harvest lies at your feet — %d stolen characteristics, and his own. The church will want them. Or they could be yours.\n\nYou hold %d characteristics in total. %s" % [
+		GameStory.DUNN_ENDING_LINE, harvested, held, trust_line])
+	if GameStory.ending_a_available(s):
+		_ending_primary = "A"
+		_ending_secondary = "B"
+		_show_popup("THE HARVEST", text, "ending_choice",
+			"Surrender the harvest — Ending A", "Keep the harvest — Ending B")
+	else:
+		_ending_primary = "B"
+		_ending_secondary = ""
+		_show_popup("THE HARVEST", text, "ending_choice",
+			"Keep the harvest — Ending B", "Not yet")
+
+
+# Terapkan ending (§2.1) lalu tampilkan layar ending (§2.3).
+func _apply_ending(ending: String) -> void:
+	var s := _story()
+	s["ending"] = ending
+	s["quest"] = ""
+	var seen: Array = s.get("endings_seen", [])
+	if not seen.has(ending):
+		seen.append(ending)
+	s["endings_seen"] = seen
+	if ending == "A":
+		# Serahkan SEMUA karakteristik yang dipegang.
+		save_state.data["characteristics"] = {}
+		# Semua anchor yang hilang pulih. Madness yang sudah naik saat
+		# anchor hilang TIDAK dikembalikan (epilog mengatakannya jujur).
+		var anchors: Array = save_state.data.get("anchors", [])
+		for a in anchors:
+			a["lost"] = false
+		save_state.add_gold(GameStory.ENDING_A_GOLD)
+	elif ending == "B":
+		# Persis satu kenaikan Sequence (SEQ_UP_HP/SP) + Madness permanen +10.
+		save_state.data["max_hp"] = int(save_state.data.get("max_hp", PLAYER_MAX_HP)) + SEQ_UP_HP
+		save_state.data["hp"] = int(save_state.data.get("max_hp", PLAYER_MAX_HP))
+		save_state.data["max_sp"] = int(save_state.data.get("max_sp", PLAYER_MAX_SP)) + SEQ_UP_SP
+		save_state.data["sp"] = int(save_state.data.get("max_sp", PLAYER_MAX_SP))
+		s["madness_penalty"] = int(s.get("madness_penalty", 0)) + GameStory.ENDING_B_MADNESS_PENALTY
+	save_state.data["suspended_dungeon"] = null
+	save_state.save()
+	_sfx("sequence_up")
+	_show_ending_screen(ending)
+
+
+func _show_ending_screen(ending: String) -> void:
+	ending_title.text = str(GameStory.ENDING_TITLES[ending])
+	var s := _story()
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	var held := 0
+	for k in ch.keys():
+		held += int(ch[k])
+	var seen: Array = s.get("endings_seen", [])
+	ending_text.text = str(GameStory.EPILOGUES[ending]) + "\n\n—\nExpeditions completed: %d · Characteristics surrendered: %d · Characteristics kept: %d\nAnchors lost: %d · Sequence reached: %s (S%d) · Runs lost: %d · Endings found: %s" % [
+		(save_state.data.get("contracts_done", []) as Array).size(),
+		int(s.get("surrendered", 0)), held,
+		_lost_anchor_count(), _sequence_name(int(save_state.data.get("sequence", 9))),
+		int(save_state.data.get("sequence", 9)),
+		int(save_state.data.get("runs_lost", 0)),
+		" · ".join(seen) if not seen.is_empty() else "—"]
+	ending_panel.visible = true
+
+
+func _on_ending_keep() -> void:
+	_sfx("click")
+	ending_panel.visible = false
+	show_screen("village")
+	village_msg.text = "The story is complete — but the board is still open. Tingen still needs you."
+
+
+func _on_ending_new_run() -> void:
+	_sfx("click")
+	ending_panel.visible = false
+	_on_new_game()
+
+
+# --- Fase 4: SUSPEND-SAVE (§4 desain) ---------------------------------------
+# Tiga lapis: (1) save() di handler mutasi, (2) autosave tiap batas
+# giliran (_autosave_suspend, dipanggil _start_player_turn), (3) event
+# suspend/quit (_suspend_save via _notification + callback web di bawah).
+# Snapshot single-use, state persis; Abandon = flee.
+func _register_suspend_callback() -> void:
+	var js = _js_bridge()
+	if js == null:
+		return
+	# Callback Godot yang dipanggil JS saat tab disembunyikan/ditutup.
+	# Disimpan di window supaya listener bisa memanggilnya; semua panggilan
+	# di-guarded (bridge tidak ada di headless/non-web — js == null di atas).
+	var cb = js.create_callback(_on_web_suspend)
+	var win = js.get_interface("window")
+	if win == null:
+		return
+	win.__grayfog_suspend = cb
+	js.eval("document.addEventListener('visibilitychange', function(){ if (document.hidden && window.__grayfog_suspend) window.__grayfog_suspend(); }); window.addEventListener('pagehide', function(){ if (window.__grayfog_suspend) window.__grayfog_suspend(); });")
+
+
+func _on_web_suspend(_args: Array) -> void:
+	_suspend_save()
+
+
+func _suspend_save() -> void:
+	if screen == "dungeon" and phase == "player":
+		save_state.data["suspended_dungeon"] = _build_suspend_snapshot()
+	save_state.save()
+
+
+func _autosave_suspend() -> void:
+	if screen != "dungeon" or phase != "player":
+		return
+	save_state.data["suspended_dungeon"] = _build_suspend_snapshot()
+	save_state.save()
+
+
+# Snapshot dungeon (§4.3) — daftar field diturunkan dari blok reset
+# start_game(). Hanya tipe JSON-aman (int/String/Array/Dictionary
+# berkunci String); posisi disimpan sebagai [x, y].
+func _build_suspend_snapshot() -> Dictionary:
+	var snap := {
+		"version": GameStory.SUSPEND_VERSION,
+		"contract": str(save_state.data.get("active_contract", "")),
+		"dungeon_type": dungeon_type,
+		"turn": turn,
+		"player": {"pos": [int(player["pos"].x), int(player["pos"].y)],
+			"hp": int(player.get("hp", 0)), "sp": int(player.get("sp", 0)),
+			"madness": int(player.get("madness", 0))},
+		"enemies": [],
+		"walls": [], "water": [], "torches": [],
+		"flames": [],
+		"illusion": null,
+		"cooldowns": {}, "once_used": {},
+		"damage_transfer_active": damage_transfer_active,
+		"figurine_active": figurine_active,
+		"spirit_buff": spirit_buff,
+		"prep_done": prep_done,
+		"attacked_this_combat": attacked_this_combat,
+		"limp_skip": limp_skip,
+		"wounds_inflicted": wounds_inflicted,
+		"loot_gold": loot_gold,
+		"loot_items": loot_items.duplicate(),
+		"loot_characteristics": loot_characteristics.duplicate(),
+		"dungeon_cleared": dungeon_cleared,
+		"moves_left": moves_left,
+		"log": [],
+	}
+	for e in enemies:
+		(snap["enemies"] as Array).append({"type": str(e.get("type", "")),
+			"pos": [int(e["pos"].x), int(e["pos"].y)],
+			"hp": int(e.get("hp", 0)), "skip": bool(e.get("skip", false))})
+	for t in walls.keys():
+		(snap["walls"] as Array).append([t.x, t.y])
+	for t in water.keys():
+		(snap["water"] as Array).append([t.x, t.y])
+	for t in torches:
+		(snap["torches"] as Array).append([t.x, t.y])
+	for t in flames.keys():
+		(snap["flames"] as Array).append({"tile": [t.x, t.y], "turns": int(flames[t])})
+	if illusion_tile.x >= 0:
+		snap["illusion"] = {"tile": [int(illusion_tile.x), int(illusion_tile.y)], "turns": illusion_turns}
+	for k in cooldowns.keys():
+		(snap["cooldowns"] as Dictionary)[k] = int(cooldowns[k])
+	for k in once_used.keys():
+		(snap["once_used"] as Dictionary)[k] = bool(once_used[k])
+	var ll: Array = []
+	for i in range(maxi(log_lines.size() - 4, 0), log_lines.size()):
+		ll.append(str(log_lines[i]))
+	snap["log"] = ll
+	return snap
+
+
+# Bangun ulang combat state dari snapshot (§4.4). max_hp musuh dari
+# ENEMY_TYPES; hallucination + danger tiles dihitung ulang _update_hud.
+# false = snapshot tidak valid (versi/kontrak) — pemanggil membuangnya.
+func _restore_suspend_snapshot(snap: Dictionary) -> bool:
+	if int(snap.get("version", -1)) != GameStory.SUSPEND_VERSION:
+		return false
+	var cid: String = str(snap.get("contract", ""))
+	if cid == "" or not GameData.CONTRACTS.has(cid):
+		return false
+	save_state.data["active_contract"] = cid
+	dungeon_type = str(snap.get("dungeon_type", "reruntuhan"))
+	walls.clear()
+	for a in snap.get("walls", []):
+		walls[Vector2i(int(a[0]), int(a[1]))] = true
+	water.clear()
+	for a in snap.get("water", []):
+		water[Vector2i(int(a[0]), int(a[1]))] = true
+	torches.clear()
+	for a in snap.get("torches", []):
+		torches.append(Vector2i(int(a[0]), int(a[1])))
+	var pd: Dictionary = snap.get("player", {})
+	var ppos: Array = pd.get("pos", [1, 6])
+	player = {"pos": Vector2i(int(ppos[0]), int(ppos[1])),
+		"hp": int(pd.get("hp", 0)), "max_hp": int(save_state.data.get("max_hp", PLAYER_MAX_HP)),
+		"sp": int(pd.get("sp", 0)), "max_sp": int(save_state.data.get("max_sp", PLAYER_MAX_SP)),
+		"madness": int(pd.get("madness", 0)),
+		"sequence": int(save_state.data.get("sequence", 9)), "name": "Seer"}
+	_apply_torso_penalty()
+	enemies = []
+	for ed in snap.get("enemies", []):
+		var etype: String = str(ed.get("type", ""))
+		if not GameData.ENEMY_TYPES.has(etype):
+			continue
+		var t: Dictionary = GameData.ENEMY_TYPES[etype]
+		var pos: Array = ed.get("pos", [10, 1])
+		enemies.append({"type": etype, "name": t["name"],
+			"pos": Vector2i(int(pos[0]), int(pos[1])),
+			"hp": int(ed.get("hp", 0)), "max_hp": int(t["hp"]),
+			"dmg": int(t["dmg"]), "slow": bool(t["slow"]),
+			"skip": bool(ed.get("skip", false))})
+	turn = int(snap.get("turn", 1))
+	phase = "player"
+	spirit_buff = bool(snap.get("spirit_buff", false))
+	end_reason = ""
+	dungeon_cleared = bool(snap.get("dungeon_cleared", false))
+	leave_button.visible = dungeon_cleared
+	flee_button.visible = not dungeon_cleared
+	targeting = ""
+	move_preview = {}
+	move_preview_on = false
+	cooldowns = {}
+	for k in (snap.get("cooldowns", {}) as Dictionary).keys():
+		cooldowns[k] = int((snap["cooldowns"] as Dictionary)[k])
+	once_used = {}
+	for k in (snap.get("once_used", {}) as Dictionary).keys():
+		once_used[k] = bool((snap["once_used"] as Dictionary)[k])
+	damage_transfer_active = bool(snap.get("damage_transfer_active", false))
+	figurine_active = bool(snap.get("figurine_active", false))
+	flames = {}
+	for f in snap.get("flames", []):
+		var ft: Array = f.get("tile", [0, 0])
+		flames[Vector2i(int(ft[0]), int(ft[1]))] = int(f.get("turns", 0))
+	var ill = snap.get("illusion", null)
+	if ill != null:
+		var it: Array = (ill as Dictionary).get("tile", [-1, -1])
+		illusion_tile = Vector2i(int(it[0]), int(it[1]))
+		illusion_turns = int((ill as Dictionary).get("turns", 0))
+	else:
+		illusion_tile = Vector2i(-1, -1)
+		illusion_turns = 0
+	hallucination = {}
+	loot_gold = int(snap.get("loot_gold", 0))
+	loot_items = (snap.get("loot_items", {}) as Dictionary).duplicate()
+	loot_characteristics = (snap.get("loot_characteristics", []) as Array).duplicate()
+	loot_applied = false
+	tier_effects_seen = []
+	prep_done = bool(snap.get("prep_done", false))
+	attacked_this_combat = bool(snap.get("attacked_this_combat", false))
+	limp_skip = bool(snap.get("limp_skip", false))
+	wounds_inflicted = int(snap.get("wounds_inflicted", 0))
+	player_facing = 1
+	moves_left = int(snap.get("moves_left", 1))
+	log_lines.clear()
+	for l in snap.get("log", []):
+		log_lines.append(str(l))
+	end_panel.visible = false
+	var cname := str(GameData.CONTRACTS[cid]["name"])
+	if dungeon_type == "selokan":
+		cname = "Flooded Sewers"
+	elif dungeon_type == "backlund_ruins":
+		cname = "The Ruins Beneath Backlund"
+	var seq_n := int(save_state.data.get("sequence", 9))
+	dungeon_title.text = "GRAY FOG  ·  %s  ·  %s S%d" % [cname, _sequence_name(seq_n), seq_n]
+	dungeon_info.text = "Contract: %s — defeat all enemies." % cname
+	_rebuild_ability_buttons()
+	_update_hud()
+	board.queue_redraw()
+	return true
+
+
+# Resume (§4.4): single-use — snapshot dibersihkan sebelum dungeon
+# ditampilkan, jadi resume kedua tidak mungkin.
+func _resume_suspended() -> void:
+	var snap = save_state.data.get("suspended_dungeon", null)
+	if snap == null or not (snap is Dictionary):
+		show_screen("village")
+		return
+	var ok := _restore_suspend_snapshot(snap)
+	save_state.data["suspended_dungeon"] = null
+	save_state.save()
+	if ok:
+		show_screen("dungeon")
+		_log("The fog kept your place — the fight resumes exactly where you left it.")
+		_update_hud()
+		board.queue_redraw()
+	else:
+		show_screen("village")
+		village_msg.text = "A suspended expedition from an older version could not be resumed — you return to the village."
+
+
+# Abandon (§4.4) = flee: HP/Madness/loot snapshot disinkronkan, tanpa
+# reward, kontrak tetap aktif. TIDAK memulihkan HP pra-dungeon.
+# Seperti flee, luka yang tidak dirawat bisa terinfeksi saat keluar dungeon.
+func _abandon_suspended() -> void:
+	# Fase 3: untreated wounds may get infected on leaving the dungeon
+	# (sama seperti _flee_dungeon — Abandon = flee, §4.4/§4.5 desain).
+	_roll_infection()
+	var snap = save_state.data.get("suspended_dungeon", null)
+	if snap != null and snap is Dictionary:
+		var pd: Dictionary = snap.get("player", {})
+		save_state.data["hp"] = maxi(int(pd.get("hp", 0)), 0)
+		save_state.data["sp"] = int(pd.get("sp", 0))
+		save_state.data["madness"] = int(pd.get("madness", 0))
+		if int(snap.get("loot_gold", 0)) > 0:
+			save_state.add_gold(int(snap["loot_gold"]))
+		for id in (snap.get("loot_items", {}) as Dictionary).keys():
+			save_state.add_item(id, int((snap["loot_items"] as Dictionary)[id]))
+		var ch: Dictionary = save_state.data.get("characteristics", {})
+		for cid in snap.get("loot_characteristics", []):
+			ch[cid] = int(ch.get(cid, 0)) + 1
+		save_state.data["characteristics"] = ch
+	save_state.data["suspended_dungeon"] = null
+	save_state.save()
+	show_screen("village")
+	village_msg.text = "You abandon the suspended expedition and return to the village. The fight's damage stays — no reward. Contract still active."
 
 
 # --- Drink a potion → Sequence up ------------------------------------------
@@ -2568,13 +3144,41 @@ func _on_popup_primary() -> void:
 		"lose_control":
 			popup_panel.visible = false
 			_on_new_game()
+		"confirm_surrender":
+			popup_panel.visible = false
+			_do_surrender()
+		"confirm_take_contract":
+			popup_panel.visible = false
+			var cid := _take_contract_pending
+			_take_contract_pending = ""
+			if cid != "":
+				_take_contract_now(cid)
+		"ending_choice":
+			popup_panel.visible = false
+			if _ending_primary != "":
+				_apply_ending(_ending_primary)
+		"suspend_resume":
+			popup_panel.visible = false
+			_resume_suspended()
 		_:
 			popup_panel.visible = false
 
 
 func _on_popup_secondary() -> void:
 	_sfx("click")
-	popup_panel.visible = false
+	match popup_mode:
+		"ending_choice":
+			popup_panel.visible = false
+			if _ending_secondary == "B":
+				_apply_ending("B")
+			# "" = "Not yet" — pilihan menunggu; Dunn bisa membukanya lagi.
+			return
+		"suspend_resume":
+			popup_panel.visible = false
+			_abandon_suspended()
+			return
+		_:
+			popup_panel.visible = false
 
 
 # Madness 100 while drinking a potion: losing control — run over.
@@ -3101,6 +3705,36 @@ func _build_hud() -> void:
 	_build_popup_panel()
 	_build_settings_panel()
 	_build_dialogue_panel()
+	_build_ending_panel()  # Fase 4: layar ending (§2.3).
+
+
+# --- Fase 4: Ending panel (§2.3) ---------------------------------------------
+# Full-screen panel pola _build_end_panel: judul + epilog + stats + 2 tombol.
+func _build_ending_panel() -> void:
+	var ending_center := CenterContainer.new()
+	ending_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ending_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(ending_center)
+	ending_panel = PanelContainer.new()
+	ending_panel.custom_minimum_size = Vector2(640, 0)
+	ending_panel.add_theme_stylebox_override("panel", _popup_style())
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	ending_panel.add_child(vbox)
+
+	ending_title = _make_label("", 30, Color(0.9, 0.9, 0.95), true)
+	vbox.add_child(ending_title)
+	ending_text = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
+	vbox.add_child(ending_text)
+	ending_keep_button = _make_big_button("Keep Playing")
+	ending_keep_button.pressed.connect(_on_ending_keep)
+	vbox.add_child(ending_keep_button)
+	ending_new_button = _make_big_button("New Run")
+	ending_new_button.pressed.connect(_on_ending_new_run)
+	vbox.add_child(ending_new_button)
+
+	ending_panel.visible = false
+	ending_center.add_child(ending_panel)
 
 
 # --- Fase 3: Settings panel (volume sliders) --------------------------------
@@ -3245,6 +3879,14 @@ func _build_dialogue_panel() -> void:
 
 # Open the dialogue panel for an NPC. Never changes game state.
 func _show_dialogue(npc_id: String) -> void:
+	# Fase 4 (§2.2): ending menunggu — bicara ke Dunn membuka popup
+	# pilihan ending langsung, bukan panel dialog (D13 ada di teks popup).
+	if npc_id == "dunn":
+		var s := _story()
+		if bool((s.get("flags", {}) as Dictionary).get("q7_won", false)) and str(s.get("ending", "")) == "":
+			_sfx("click")
+			_show_ending_choice()
+			return
 	if not GameDialogue.DIALOGUE.has(npc_id):
 		return
 	_sfx("click")
@@ -3253,6 +3895,8 @@ func _show_dialogue(npc_id: String) -> void:
 	dialogue_idx = 0
 	var npc: Dictionary = GameDialogue.DIALOGUE[npc_id]
 	dialogue_name.text = "%s — %s" % [str(npc["name"]), str(npc["role"])]
+	# Fase 4 (§1.2–§1.3): bicara ke NPC menyelesaikan langkah quest.
+	_story_talk_flag(npc_id)
 	_update_dialogue_panel()
 	dialogue_panel.visible = true
 
@@ -3561,7 +4205,7 @@ func _build_title_screen() -> void:
 
 	var t := _make_label("GRAY FOG", 36, Color(0.9, 0.9, 0.95), true)
 	v.add_child(t)
-	v.add_child(_make_label("Phase 2 — Seer, Sequence 9 · Fool Pathway",
+	v.add_child(_make_label("Phase 4 — Seer, Sequence 9 · Fool Pathway",
 		16, Color(0.78, 0.78, 0.85), true))
 	v.add_child(_make_label(
 		"Tingen, Kingdom of Loen, 1349. You are a new member of the Nighthawks — a Sequence 9 Beyonder of the Seer Pathway.\n"
@@ -3615,6 +4259,10 @@ func _build_title_screen() -> void:
 	title_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
 	v.add_child(title_msg)
 
+	# Fase 4 (§1.1): ending yang sudah ditemukan di run sebelumnya.
+	title_endings_label = _make_label("", 14, Color(0.76, 0.76, 0.84), true)
+	v.add_child(title_endings_label)
+
 
 # --- Screen: Village (Tingen) ----------------------------------------------
 func _build_village_screen() -> void:
@@ -3626,6 +4274,10 @@ func _build_village_screen() -> void:
 
 	village_stats = _make_label("", 16)
 	v.add_child(village_stats)
+
+	# Fase 4 (§1.1): Story line — satu label objective, selalu terlihat.
+	story_label = _make_label("", 15, Color(0.95, 0.8, 0.3))
+	v.add_child(story_label)
 
 	# Two-column button grid (4 rows) so all seven actions fit in the
 	# 720 px viewport without scrolling the village hub.
@@ -3897,6 +4549,9 @@ func show_screen(sname: String) -> void:
 		settings_panel.visible = false
 	if dialogue_panel != null:
 		dialogue_panel.visible = false
+	# Fase 4: ending panel juga tidak bertahan pindah layar.
+	if ending_panel != null:
+		ending_panel.visible = false
 	for k in screens.keys():
 		screens[k].visible = (k == sname)
 	dungeon_hud.visible = (sname == "dungeon")
@@ -3910,6 +4565,10 @@ func show_screen(sname: String) -> void:
 		"title":
 			continue_button.visible = GameState.save_exists()
 			title_msg.text = ""
+			# Fase 4 (§1.1): endings yang sudah ditemukan.
+			if title_endings_label != null:
+				var seen: Array = _story().get("endings_seen", [])
+				title_endings_label.text = "Endings found: " + (" · ".join(seen) if not seen.is_empty() else "—")
 		"village":
 			_refresh_village()
 		"shop":
@@ -3938,11 +4597,19 @@ func show_screen(sname: String) -> void:
 # lose-control popup), the pending values are read from the save file.
 func _on_new_game() -> void:
 	popup_panel.visible = false
+	if ending_panel != null:
+		ending_panel.visible = false
 	var pending_char := str(save_state.data.get("inherited_characteristic", ""))
 	var prev_runs_lost := int(save_state.data.get("runs_lost", 0))
 	var was_muted := bool(save_state.data.get("muted", false))
 	var was_music_vol := float(save_state.data.get("music_volume", 1.0))
 	var was_sfx_vol := float(save_state.data.get("sfx_volume", 1.0))
+	# Fase 4 (§1.1): endings_seen bertahan ke run baru (satu-satunya
+	# yang dibawa dari story lama — pola yang sama seperti inherited char).
+	var prev_endings: Array = []
+	var _story_prev: Dictionary = save_state.data.get("story", {})
+	if not _story_prev.is_empty():
+		prev_endings = (_story_prev.get("endings_seen", []) as Array).duplicate()
 	if save_state.data.is_empty():
 		var _prev := GameState.new()
 		if _prev.load():
@@ -3951,10 +4618,16 @@ func _on_new_game() -> void:
 			was_muted = bool(_prev.data.get("muted", false))
 			was_music_vol = float(_prev.data.get("music_volume", 1.0))
 			was_sfx_vol = float(_prev.data.get("sfx_volume", 1.0))
+			var _prev_story: Dictionary = _prev.data.get("story", {})
+			if not _prev_story.is_empty():
+				prev_endings = (_prev_story.get("endings_seen", []) as Array).duplicate()
 	save_state.new_game()
 	save_state.data["muted"] = was_muted
 	save_state.data["music_volume"] = was_music_vol
 	save_state.data["sfx_volume"] = was_sfx_vol
+	var st_new: Dictionary = save_state.data.get("story", {})
+	st_new["endings_seen"] = prev_endings
+	save_state.data["story"] = st_new
 	if audio != null:
 		audio.set_muted(was_muted)
 		audio.set_music_volume(was_music_vol)
@@ -3977,6 +4650,9 @@ func _on_new_game() -> void:
 	_update_mute_buttons()
 	if inherit_msg != "":
 		village_msg.text = inherit_msg
+	else:
+		# Fase 4 (§1.1): nudge story sekali di kunjungan pertama run baru.
+		village_msg.text = "Sergeant Dunn is looking for you."
 
 
 func _on_continue() -> void:
@@ -3986,6 +4662,25 @@ func _on_continue() -> void:
 			audio.set_music_volume(float(save_state.data.get("music_volume", 1.0)))
 			audio.set_sfx_volume(float(save_state.data.get("sfx_volume", 1.0)))
 		_update_mute_buttons()
+		# Fase 4 (§4.4): ekspedisi tertunda? Tawarkan Resume / Abandon.
+		var snap = save_state.data.get("suspended_dungeon", null)
+		if snap != null and snap is Dictionary:
+			if int(snap.get("version", -1)) != GameStory.SUSPEND_VERSION:
+				save_state.data["suspended_dungeon"] = null
+				save_state.save()
+				show_screen("village")
+				village_msg.text = "A suspended expedition from an older version could not be resumed — you return to the village."
+				return
+			var cid: String = str(snap.get("contract", ""))
+			var cname := cid
+			if GameData.CONTRACTS.has(cid):
+				cname = str(GameData.CONTRACTS[cid]["name"])
+			show_screen("title")
+			_show_popup("EXPEDITION SUSPENDED",
+				"Expedition suspended — %s, Turn %d. The fog kept your place.\n\nResume the exact fight, or abandon it and return to the village (the fight's damage stays; no reward)." % [
+					cname, int(snap.get("turn", 1))],
+				"suspend_resume", "Resume Expedition", "Abandon (return to village)")
+			return
 		show_screen("village")
 	else:
 		title_msg.text = "No save to continue from."
@@ -4017,6 +4712,9 @@ func _refresh_village() -> void:
 		_anchor_status_text(),
 		_wound_summary_text()]
 	village_msg.text = ""
+	# Fase 4 (§1.1): Story line — objective quest saat ini.
+	if story_label != null:
+		story_label.text = GameStory.objective_line(_story())
 	# Fase 3: village item buttons show counts + disabled state.
 	if village_bandage_button != null:
 		var nb := save_state.get_item_count("bandage")
@@ -4097,6 +4795,8 @@ func _divination_reveal(contract_id: String) -> String:
 	var place := "Stone-walled ruins, a narrow corridor in the middle" if dtype == "reruntuhan" else "An open village road"
 	if dtype == "selokan":
 		place = "Flooded sewers beneath Tingen — water everywhere, dry bridges few"
+	elif dtype == "backlund_ruins":
+		place = "The ruins beneath Backlund — dark purple-gray stone, and something waiting below"
 	return ("Divination: %s\n%s. Enemies inside: %s.\nTwo torches burn inside — flames for Flaming Jump." % [
 		str(c["name"]), place, ", ".join(names)])
 
@@ -4143,6 +4843,7 @@ func _buy_item(item_id: String) -> void:
 		return
 	save_state.add_gold(-price)
 	save_state.add_item(item_id, 1)
+	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_shop()
 	shop_msg.text = "Bought %s (%d gold)." % [str(it["name"]), price]
 
@@ -4155,20 +4856,52 @@ func _sell_item(item_id: String) -> void:
 		return
 	save_state.take_item(item_id, 1)
 	save_state.add_gold(int(it["sell"]))
+	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_shop()
 	shop_msg.text = "Sold %s (+%d gold)." % [str(it["name"]), int(it["sell"])]
 
 
 # --- Contract actions ----------------------------------------------------------
+# Fase 4 (§1.5): blok Standing di atas semua kartu kontrak — standing +
+# jumlah panen/serah/keep + tombol surrender (nama itemnya eksplisit).
+func _refresh_standing_block() -> void:
+	var s := _story()
+	var surrendered := int(s.get("surrendered", 0))
+	var harvested := int(s.get("harvested", 0))
+	var kept := maxi(harvested - surrendered, 0)
+	var standing := GameStory.standing_for(surrendered, harvested)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	box.add_child(_make_label("NIGHTHAWKS STANDING — %s" % standing, 18, Color(0.9, 0.9, 0.95)))
+	box.add_child(_make_label(str(GameStory.STANDING_TEXT[standing]), 15))
+	box.add_child(_make_label("Harvest recovered: %d · Handed to the church: %d · Kept: %d" % [
+		harvested, surrendered, kept], 15, Color(0.95, 0.8, 0.3)))
+	var choice := _story_surrender_choice()
+	surrender_button = _make_big_button("Hand over a characteristic")
+	if choice == "":
+		surrender_button.disabled = true
+		box.add_child(_make_label("You hold no characteristics.", 15, Color(0.95, 0.55, 0.4)))
+	else:
+		surrender_button.text = "Hand over 1 %s" % str(GameData.ITEMS[choice]["name"])
+		surrender_button.pressed.connect(_on_surrender_pressed)
+	box.add_child(surrender_button)
+	contracts_rows.add_child(box)
+
+
 func _refresh_contracts() -> void:
 	contracts_msg.text = ""
 	for c in contracts_rows.get_children():
 		contracts_rows.remove_child(c)
 		c.queue_free()
+	_refresh_standing_block()
 	var active: String = str(save_state.data.get("active_contract", ""))
 	var seq := int(save_state.data.get("sequence", 9))
 	for id in GameData.CONTRACTS.keys():
 		var ct: Dictionary = GameData.CONTRACTS[id]
+		# Fase 4 (§1.6): kontrak cerita hanya tampil saat quest-nya aktif.
+		var sq: String = str(ct.get("story", ""))
+		if sq != "" and str(_story().get("quest", "")) != sq:
+			continue
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 4)
 		box.add_child(_make_label(str(ct["name"]), 18, Color(0.9, 0.9, 0.95)))
@@ -4187,9 +4920,16 @@ func _refresh_contracts() -> void:
 			var take := _make_big_button("TAKE CONTRACT")
 			# Lore gate: Hunt the Dying Magician needs Sequence 8 (Clown)
 			# or higher — a Seer cannot take it, even by accident.
-			if id == "hunt_magician" and seq > 8:
+			# Fase 4 (§1.4): kontrak finale Q6/Q7 butuh Sequence 7.
+			var gate_seq := 0
+			if id == "hunt_magician":
+				gate_seq = 8
+			elif id in ["descend_backlund_ruins", "face_the_harvester"]:
+				gate_seq = 7
+			if gate_seq > 0 and seq > gate_seq:
 				take.disabled = true
-				box.add_child(_make_label("Requires Sequence 8 (Clown)", 15, Color(0.95, 0.55, 0.4)))
+				box.add_child(_make_label("Requires Sequence %d (%s)" % [
+					gate_seq, _sequence_name(gate_seq)], 15, Color(0.95, 0.55, 0.4)))
 			take.pressed.connect(_take_contract.bind(id))
 			box.add_child(take)
 		contracts_rows.add_child(box)
@@ -4203,8 +4943,38 @@ func _take_contract(contract_id: String) -> void:
 	if contract_id == "hunt_magician" and int(save_state.data.get("sequence", 9)) > 8:
 		contracts_msg.text = "This contract requires Sequence 8 (Clown) or higher."
 		return
+	# Fase 4 (§1.4): kontrak finale Q6/Q7 butuh Sequence 7 (Magician).
+	if contract_id in ["descend_backlund_ruins", "face_the_harvester"] \
+			and int(save_state.data.get("sequence", 9)) > 7:
+		contracts_msg.text = "This contract requires Sequence 7 (Magician)."
+		return
+	# Fase 4 (§1.6): kontrak cerita hanya bisa diambil saat quest-nya aktif.
+	if GameData.CONTRACTS.has(contract_id):
+		var sq: String = str(GameData.CONTRACTS[contract_id].get("story", ""))
+		if sq != "" and str(_story().get("quest", "")) != sq:
+			contracts_msg.text = "This contract is not available yet — follow the Story line."
+			return
+	# Fase 4 (§5.1): kontrak aktif yang sudah dimasuki tidak boleh terbuang
+	# diam-diam — minta confirm dulu. Tanpa progres, langsung ambil.
+	var active: String = str(save_state.data.get("active_contract", ""))
+	if active != "" and active != contract_id and bool(save_state.data.get("active_contract_started", false)):
+		_take_contract_pending = contract_id
+		var old_name := active
+		if GameData.CONTRACTS.has(active):
+			old_name = str(GameData.CONTRACTS[active]["name"])
+		var new_name := str(GameData.CONTRACTS[contract_id]["name"])
+		_show_popup("ABANDON CONTRACT?",
+			"You are already running %s (you have entered its dungeon).\nAbandon %s and take %s instead?" % [old_name, old_name, new_name],
+			"confirm_take_contract", "ABANDON + TAKE", "KEEP CURRENT")
+		return
+	_take_contract_now(contract_id)
+
+
+func _take_contract_now(contract_id: String) -> void:
 	save_state.data["active_contract"] = contract_id
+	save_state.data["active_contract_started"] = false
 	save_state.data["divination_used"] = false  # new expedition: divination allowed again
+	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_contracts()
 	contracts_msg.text = "Contract taken: %s. Depart from the village when ready." % str(GameData.CONTRACTS[contract_id]["name"])
 
@@ -4304,6 +5074,7 @@ func _brew_recipe(recipe_id: String) -> void:
 		else:
 			save_state.take_item(iid, int(ings[iid]))
 	save_state.add_item(str(r["result"]), 1)
+	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_brew()
 	_sfx("brew")
 	brew_msg.text = "Successfully brewed %s! Potion added to inventory." % str(GameData.ITEMS[str(r["result"])]["name"])
@@ -4373,7 +5144,8 @@ func _on_visit_anchor(anchor_id: String) -> void:
 	save_state.data["madness"] = maxi(int(save_state.data.get("madness", 0)) - SEFIRAH_ANCHOR_MADNESS, 0)
 	_refresh_sefirah()
 	# Fase 3: the anchor speaks (Lena/Bram line in sefirah_msg).
-	var line := GameDialogue.anchor_line(anchor_id, false)
+	# Fase 4: baris ending (L3/L4/B3/B4) kalau ending sudah diambil.
+	var line := GameDialogue.anchor_line(anchor_id, false, save_state.data)
 	if line != "":
 		sefirah_msg.text = "%s: \"%s\" (Madness -15.)" % [GameDialogue.anchor_name(anchor_id), line]
 	else:
@@ -4397,6 +5169,74 @@ func _take_screenshot() -> void:
 		# Title screen with the Fullscreen button (the dungeon HUD button
 		# is verified by the plain --screenshot dungeon frame).
 		show_screen("title")
+	elif autotest_mode == "screenshot-story":
+		# Fase 4: village Story line (q2) + contracts Standing block —
+		# dua frame: village dulu (disimpan inline), contracts di ekor.
+		# Q2 dengan 1 karakteristik di tangan — Standing UNKNOWN, tombol
+		# surrender bernama eksplisit.
+		var _st_story: Dictionary = save_state.data.get("story", {})
+		_st_story["quest"] = "q2"
+		var chs: Dictionary = save_state.data.get("characteristics", {})
+		chs["characteristic_clown"] = 1
+		save_state.data["characteristics"] = chs
+		show_screen("village")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().create_timer(0.5).timeout
+		var img_v := get_viewport().get_texture().get_image()
+		img_v.save_png("/tmp/lotm-shot-story-village.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-story-village.png")
+		show_screen("contracts")
+	elif autotest_mode == "screenshot-ending":
+		# Fase 4: layar Ending A — S7, harvested 3, surrendered 2,
+		# epilog + stats.
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		var _st_end: Dictionary = save_state.data.get("story", {})
+		_st_end["quest"] = "q7"
+		_st_end["act"] = 3
+		_st_end["harvested"] = 3
+		_st_end["surrendered"] = 2
+		var che: Dictionary = save_state.data.get("characteristics", {})
+		che["characteristic_magician"] = 2
+		save_state.data["characteristics"] = che
+		save_state.data["contracts_done"] = ["clear_ruins", "hunt_wraith",
+			"investigate_empty_house", "search_drowned_chapel",
+			"descend_backlund_ruins", "face_the_harvester"]
+		_apply_ending("A")
+	elif autotest_mode == "screenshot-suspend":
+		# Fase 4: title screen + prompt resume — Clear the Ruins, Turn 3.
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		turn = 3
+		save_state.data["suspended_dungeon"] = _build_suspend_snapshot()
+		save_state.save()
+		_on_continue()
+	elif autotest_mode == "screenshot-harvester":
+		# Fase 4: dungeon backlund_ruins + Harvester di board (popup
+		# pre-fight ditutup supaya board terlihat).
+		save_state.data["sequence"] = 7
+		save_state.data["max_hp"] = 30
+		save_state.data["hp"] = 30
+		save_state.data["max_sp"] = 14
+		save_state.data["sp"] = 14
+		var _st_harv: Dictionary = save_state.data.get("story", {})
+		_st_harv["quest"] = "q7"
+		save_state.data["active_contract"] = "face_the_harvester"
+		start_game()
+		popup_panel.visible = false
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		for e in enemies:
+			if str(e.get("type", "")) == "harvester":
+				var spot := _find_free_tile_near(2)
+				if spot.x >= 0:
+					e["pos"] = spot
+		_update_hud()
+		board.queue_redraw()
 	elif autotest_mode == "screenshot-village":
 		show_screen("village")
 	elif autotest_mode == "screenshot-shop":
@@ -4691,12 +5531,32 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-sprites.png"
 	elif autotest_mode == "screenshot-fullscreen":
 		path = "/tmp/lotm-shot-fullscreen.png"
+	elif autotest_mode == "screenshot-story":
+		path = "/tmp/lotm-shot-story.png"
+	elif autotest_mode == "screenshot-ending":
+		path = "/tmp/lotm-shot-ending.png"
+	elif autotest_mode == "screenshot-suspend":
+		path = "/tmp/lotm-shot-suspend.png"
+	elif autotest_mode == "screenshot-harvester":
+		path = "/tmp/lotm-shot-harvester.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
 
 
 func _run_autotest() -> void:
+	if autotest_mode == "autotest-story":
+		await _autotest_story()
+		return
+
+	if autotest_mode == "autotest-ending":
+		await _autotest_ending()
+		return
+
+	if autotest_mode == "autotest-suspend":
+		await _autotest_suspend()
+		return
+
 	if autotest_mode == "autotest-progression":
 		await _autotest_progression()
 		return
@@ -5288,6 +6148,13 @@ func _autotest_progression() -> void:
 
 	# --- S8 -> S7: hunt the Dying Magician (main ingredient for potion S7) ---
 	_take_contract("hunt_magician")
+	# Fase 4 (§5.1): kontrak aktif (clear_ruins, sudah dimasuki untuk cek
+	# Paper Dagger) berprogres — ambil kontrak baru butuh confirm; tekan
+	# primary (ABANDON + TAKE) seperti pemain sungguhan.
+	if popup_mode == "confirm_take_contract":
+		_on_popup_primary()
+	if str(save_state.data.get("active_contract", "")) != "hunt_magician":
+		fails.append("hunt_magician not taken after confirm (active=%s)" % str(save_state.data.get("active_contract", "")))
 	# Fase 3 (test-only): the scripted player carries bandages into this
 	# hunt — a human player buys them at the shop (8 gold each). Dress
 	# all wounds in the village first (free action there), then keep the
@@ -5433,6 +6300,11 @@ func _autotest_progression() -> void:
 					if int(save_state.data.get("digestion", 0)) != dig_before + DIGEST_MAGICIAN_PREP:
 						fails.append("Magician digestion=%d (expected %d after preparation + first attack)" % [
 							int(save_state.data.get("digestion", 0)), dig_before + DIGEST_MAGICIAN_PREP])
+
+	# Fase 4 (regression): story hadir tapi diabaikan — quest tetap q1,
+	# tidak ada yang memblokir progresi S9->S8->S7.
+	if str(_story().get("quest", "")) != "q1":
+		fails.append("story quest=%s after ignoring the story (expected q1)" % str(_story().get("quest", "")))
 
 	if fails.is_empty():
 		print("AUTOTEST autotest-progression: PASS - S9->S8 (Divination 5x, Wraith ritual, Hunt the Wounded Clown -> characteristic, buy supplements, brew, drink, Paper Dagger) then S8->S7 (Hunt the Dying Magician -> characteristic, brew, Clown acting, Rogue Clown ritual, drink, Air Bullet, Magician acting +34%).")
@@ -5628,6 +6500,33 @@ func _autotest_balance() -> void:
 		total_f += 10
 		lines.append("  %-18s avg wounds/fight %5.2f" % [etype, float(w_sum) / 10.0])
 	lines.append("  OVERALL avg wounds/fight: %.2f (target: a normal dungeon leaves 0-2 wounds)" % (float(total_w) / float(total_f)))
+	# --- Fase 4: S7 arena variant — scripted Magician vs Q6 mix + Harvester ---
+	# Pass/fail = winnability (bukan target HP): 0/10 menang = finale
+	# tidak bisa dimenangkan pemain scripted -> FAIL. Angka dilaporkan apa adanya.
+	lines.append("S7 ARENA — scripted S7 player (Air Bullet + Substitute + Damage Transfer + Illusion lure), 10 runs each:")
+	var s7_mixes: Array = [
+		["Q6 mix (Guardian 30 + Rogue Magician 24 = 54 HP)", ["stone_guardian", "beyonder_liar_s7"], "descend_backlund_ruins"],
+		["Q7 Harvester (Harvester 24 + Wraith 18 = 42 HP)", ["harvester", "wraith"], "face_the_harvester"],
+	]
+	for mix in s7_mixes:
+		var wins7 := 0
+		var turns7 := 0
+		var hp7 := 0
+		var stuck7 := 0
+		for r in range(10):
+			var res7: Dictionary = await _balance_s7_fight(mix[1], mix[2])
+			if bool(res7.get("stuck", false)):
+				stuck7 += 1
+			if bool(res7.get("win", false)):
+				wins7 += 1
+			turns7 += int(res7.get("turns", 0))
+			hp7 += int(res7.get("hp", 0))
+		if stuck7 > 0:
+			fails.append("%s: %d/10 fights did not end within 300 steps" % [mix[0], stuck7])
+		if wins7 == 0:
+			fails.append("%s: 0/10 wins — the finale mix is unwinnable by the scripted S7 player" % mix[0])
+		lines.append("  %-62s win %2d/10  avg turns %5.1f  avg HP left %5.1f" % [
+			mix[0], wins7, float(turns7) / 10.0, float(hp7) / 10.0])
 	# --- Economy trace: real gameplay path, gold over time ---
 	lines.append("ECONOMY — gold over time (real path: contract wins + shop buys):")
 	save_state.new_game()
@@ -5658,6 +6557,16 @@ func _autotest_balance() -> void:
 	else:
 		econ_ok = false
 		lines.append("  Rat Infestation: LOST after 5 attempts (no reward)")
+	# Fase 4: satu kontrak cerita di trace — Q2 (quest q2) ikut mengukur
+	# apakah hadiah story 40 gold + karakteristik menggelembungkan kurva.
+	var _st_econ: Dictionary = save_state.data.get("story", {})
+	_st_econ["quest"] = "q2"
+	_take_contract("investigate_empty_house")
+	if await _balance_win_dungeon():
+		lines.append("  after Investigate the Empty House win (story Q2): %d gold (reward 40 + loot)" % int(save_state.data["gold"]))
+	else:
+		econ_ok = false
+		lines.append("  Investigate the Empty House: LOST after 5 attempts (no reward)")
 	if not econ_ok:
 		fails.append("economy trace: a contract dungeon could not be won in 5 scripted attempts")
 	for l in lines:
@@ -7153,9 +8062,766 @@ func _autotest_dialogue() -> void:
 		"digestion": int(save_state.data["digestion"])}
 	if snap != after:
 		fails.append("(5) dialogue changed state: %s -> %s" % [str(snap), str(after)])
+	# 6. Fase 4: 17 baris story + 4 kunci story_* (D6-D13, M8-M10, T6-T7).
+	var sd := GameState.new().new_game()
+	var sdd: Dictionary = sd.get("story", {})
+	sdd["quest"] = "q1"
+	var dunn_q1 := GameDialogue.matching_lines("dunn", sd)
+	var has_d6 := false
+	for l in dunn_q1:
+		if str(l).contains("Three empty rooms, Raka"):
+			has_d6 = true
+	if not has_d6:
+		fails.append("(6) D6 missing at q1")
+	var mara_q1 := GameDialogue.matching_lines("mara", sd)
+	var has_m8 := false
+	for l in mara_q1:
+		if str(l).contains("boots still by the door"):
+			has_m8 = true
+	if not has_m8:
+		fails.append("(6) M8 missing at q1")
+	sdd["quest"] = "q3"
+	var has_d7 := false
+	var has_t6 := false
+	for l in GameDialogue.matching_lines("dunn", sd):
+		if str(l).contains("Still warm"):
+			has_d7 = true
+	for l in GameDialogue.matching_lines("thom", sd):
+		if str(l).contains("buying candles in bulk"):
+			has_t6 = true
+	if not has_d7:
+		fails.append("(6) D7 missing at q3")
+	if not has_t6:
+		fails.append("(6) T6 missing at q3")
+	sdd["quest"] = "q5"
+	sdd["surrendered"] = 0
+	var has_d9 := false
+	var has_d10 := false
+	var has_m9 := false
+	for l in GameDialogue.matching_lines("dunn", sd):
+		if str(l).contains("The church notices what you keep"):
+			has_d9 = true
+		if str(l).contains("wild Magician"):
+			has_d10 = true
+	for l in GameDialogue.matching_lines("mara", sd):
+		if str(l).contains("burns wild Beyonders"):
+			has_m9 = true
+	if not has_d9:
+		fails.append("(6) D9 missing at q5 with surrendered=0")
+	if not has_d10:
+		fails.append("(6) D10 missing at q5")
+	if not has_m9:
+		fails.append("(6) M9 missing at q5")
+	# D9 hilang saat surrendered >= 2 (D8 yang tampil), D10 tetap ada.
+	sdd["surrendered"] = 2
+	var has_d9b := false
+	var has_d8 := false
+	for l in GameDialogue.matching_lines("dunn", sd):
+		if str(l).contains("The church notices what you keep"):
+			has_d9b = true
+		if str(l).contains("The church trusts you"):
+			has_d8 = true
+	if has_d9b:
+		fails.append("(6) D9 shown at q5 with surrendered=2")
+	if not has_d8:
+		fails.append("(6) D8 missing at surrendered=2")
+	# story_act key: D7 dkk. tidak cocok di act yang salah.
+	sdd["quest"] = "q3"
+	sdd["act"] = 1
+	if GameDialogue._line_matches({"story_act": 2}, sd):
+		fails.append("(6) story_act:2 matched at act=1")
+	sdd["act"] = 2
+	if not GameDialogue._line_matches({"story_act": 2}, sd):
+		fails.append("(6) story_act:2 did not match at act=2")
+	# 7. Fase 4: baris anchor ending (L3/L4/B3/B4) hanya setelah ending-nya.
+	sdd["ending"] = "A"
+	if not str(GameDialogue.anchor_line("adik", false, sd)).contains("Can you stay home"):
+		fails.append("(7) Lena L3 missing after Ending A")
+	if not str(GameDialogue.anchor_line("sahabat", false, sd)).contains("Official! I always knew"):
+		fails.append("(7) Bram B3 missing after Ending A")
+	sdd["ending"] = "B"
+	if not str(GameDialogue.anchor_line("adik", false, sd)).contains("Promise me you're still you"):
+		fails.append("(7) Lena L4 missing after Ending B")
+	if not str(GameDialogue.anchor_line("sahabat", false, sd)).contains("You came back wrong"):
+		fails.append("(7) Bram B4 missing after Ending B")
+	sdd["ending"] = ""
+	if str(GameDialogue.anchor_line("adik", false, sd)).contains("Can you stay home"):
+		fails.append("(7) Lena L3 shown without an ending")
+	# Lost tetap menang atas ending (lost_line > ending line).
+	sdd["ending"] = "A"
+	if not str(GameDialogue.anchor_line("adik", true, sd)).contains("doesn't recognize you"):
+		fails.append("(7) Lena lost line did not win over the ending line")
 	if fails.is_empty():
-		print("AUTOTEST autotest-dialogue: PASS - every NPC has an always-available line; M3 at S8 digestion<100 only (not at 100%%, not at S9); wound lines M1/M2/T1 only when wounded/bleeding; anchor lines L1/L2/B1/B2 correct; dialogue changed no game state.")
+		print("AUTOTEST autotest-dialogue: PASS - every NPC has an always-available line; M3 at S8 digestion<100 only (not at 100%%, not at S9); wound lines M1/M2/T1 only when wounded/bleeding; anchor lines L1/L2/B1/B2 correct; dialogue changed no game state; Fase 4: D6/M8 at q1, D7/T6 at q3, D9/D10/M9 at q5 (D9 only while surrendered<2, D8 at surrendered>=2), story_act key works, anchor ending lines L3/L4/B3/B4 only after their ending, lost line wins over ending line.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-dialogue: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- Fase 4: autotest helpers (§6.3) ------------------------------------------
+# Cari kartu kontrak di contracts_rows (dibangun _refresh_contracts).
+func _contracts_shows(contract_name: String) -> bool:
+	for box in contracts_rows.get_children():
+		for child in box.get_children():
+			if child is Label and child.text == contract_name:
+				return true
+	return false
+
+
+func _contracts_take_button(contract_name: String) -> Button:
+	for box in contracts_rows.get_children():
+		var found := false
+		for child in box.get_children():
+			if child is Label and child.text == contract_name:
+				found = true
+		if found:
+			for child in box.get_children():
+				if child is Button:
+					return child
+	return null
+
+
+# Scripted S7 player (§6.3): Air Bullet + Substitute + Damage Transfer +
+# Illusion lure — the kit Klein actually uses. Satu aksi giliran pemain.
+func _s7_arena_act() -> void:
+	if phase != "player":
+		return
+	if int(player.get("madness", 0)) >= 60 and save_state.has_item("sedative", 1):
+		_use_sedative()
+		if phase != "player":
+			return
+	var wdict: Dictionary = _wounds()
+	var arm_w: int = int((wdict.get("arm", {}) as Dictionary).get("level", 0))
+	var torso_w: int = int((wdict.get("torso", {}) as Dictionary).get("level", 0))
+	if (_has_any_bleeding() or arm_w >= 1 or torso_w >= 2 or _wound_pain() >= 4) and save_state.has_item("bandage", 1):
+		_use_bandage()
+		return
+	var nearest = null
+	var best := 999
+	for e in enemies:
+		var d := chebyshev(player["pos"], e["pos"])
+		if d < best:
+			best = d
+			nearest = e
+	if nearest == null:
+		_player_wait()
+		return
+	# Free shields: Damage Transfer 1x/battle saat musuh dekat, Figurine
+	# saat musuh bersebelahan.
+	if best <= 2 and not bool(once_used.get("damage_transfer", false)) and int(player.get("sp", 0)) >= 5:
+		_use_damage_transfer()
+	if best <= 1 and not figurine_active and not bool(once_used.get("paper_figurine_substitute", false)) \
+			and save_state.has_item("paper_figurine", 1) and int(player.get("sp", 0)) >= 4:
+		_use_paper_figurine()
+	# Illusion lure saat tidak ada musuh bersebelahan (menarik 2+ musuh).
+	if best > 1 and illusion_tile.x < 0 and enemies.size() >= 2 and int(player.get("sp", 0)) >= 3:
+		var targets := _illusion_targets()
+		if not targets.is_empty():
+			_execute_illusion(targets[0])
+			return
+	# Air Bullet ke musuh terdekat dalam jangkauan 4.
+	if int(cooldowns.get("air_bullet", 0)) <= 0 and int(player.get("sp", 0)) >= 3 and best <= 4:
+		_execute_air_bullet(nearest)
+		return
+	if adjacent(player["pos"], nearest["pos"]):
+		if int(player.get("sp", 0)) >= SPIRIT_COST and not spirit_buff and int(player.get("madness", 0)) <= 60:
+			_use_spirit_vision()
+		_player_attack(nearest)
+		return
+	var step := _step_toward(player["pos"], nearest["pos"])
+	if step != Vector2i.ZERO:
+		_player_move(player["pos"] + step)
+	else:
+		_player_wait()
+
+
+# Mainkan dungeon aktif sampai selesai dengan policy S7 di atas.
+# Mengembalikan {won, stuck}. Clear -> _leave_dungeon (reward + _win).
+func _s7_play_current_dungeon() -> Dictionary:
+	var guard := 0
+	while phase != "over" and not dungeon_cleared and guard < 300:
+		guard += 1
+		if phase == "player":
+			_s7_arena_act()
+		await get_tree().process_frame
+		await get_tree().process_frame
+	if dungeon_cleared:
+		_leave_dungeon()
+	var stuck := phase != "over" and not dungeon_cleared
+	return {"won": end_reason == "win", "stuck": stuck}
+
+
+# Satu arena S7 vs komposisi `types` di dungeon kontrak `contract_id`.
+# Mengembalikan {win, turns, hp, stuck}.
+func _balance_s7_fight(types: Array, contract_id: String) -> Dictionary:
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["madness"] = 0
+	save_state.add_item("paper", 3)
+	save_state.add_item("paper_figurine", 2)
+	save_state.add_item("bandage", 3)
+	save_state.add_item("sedative", 4)
+	save_state.data["active_contract"] = contract_id
+	start_game()
+	popup_panel.visible = false  # dismiss the Harvester pre-fight popup
+	enemies = []
+	for i in range(types.size()):
+		var lt: Dictionary = GameData.ENEMY_TYPES[types[i]]
+		var spot := _find_free_tile_near(2 + i)
+		if spot.x < 0:
+			spot = _find_free_tile_near(5)
+		if spot.x >= 0:
+			enemies.append({"type": types[i], "name": lt["name"], "pos": spot,
+				"hp": int(lt["hp"]), "max_hp": int(lt["hp"]),
+				"dmg": int(lt["dmg"]), "slow": bool(lt["slow"]), "skip": false})
+	phase = "player"
+	_update_hud()
+	board.queue_redraw()
+	var res: Dictionary = await _s7_play_current_dungeon()
+	return {"win": bool(res.get("won", false)), "turns": turn,
+		"hp": maxi(int(player.get("hp", 0)), 0), "stuck": bool(res.get("stuck", false))}
+
+
+# --- --autotest-story (§6.3) --------------------------------------------------
+# Q1 dari flags + 1 kontrak; kontrak cerita hanya di quest-nya; Q2/Q4/Q6
+# menaikkan harvested; surrender mengambil tepat 1 karakteristik yang
+# benar + menaikkan surrendered; standing 0/1/2; gate S7 Q6/Q7; story
+# tidak pernah memblokir kontrak biasa / brew / Sequence-up; surrender
+# tidak bisa soft-lock (karakteristik bisa didapat lagi dari hunt).
+func _autotest_story() -> void:
+	var fails: Array[String] = []
+	# (0) Backfill save lama: tanpa field story -> q1, counter 0; dan
+	# kontrak yang selesai SEBELUM story tidak menyelesaikan Q1.
+	var old := GameState.new()
+	old.new_game()
+	old.data["contracts_done"] = ["clear_ruins"]
+	old.data.erase("story")
+	old.data.erase("suspended_dungeon")
+	old.data.erase("active_contract_started")
+	old.save()
+	var reloaded := GameState.new()
+	if not reloaded.load():
+		fails.append("(0) old save did not load")
+	else:
+		var rs: Dictionary = reloaded.data.get("story", {})
+		if str(rs.get("quest", "")) != "q1" or int(rs.get("act", 0)) != 1:
+			fails.append("(0) backfilled story quest=%s act=%s (expected q1/1)" % [
+				str(rs.get("quest", "")), str(rs.get("act", ""))])
+		if int(rs.get("harvested", -1)) != 0 or int(rs.get("surrendered", -1)) != 0:
+			fails.append("(0) backfilled counters harvested=%s surrendered=%s (expected 0/0)" % [
+				str(rs.get("harvested", "")), str(rs.get("surrendered", ""))])
+		if reloaded.data.get("suspended_dungeon", "x") != null:
+			fails.append("(0) backfilled suspended_dungeon is not null")
+		if bool((rs.get("flags", {}) as Dictionary).get("q1_contract", false)):
+			fails.append("(0) pre-story contract counted for Q1")
+	# (1) Q1: Dunn + Mara + 1 kontrak -> q2 + 20 gold.
+	save_state.new_game()
+	if str(_story().get("quest", "")) != "q1":
+		fails.append("(1) fresh game quest=%s (expected q1)" % str(_story().get("quest", "")))
+	if GameStory.objective_line(_story()) != GameStory.OBJECTIVES["q1"]:
+		fails.append("(1) village Story line mismatch at q1")
+	show_screen("village")
+	_show_dialogue("dunn")
+	if not bool((_story().get("flags", {}) as Dictionary).get("q1_dunn", false)):
+		fails.append("(1) talking to Dunn did not set q1_dunn")
+	_show_dialogue("mara")
+	if not bool((_story().get("flags", {}) as Dictionary).get("q1_mara", false)):
+		fails.append("(1) talking to Mara did not set q1_mara")
+	if str(_story().get("quest", "")) != "q1":
+		fails.append("(1) Q1 advanced before any contract win (quest=%s)" % str(_story().get("quest", "")))
+	_refresh_contracts()
+	if _contracts_shows("Investigate the Empty House"):
+		fails.append("(1) story contract Q2 visible at q1")
+	if not _contracts_shows("Clear the Ruins"):
+		fails.append("(1) regular contract hidden at q1")
+	var gold_pre := int(save_state.data["gold"])
+	_take_contract("clear_ruins")
+	if await _balance_win_dungeon():
+		if str(_story().get("quest", "")) != "q2":
+			fails.append("(1) Q1 did not advance to q2 after a contract win (quest=%s)" % str(_story().get("quest", "")))
+		if int(save_state.data["gold"]) < gold_pre + 60:
+			fails.append("(1) Q1 reward missing: gold=%d (started %d, +60 expected: 40 contract + 20 Q1)" % [
+				int(save_state.data["gold"]), gold_pre])
+	else:
+		fails.append("(1) clear_ruins could not be won for Q1")
+	# (2) Q2: kontrak cerita tampil di quest-nya; menang -> harvested 1, q3, act 2.
+	_refresh_contracts()
+	if not _contracts_shows("Investigate the Empty House"):
+		fails.append("(2) story contract Q2 hidden at q2")
+	if _contracts_shows("Search the Drowned Chapel"):
+		fails.append("(2) story contract Q4 visible at q2")
+	_take_contract("investigate_empty_house")
+	if await _balance_win_dungeon():
+		if int(_story().get("harvested", -1)) != 1:
+			fails.append("(2) harvested=%s after Q2 (expected 1)" % str(_story().get("harvested", "")))
+		if str(_story().get("quest", "")) != "q3" or int(_story().get("act", 0)) != 2:
+			fails.append("(2) quest=%s act=%s after Q2 (expected q3/2)" % [
+				str(_story().get("quest", "")), str(_story().get("act", ""))])
+	else:
+		fails.append("(2) investigate_empty_house could not be won")
+	# (3) Q3: Thom + clear_sewers -> q4 + 30 gold.
+	_show_dialogue("thom")
+	if not bool((_story().get("flags", {}) as Dictionary).get("q3_thom", false)):
+		fails.append("(3) talking to Thom did not set q3_thom")
+	_take_contract("clear_sewers")
+	var gold3 := int(save_state.data["gold"])
+	if await _balance_win_dungeon():
+		if str(_story().get("quest", "")) != "q4":
+			fails.append("(3) Q3 did not advance to q4 (quest=%s)" % str(_story().get("quest", "")))
+		if int(save_state.data["gold"]) < gold3 + 80:
+			fails.append("(3) Q3 reward missing: gold=%d (started %d, +80 expected: 50 contract + 30 Q3)" % [
+				int(save_state.data["gold"]), gold3])
+	else:
+		fails.append("(3) clear_sewers could not be won for Q3")
+	# (4) Q4: menang -> harvested 2, q5.
+	_take_contract("search_drowned_chapel")
+	if await _balance_win_dungeon():
+		if int(_story().get("harvested", -1)) != 2:
+			fails.append("(4) harvested=%s after Q4 (expected 2)" % str(_story().get("harvested", "")))
+		if str(_story().get("quest", "")) != "q5":
+			fails.append("(4) quest=%s after Q4 (expected q5)" % str(_story().get("quest", "")))
+	else:
+		fails.append("(4) search_drowned_chapel could not be won")
+	# (5) Q5: Dunn + Mara -> q6, act 3; choices.chapel = "kept".
+	_show_dialogue("dunn")
+	_show_dialogue("mara")
+	if str(_story().get("quest", "")) != "q6" or int(_story().get("act", 0)) != 3:
+		fails.append("(5) quest=%s act=%s after Q5 (expected q6/3)" % [
+			str(_story().get("quest", "")), str(_story().get("act", ""))])
+	if str((_story().get("choices", {}) as Dictionary).get("chapel", "")) != "kept":
+		fails.append("(5) choices.chapel=%s (expected 'kept' — nothing surrendered yet)" % str((_story().get("choices", {}) as Dictionary).get("chapel", "")))
+	# (6) Gate S7: masih S9 — Q6 ditolak _take_contract + tombol disabled;
+	# Q7 tidak tampil di q6.
+	_take_contract("descend_backlund_ruins")
+	if str(save_state.data.get("active_contract", "")) != "":
+		fails.append("(6) Q6 taken below S7 (active=%s)" % str(save_state.data.get("active_contract", "")))
+	_refresh_contracts()
+	var b6 := _contracts_take_button("Descend to the Backlund Ruins")
+	if b6 == null:
+		fails.append("(6) Q6 card missing at q6")
+	elif not b6.disabled:
+		fails.append("(6) Q6 TAKE button enabled below S7")
+	if _contracts_shows("Face the Harvester"):
+		fails.append("(6) Q7 card visible at q6 (expected hidden until q7)")
+	# (7) Surrender: 2x Seer + 1x Clown di tangan; S9 -> Seer dulu.
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	ch["characteristic_seer"] = 2
+	ch["characteristic_clown"] = 1
+	save_state.data["characteristics"] = ch
+	if _story_surrender_choice() != "characteristic_seer":
+		fails.append("(7) surrender choice=%s (expected characteristic_seer at S9)" % _story_surrender_choice())
+	if GameStory.standing_for(0, 2) != "WATCHED":
+		fails.append("(7) standing(0,2)=%s (expected WATCHED)" % GameStory.standing_for(0, 2))
+	_refresh_contracts()
+	if surrender_button == null or surrender_button.disabled:
+		fails.append("(7) surrender button missing/disabled while holding characteristics")
+	elif surrender_button.text != "Hand over 1 Seer Beyonder Characteristic":
+		fails.append("(7) surrender button label=%s" % surrender_button.text)
+	_on_surrender_pressed()
+	if popup_mode != "confirm_surrender" or not popup_panel.visible:
+		fails.append("(7) surrender confirm popup did not open (mode=%s)" % popup_mode)
+	elif not popup_text.text.contains("main ingredient of your next potion"):
+		fails.append("(7) surrender popup missing the potion-ingredient warning")
+	_on_popup_primary()
+	if int(_story().get("surrendered", -1)) != 1:
+		fails.append("(7) surrendered=%s after 1 surrender (expected 1)" % str(_story().get("surrendered", "")))
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", -1)) != 1:
+		fails.append("(7) seer characteristic not consumed by surrender")
+	if GameStory.standing_for(1, 2) != "KNOWN":
+		fails.append("(7) standing(1,2)=%s (expected KNOWN)" % GameStory.standing_for(1, 2))
+	_on_surrender_pressed()
+	_on_popup_primary()
+	if int(_story().get("surrendered", -1)) != 2:
+		fails.append("(7) surrendered=%s after 2 surrenders (expected 2)" % str(_story().get("surrendered", "")))
+	if GameStory.standing_for(2, 2) != "TRUSTED":
+		fails.append("(7) standing(2,2)=%s (expected TRUSTED)" % GameStory.standing_for(2, 2))
+	_on_surrender_pressed()
+	_on_popup_primary()
+	if int(_story().get("surrendered", -1)) != 3:
+		fails.append("(7) surrendered=%s after 3 surrenders (expected 3)" % str(_story().get("surrendered", "")))
+	# (8) Tidak soft-lock: tangan kosong -> tidak bisa surrender; hunt
+	# memberi karakteristik lagi.
+	if _story_surrender_choice() != "":
+		fails.append("(8) surrender choice non-empty with no characteristics")
+	_take_contract("hunt_wraith")
+	if await _balance_win_dungeon():
+		var ch2: Dictionary = save_state.data.get("characteristics", {})
+		if int(ch2.get("characteristic_seer", 0)) < 1:
+			fails.append("(8) no characteristic re-earned from Hunt the Wraith")
+	else:
+		fails.append("(8) hunt_wraith could not be won to re-earn a characteristic")
+	# (9) Story tidak memblokir permainan biasa: kontrak biasa + brew.
+	_take_contract("clear_ruins")
+	if str(save_state.data.get("active_contract", "")) != "clear_ruins":
+		fails.append("(9) regular contract blocked by story (active=%s)" % str(save_state.data.get("active_contract", "")))
+	var ings: Dictionary = GameData.RECIPES["potion_s9"]["ingredients"]
+	for iid in ings.keys():
+		save_state.add_item(iid, int(ings[iid]))
+	_brew_recipe("potion_s9")
+	if save_state.get_item_count("potion_s9") != 1:
+		fails.append("(9) brew blocked by story (potion_s9=%d)" % save_state.get_item_count("potion_s9"))
+	var probe := GameState.new().new_game()
+	var ps: Dictionary = probe.get("story", {})
+	for q in ["q1", "q2", "q3", "q4", "q5", "q6", "q7"]:
+		ps["quest"] = q
+		if not str(GameStory.objective_line(ps)).begins_with("Story —"):
+			fails.append("(9) objective line missing for %s" % q)
+	var pf: Dictionary = ps.get("flags", {})
+	pf["q7_won"] = true
+	ps["flags"] = pf
+	if GameStory.objective_line(ps) != GameStory.ENDING_PENDING_LINE:
+		fails.append("(9) ending-pending line mismatch")
+	ps["ending"] = "A"
+	if GameStory.objective_line(ps) != GameStory.ENDING_A_LINE:
+		fails.append("(9) ending A line mismatch")
+	ps["ending"] = "B"
+	if GameStory.objective_line(ps) != GameStory.ENDING_B_LINE:
+		fails.append("(9) ending B line mismatch")
+	if fails.is_empty():
+		print("AUTOTEST autotest-story: PASS - old-save backfill q1/0 (pre-story contracts do not count); Q1 flags+win -> q2 +20g; Q2 win harvested=1 -> q3 act 2; Q3 Thom+sewers -> q4 +30g; Q4 win harvested=2 -> q5; Q5 Dunn+Mara -> q6 act 3 (chapel=kept); Q6/Q7 refused below S7 (button disabled, Q7 hidden); surrender takes the right characteristic (Seer first at S9) with the potion warning, standing UNKNOWN/WATCHED/KNOWN/TRUSTED at 0/1/2; re-earn from Hunt the Wraith; regular contract + brew unblocked; Story lines correct for q1-q7/pending/A/B.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-story: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- --autotest-ending (§6.3) -------------------------------------------------
+# Dari state S7 scripted: Q7 bisa dimenangkan end-to-end; popup ending
+# benar di surrendered 0/1/2/3; Ending A menghabiskan SEMUA karakteristik,
+# memulihkan anchor, +200 gold; Ending B +5 max HP / +2 max SP /
+# Madness +10; layar ending benar; Keep Playing -> village + board jalan;
+# New Run hanya mempertahankan endings_seen; "Not yet" -> Dunn membuka lagi.
+func _autotest_ending() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["madness"] = 0
+	save_state.add_item("paper", 3)
+	save_state.add_item("paper_figurine", 2)
+	save_state.add_item("bandage", 3)
+	save_state.add_item("sedative", 4)
+	var st: Dictionary = save_state.data.get("story", {})
+	st["quest"] = "q7"
+	st["act"] = 3
+	st["harvested"] = 3
+	st["surrendered"] = 2
+	var ch0: Dictionary = save_state.data.get("characteristics", {})
+	ch0["characteristic_magician"] = 2
+	save_state.data["characteristics"] = ch0
+	var gold0 := int(save_state.data["gold"])
+	# (1) Q7 end-to-end dengan pemain S7 scripted (bukti finale winnable).
+	_take_contract("face_the_harvester")
+	if str(save_state.data.get("active_contract", "")) != "face_the_harvester":
+		fails.append("(1) face_the_harvester could not be taken at S7")
+	else:
+		start_game()
+		popup_panel.visible = false  # dismiss the Harvester pre-fight popup
+		var res: Dictionary = await _s7_play_current_dungeon()
+		if not bool(res.get("won", false)):
+			fails.append("(1) Q7 not winnable by the scripted S7 player (stuck=%s, hp=%d)" % [
+				str(res.get("stuck", "")), int(player.get("hp", 0))])
+		elif not popup_panel.visible or popup_mode != "ending_choice":
+			fails.append("(1) ending choice popup did not appear after Q7 (visible=%s mode=%s)" % [
+				str(popup_panel.visible), popup_mode])
+		elif popup_title.text != "THE HARVEST":
+			fails.append("(1) ending popup title=%s (expected THE HARVEST)" % popup_title.text)
+		elif popup_primary.text != "Surrender the harvest — Ending A":
+			fails.append("(1) ending popup primary=%s at surrendered=2 (expected Ending A)" % popup_primary.text)
+		elif popup_secondary.text != "Keep the harvest — Ending B":
+			fails.append("(1) ending popup secondary=%s at surrendered=2 (expected Ending B)" % popup_secondary.text)
+		elif int(save_state.data["gold"]) < gold0 + 120:
+			fails.append("(1) Q7 reward missing: gold=%d (started %d, +120 expected)" % [
+				int(save_state.data["gold"]), gold0])
+	# (2) Varian tombol popup di surrendered 0/1/3 (tanpa main ulang).
+	for sv in [0, 1, 3]:
+		st["surrendered"] = sv
+		_show_ending_choice()
+		if sv >= 2:
+			if popup_primary.text != "Surrender the harvest — Ending A" or popup_secondary.text != "Keep the harvest — Ending B":
+				fails.append("(2) popup buttons wrong at surrendered=%d (primary=%s secondary=%s)" % [
+					sv, popup_primary.text, popup_secondary.text])
+		else:
+			if popup_primary.text != "Keep the harvest — Ending B" or popup_secondary.text != "Not yet":
+				fails.append("(2) popup buttons wrong at surrendered=%d (primary=%s secondary=%s)" % [
+					sv, popup_primary.text, popup_secondary.text])
+		popup_panel.visible = false
+	st["surrendered"] = 2
+	# (3) "Not yet" di surrendered 0 -> popup tutup, ending belum diambil,
+	# bicara ke Dunn membuka lagi popup pilihan ending.
+	st["surrendered"] = 0
+	_show_ending_choice()
+	_on_popup_secondary()
+	if popup_panel.visible:
+		fails.append("(3) 'Not yet' did not close the popup")
+	if str(_story().get("ending", "")) != "":
+		fails.append("(3) ending set after 'Not yet' (ending=%s)" % str(_story().get("ending", "")))
+	show_screen("village")
+	_show_dialogue("dunn")
+	if not popup_panel.visible or popup_mode != "ending_choice":
+		fails.append("(3) talking to Dunn did not re-open the ending choice (visible=%s mode=%s)" % [
+			str(popup_panel.visible), popup_mode])
+	popup_panel.visible = false
+	# (4) Ending A: habiskan SEMUA karakteristik, pulihkan anchor, +200 gold.
+	st["surrendered"] = 2
+	var anchors: Array = save_state.data.get("anchors", [])
+	anchors[0]["lost"] = true
+	save_state.data["madness"] = 20
+	var gold_a := int(save_state.data["gold"])
+	_apply_ending("A")
+	if str(_story().get("ending", "")) != "A":
+		fails.append("(4) ending=%s after applying A" % str(_story().get("ending", "")))
+	if not (save_state.data.get("characteristics", {}) as Dictionary).is_empty():
+		fails.append("(4) Ending A did not consume all characteristics: %s" % str(save_state.data.get("characteristics", {})))
+	if bool((save_state.data.get("anchors", []) as Array)[0].get("lost", true)):
+		fails.append("(4) Ending A did not restore the lost anchor")
+	if int(save_state.data["gold"]) != gold_a + GameStory.ENDING_A_GOLD:
+		fails.append("(4) Ending A gold=%d (expected %d + 200)" % [int(save_state.data["gold"]), gold_a])
+	if not (_story().get("endings_seen", []) as Array).has("A"):
+		fails.append("(4) endings_seen missing A: %s" % str(_story().get("endings_seen", [])))
+	if not ending_panel.visible or ending_title.text != GameStory.ENDING_TITLES["A"]:
+		fails.append("(4) ending screen wrong for A (visible=%s title=%s)" % [str(ending_panel.visible), ending_title.text])
+	elif not ending_text.text.contains("You lay the harvest on Dunn's desk"):
+		fails.append("(4) ending A epilogue text mismatch")
+	# (5) Keep Playing -> village, board masih jalan.
+	_on_ending_keep()
+	if screen != "village":
+		fails.append("(5) Keep Playing did not return to the village (screen=%s)" % screen)
+	_take_contract("clear_ruins")
+	if str(save_state.data.get("active_contract", "")) != "clear_ruins":
+		fails.append("(5) board unusable after Ending A (active=%s)" % str(save_state.data.get("active_contract", "")))
+	# (6) New Run hanya mempertahankan endings_seen.
+	_on_ending_new_run()
+	if str(_story().get("quest", "")) != "q1" or int(_story().get("harvested", -1)) != 0:
+		fails.append("(6) new run story not reset (quest=%s harvested=%s)" % [
+			str(_story().get("quest", "")), str(_story().get("harvested", ""))])
+	if (_story().get("endings_seen", []) as Array) != ["A"]:
+		fails.append("(6) endings_seen after New Run=%s (expected [A])" % str(_story().get("endings_seen", [])))
+	if int(save_state.data["gold"]) != 50 or int(save_state.data["sequence"]) != 9:
+		fails.append("(6) new run state not fresh (gold=%d sequence=%d)" % [
+			int(save_state.data["gold"]), int(save_state.data["sequence"])])
+	# (7) Ending B di run baru: +5 max HP / +2 max SP / Madness +10 (penalty).
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	var st2: Dictionary = save_state.data.get("story", {})
+	st2["quest"] = "q7"
+	st2["harvested"] = 3
+	st2["surrendered"] = 0
+	var safe_pre := _safe_madness_limit()
+	_apply_ending("B")
+	if int(save_state.data["max_hp"]) != 35 or int(save_state.data["max_sp"]) != 16:
+		fails.append("(7) Ending B max_hp/max_sp=%d/%d (expected 35/16)" % [
+			int(save_state.data["max_hp"]), int(save_state.data["max_sp"])])
+	if int(_story().get("madness_penalty", -1)) != GameStory.ENDING_B_MADNESS_PENALTY:
+		fails.append("(7) Ending B madness_penalty=%s (expected 10)" % str(_story().get("madness_penalty", "")))
+	if _safe_madness_limit() != safe_pre - 10:
+		fails.append("(7) Ending B safe limit=%d (expected %d)" % [_safe_madness_limit(), safe_pre - 10])
+	if (_story().get("endings_seen", []) as Array) != ["A", "B"]:
+		fails.append("(7) endings_seen=%s (expected [A, B])" % str(_story().get("endings_seen", [])))
+	if ending_title.text != GameStory.ENDING_TITLES["B"]:
+		fails.append("(7) ending screen wrong for B (title=%s)" % ending_title.text)
+	elif not ending_text.text.contains("You keep the harvest"):
+		fails.append("(7) ending B epilogue text mismatch")
+	if fails.is_empty():
+		print("AUTOTEST autotest-ending: PASS - scripted S7 player won Q7 end-to-end (finale winnable); ending popup buttons correct at surrendered 0/1 (B + Not yet) and 2/3 (A + B); 'Not yet' waits and Dunn re-opens the choice; Ending A consumed ALL characteristics, restored all lost anchors, +200 gold, recorded A; Keep Playing returns to the village with the board working; New Run preserves endings_seen only; Ending B +5 max HP / +2 max SP / Madness +10 (safe limit -10), recorded B; both epilogues + stats shown.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-ending: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --- --autotest-suspend (§6.3) ------------------------------------------------
+# Snapshot round-trip semua field; resume persis + single-use; abandon =
+# flee (sinkron HP/Madness/loot, kontrak aktif); version mismatch dibuang;
+# save lama backfill null; save-on-mutation (take/buy/sell/brew).
+func _autotest_suspend() -> void:
+	var fails: Array[String] = []
+	# (1) Bangun state mid-dungeon yang kaya, snapshot, save, load ulang.
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["pos"] = Vector2i(2, 6)
+	player["hp"] = 18
+	player["sp"] = 8
+	player["madness"] = 35
+	flames[Vector2i(3, 6)] = 2
+	cooldowns["air_bullet"] = 1
+	once_used["damage_transfer"] = true
+	damage_transfer_active = true
+	loot_gold = 12
+	loot_items = {"food": 1}
+	loot_characteristics = ["characteristic_seer"]
+	turn = 3
+	moves_left = 1
+	_log("suspend test line 1")
+	_log("suspend test line 2")
+	var walls_n := walls.size()
+	var snap := _build_suspend_snapshot()
+	save_state.data["suspended_dungeon"] = snap
+	save_state.save()
+	var reloaded := GameState.new()
+	if not reloaded.load():
+		fails.append("(1) save/load failed")
+	else:
+		var s2 = reloaded.data.get("suspended_dungeon", null)
+		if s2 == null or not (s2 is Dictionary):
+			fails.append("(1) snapshot missing after load")
+		else:
+			if int(s2.get("version", -1)) != GameStory.SUSPEND_VERSION:
+				fails.append("(1) snapshot version=%s" % str(s2.get("version", "")))
+			if str(s2.get("contract", "")) != "clear_ruins" or int(s2.get("turn", -1)) != 3:
+				fails.append("(1) snapshot contract/turn=%s/%s" % [str(s2.get("contract", "")), str(s2.get("turn", ""))])
+			var pp: Dictionary = s2.get("player", {})
+			# JSON round-trip: angka jadi float — bandingkan via int().
+			var pp_pos: Array = pp.get("pos", [])
+			if pp_pos.size() != 2 or int(pp_pos[0]) != 2 or int(pp_pos[1]) != 6 \
+					or int(pp.get("hp", -1)) != 18 \
+					or int(pp.get("sp", -1)) != 8 or int(pp.get("madness", -1)) != 35:
+				fails.append("(1) snapshot player=%s" % str(pp))
+			if (s2.get("enemies", []) as Array).size() != 3:
+				fails.append("(1) snapshot enemies=%d (expected 3)" % (s2.get("enemies", []) as Array).size())
+			if (s2.get("walls", []) as Array).size() != walls_n:
+				fails.append("(1) snapshot walls=%d (expected %d)" % [(s2.get("walls", []) as Array).size(), walls_n])
+			if (s2.get("flames", []) as Array).size() != 1:
+				fails.append("(1) snapshot flames=%s" % str(s2.get("flames", [])))
+			if int((s2.get("cooldowns", {}) as Dictionary).get("air_bullet", -1)) != 1:
+				fails.append("(1) snapshot cooldowns=%s" % str(s2.get("cooldowns", {})))
+			if not bool((s2.get("once_used", {}) as Dictionary).get("damage_transfer", false)):
+				fails.append("(1) snapshot once_used missing damage_transfer")
+			if not bool(s2.get("damage_transfer_active", false)):
+				fails.append("(1) snapshot damage_transfer_active false")
+			if int(s2.get("loot_gold", -1)) != 12 or int((s2.get("loot_items", {}) as Dictionary).get("food", -1)) != 1:
+				fails.append("(1) snapshot loot gold/items=%s/%s" % [str(s2.get("loot_gold", "")), str(s2.get("loot_items", {}))])
+			if (s2.get("loot_characteristics", []) as Array) != ["characteristic_seer"]:
+				fails.append("(1) snapshot loot_characteristics=%s" % str(s2.get("loot_characteristics", [])))
+			if (s2.get("log", []) as Array).size() < 2:
+				fails.append("(1) snapshot log too short: %s" % str(s2.get("log", [])))
+	# (2) Resume memulihkan dungeon persis + single-use.
+	if fails.is_empty():
+		save_state.load()
+		_resume_suspended()
+		if screen != "dungeon":
+			fails.append("(2) resume did not show the dungeon (screen=%s)" % screen)
+		if player["pos"] != Vector2i(2, 6) or int(player.get("hp", -1)) != 18 \
+				or int(player.get("sp", -1)) != 8 or int(player.get("madness", -1)) != 35:
+			fails.append("(2) resumed player pos/hp/sp/madness=%s/%s/%s/%s (expected (2,6)/18/8/35)" % [
+				str(player.get("pos", "")), str(player.get("hp", "")), str(player.get("sp", "")), str(player.get("madness", ""))])
+		if turn != 3 or enemies.size() != 3:
+			fails.append("(2) resumed turn/enemies=%d/%d (expected 3/3)" % [turn, enemies.size()])
+		if int(cooldowns.get("air_bullet", -1)) != 1 or not damage_transfer_active:
+			fails.append("(2) resumed cooldowns/damage_transfer=%s/%s" % [str(cooldowns), str(damage_transfer_active)])
+		if loot_gold != 12 or loot_characteristics != ["characteristic_seer"]:
+			fails.append("(2) resumed loot gold/chars=%d/%s" % [loot_gold, str(loot_characteristics)])
+		if save_state.data.get("suspended_dungeon", "x") != null:
+			fails.append("(2) snapshot not cleared on resume (single-use broken)")
+		_resume_suspended()
+		if screen == "dungeon" and save_state.data.get("suspended_dungeon", null) != null:
+			fails.append("(2) second resume possible")
+	# (3) Abandon = flee: sinkron HP/Madness/loot, kontrak aktif, tanpa reward.
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["pos"] = Vector2i(2, 6)
+	player["hp"] = 14
+	player["sp"] = 6
+	player["madness"] = 40
+	loot_gold = 9
+	loot_items = {"torch": 2}
+	loot_characteristics = ["characteristic_clown"]
+	save_state.data["suspended_dungeon"] = _build_suspend_snapshot()
+	save_state.save()
+	_abandon_suspended()
+	if screen != "village":
+		fails.append("(3) abandon did not return to the village (screen=%s)" % screen)
+	if int(save_state.data["hp"]) != 14 or int(save_state.data["madness"]) != 40:
+		fails.append("(3) abandon HP/madness=%d/%d (expected 14/40 — no pre-dungeon heal)" % [
+			int(save_state.data["hp"]), int(save_state.data["madness"])])
+	if int(save_state.data["gold"]) != 50 + 9:
+		fails.append("(3) abandon gold=%d (expected 59: 50 + 9 loot)" % int(save_state.data["gold"]))
+	if save_state.get_item_count("torch") != 2:
+		fails.append("(3) abandon loot items not synced (torch=%d)" % save_state.get_item_count("torch"))
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_clown", 0)) != 1:
+		fails.append("(3) abandon loot characteristic not synced")
+	if str(save_state.data.get("active_contract", "")) != "clear_ruins":
+		fails.append("(3) abandon cleared the active contract (must stay active)")
+	if save_state.data.get("suspended_dungeon", "x") != null:
+		fails.append("(3) snapshot not cleared on abandon")
+	# (4) Version mismatch dibuang + kembali ke village.
+	save_state.new_game()
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	var bad := _build_suspend_snapshot()
+	bad["version"] = 99
+	save_state.data["suspended_dungeon"] = bad
+	save_state.save()
+	show_screen("title")
+	_on_continue()
+	if screen != "village":
+		fails.append("(4) version mismatch did not return to the village (screen=%s)" % screen)
+	if save_state.data.get("suspended_dungeon", "x") != null:
+		fails.append("(4) mismatched snapshot not discarded")
+	if not village_msg.text.contains("older version"):
+		fails.append("(4) version-mismatch message missing (village_msg=%s)" % village_msg.text)
+	# (5) Save lama tanpa field -> backfill null; Continue seperti dulu.
+	var old2 := GameState.new()
+	old2.new_game()
+	old2.data.erase("suspended_dungeon")
+	old2.data.erase("story")
+	old2.save()
+	var re2 := GameState.new()
+	if not re2.load():
+		fails.append("(5) old save did not load")
+	elif re2.data.get("suspended_dungeon", "x") != null:
+		fails.append("(5) old save suspended_dungeon not backfilled to null")
+	elif str((re2.data.get("story", {}) as Dictionary).get("quest", "")) != "q1":
+		fails.append("(5) old save story not backfilled to q1")
+	save_state.load()
+	popup_panel.visible = false
+	show_screen("title")
+	_on_continue()
+	if screen != "village":
+		fails.append("(5) Continue on an old save did not reach the village (screen=%s)" % screen)
+	if popup_panel.visible:
+		fails.append("(5) resume prompt shown for an old save without a snapshot")
+	# (6) Save-on-mutation: take/buy/sell/brew masing-masing menulis file.
+	save_state.new_game()
+	_take_contract("clear_ruins")
+	var chk := GameState.new()
+	chk.load()
+	if str(chk.data.get("active_contract", "")) != "clear_ruins":
+		fails.append("(6) take_contract did not save (active=%s)" % str(chk.data.get("active_contract", "")))
+	_buy_item("food")
+	chk = GameState.new()
+	chk.load()
+	if chk.get_item_count("food") != 1:
+		fails.append("(6) buy_item did not save (food=%d)" % chk.get_item_count("food"))
+	_sell_item("food")
+	chk = GameState.new()
+	chk.load()
+	if chk.get_item_count("food") != 0:
+		fails.append("(6) sell_item did not save (food=%d)" % chk.get_item_count("food"))
+	var ings6: Dictionary = GameData.RECIPES["potion_s9"]["ingredients"]
+	for iid in ings6.keys():
+		save_state.add_item(iid, int(ings6[iid]))
+	_brew_recipe("potion_s9")
+	chk = GameState.new()
+	chk.load()
+	if chk.get_item_count("potion_s9") != 1:
+		fails.append("(6) brew_recipe did not save (potion_s9=%d)" % chk.get_item_count("potion_s9"))
+	if fails.is_empty():
+		print("AUTOTEST autotest-suspend: PASS - snapshot round-trips every field (contract, turn, player pos/hp/sp/madness, 3 enemies, walls, flames, cooldowns, once_used, damage_transfer, loot gold/items/characteristics, log); resume restores the exact fight and is single-use; abandon syncs HP/madness/loot like fleeing (no pre-dungeon heal), keeps the contract active; version mismatch discarded with the village message; old save backfills suspended_dungeon=null + story q1 and Continue works as before; take/buy/sell/brew each write the file.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-suspend: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)

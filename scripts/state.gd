@@ -90,6 +90,25 @@ func new_game() -> Dictionary:
 			"leg": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
 		},
 		"wound_seq": 0,
+		# Fase 4: story state (§1.1 desain) — quest chain Acts 1-3 +
+		# endings. Backfill save lama: act 1 / quest "q1", semua counter 0.
+		"story": {
+			"act": 1,
+			"quest": "q1",
+			"harvested": 0,
+			"surrendered": 0,
+			"flags": {},
+			"choices": {},
+			"ending": "",
+			"endings_seen": [],
+			"madness_penalty": 0,
+		},
+		# Fase 4: suspend-save (§4.3 desain) — snapshot dungeon yang
+		# ditinggal di tengah jalan; null = tidak ada ekspedisi tertunda.
+		"suspended_dungeon": null,
+		# Fase 4: kontrak aktif sudah pernah dimasuki? (§5.1 — confirm
+		# ambil kontrak baru hanya bila kontrak aktif berprogres).
+		"active_contract_started": false,
 	}
 	return data
 

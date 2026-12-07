@@ -93,6 +93,8 @@ const SPRITE_PATHS := {
 	"sewer_rat_walk_2": "res://sprites/enemy/sewer_rat_walk_2.png",
 	"stone_guardian": "res://sprites/enemy/stone_guardian_idle.png",
 	"stone_guardian_walk_1": "res://sprites/enemy/stone_guardian_walk_1.png",
+	# Fase 4: The Harvester — 1 idle frame (boss tidak butuh walk cycle).
+	"harvester": "res://sprites/enemy/harvester_idle.png",
 	"floor_a": "res://sprites/tiles/floor_a.png",
 	"floor_b": "res://sprites/tiles/floor_b.png",
 	"wall": "res://sprites/tiles/wall.png",
@@ -109,6 +111,7 @@ const ENEMY_SPRITE_KEYS := {
 	"beyonder_liar_s7": "rogue_magician", "beyonder_clown": "wounded_clown",
 	"beyonder_magician": "dying_magician", "lavos_squid": "lavos_squid",
 	"rat": "sewer_rat", "stone_guardian": "stone_guardian",
+	"harvester": "harvester",
 }
 
 
@@ -218,6 +221,14 @@ func _draw_floor_and_walls() -> void:
 	var floor_a: Texture2D = _sprite_for("floor_a")
 	var floor_b: Texture2D = _sprite_for("floor_b")
 	var wall_tex: Texture2D = _sprite_for("wall")
+	# Fase 4: the ruins beneath Backlund are the darkest place in the
+	# game — a dark purple-gray floor tint (board.gd draws the floor
+	# per-type; the tint only dims, never replaces, the floor art).
+	var floor_tint := Color.WHITE
+	var floor_shade := 0.0
+	if str(game.get("dungeon_type")) == "backlund_ruins":
+		floor_tint = Color(0.62, 0.56, 0.74)
+		floor_shade = -0.03
 	for x in range(game.GRID_W):
 		for y in range(game.GRID_H):
 			var t := Vector2i(x, y)
@@ -234,10 +245,10 @@ func _draw_floor_and_walls() -> void:
 			else:
 				var tex: Texture2D = floor_a if (x + y) % 2 == 0 else floor_b
 				if tex != null:
-					draw_texture_rect(tex, full, false, Color.WHITE, false)
+					draw_texture_rect(tex, full, false, floor_tint, false)
 				else:
 					var shade := 0.11 if (x + y) % 2 == 0 else 0.095
-					draw_rect(r, Color(shade, shade, shade + 0.03))
+					draw_rect(r, Color(shade + floor_shade, shade + floor_shade, shade + 0.03 + floor_shade))
 
 
 # Movement preview (chess-like foreshadow): green fill + border + step
@@ -360,6 +371,10 @@ func _draw_units() -> void:
 			elif etype == "stone_guardian":
 				body = Color(0.5, 0.5, 0.55)
 				letter = "G"
+			elif etype == "harvester":
+				# Fase 4: dark purple — satu-satunya musuh dengan warna ini.
+				body = Color(0.45, 0.25, 0.65)
+				letter = "H"
 			draw_circle(c, r, body)
 			draw_arc(c, r, 0, TAU, 32, Color(0.15, 0.08, 0.08), 2.0)
 			_draw_centered_text(font, c + Vector2(0, letter_dy), letter, letter_size, Color(0.95, 0.95, 0.95))

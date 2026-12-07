@@ -111,6 +111,10 @@
 #     player + enemy melee slashes spawn per attacker type, Flaming Jump
 #     leaves ember bursts, flame/torch frames animate; damage numbers
 #     unchanged (Air Bullet 8, Paper Dagger 6, melee 5)
+#   godot --headless --path . -- --autotest-dungeon-hud -> Stoneshard-like
+#     dungeon HUD (Tugas 3): 8 icon slots with icons/tooltips/names/costs,
+#     vital bars with numbers, FOES/LOG/PASSIVES panels disjoint, real icon
+#     clicks arm + cancel targeting and fire Spirit Vision
 #   (under Xvfb) -- --screenshot-village-walk -> mid-walk frame (1 tile)
 #   (under Xvfb) -- --screenshot-village-dash -> mid-dash frame (gold trail)
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
@@ -146,6 +150,8 @@
 #     (steel arc + red trail on the target tile)
 #   (under Xvfb) -- --screenshot-fire              -> 3 frames: fireball
 #     mid-flight, burning tile (flame frame A), same tile (flame frame B)
+#   (under Xvfb) -- --screenshot-dungeon-hud      -> S7 dungeon, new HUD,
+#     Air Bullet armed (targeting hint in the status line + gold icon frame)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -156,8 +162,10 @@ const UITheme = preload("res://scripts/ui_theme.gd")
 
 # --- Board constants (landscape 1280x720) ---------------------------------
 # Board: 12x8 tiles of 60 px = 720x480 at (16, 64), ends (736, 544).
-# Side panel right: x 752..1264. Ability strip bottom: y 552..712 (160 tall,
-# so the long S7 passive list + intent fit next to the ability grid).
+# Dungeon HUD (Tugas 3, Stoneshard-like, tersebar): right column x 752..1264
+# (Contract + FOES + LOG + PASSIVES + wounds/items + hint); bottom bar
+# y 552..712 (160 tall) = vital bars + icon ability row + action buttons.
+# No two info blocks share one narrow column (that was the old overlap).
 const TILE := 60
 const GRID_W := 12
 const GRID_H := 8
@@ -297,9 +305,13 @@ var hud: CanvasLayer
 var screens: Dictionary = {}  # nama screen -> PanelContainer
 var dungeon_hud: Control
 
-# --- Dungeon HUD references -------------------------------------------------
+# --- Dungeon HUD references (Tugas 3, 7 Des 2026: Stoneshard-like) ---------
+# Layout tersebar, bukan menumpuk di satu sisi: papan 720x480 di tengah
+# (16,64); kolom kanan (752..1264) = Contract + FOES + LOG + PASSIVES +
+# wounds/items + hint; bar bawah (16,552, 1248x160) = bar vital + deret
+# icon ability + tombol aksi. Detail: ui-polish/dungeon-hud-refs.md.
 var dungeon_title: Label
-var hp_label: Label
+var hp_label: Label  # angka "20/25" di kanan bar (icon + warna = jenis bar)
 var sp_label: Label
 var mad_label: Label
 var hp_bar: ProgressBar
@@ -307,22 +319,31 @@ var sp_bar: ProgressBar
 var mad_bar: ProgressBar
 var turn_label: Label
 var log_label: Label
-var buff_label: Label
-var spirit_button: Button
+var spirit_button: Button  # icon Spirit Vision di deret ability (== ability_buttons["spirit_vision"])
 var wait_button: Button
 var flee_button: Button
 var leave_button: Button
 var dungeon_info: Label
-var hint_label: Label  # side-panel hint; shows the preview instruction while the preview is on
+var hint_label: Label  # kolom-kanan hint; shows the preview instruction while the preview is on
 var enemy_status: Label
 var mad_tier_label: Label
-var ability_panel: HBoxContainer
-var ability_grid: GridContainer
-var ability_buttons: Dictionary = {}  # ability_id -> Button
+var dungeon_bottom_bar: PanelContainer  # bar bawah: vital + icon ability + aksi
+var ability_panel: HBoxContainer  # isi bar bawah (vital | ability | aksi)
+var vitals_box: VBoxContainer  # blok kiri bar bawah: portrait + 3 bar + tier
+var player_portrait: TextureRect  # sprite Seer/Clown/Magician sesuai Sequence
+var abilities_box: VBoxContainer  # blok tengah bar bawah: header status + deret icon
+var ability_row: HBoxContainer  # deret slot icon ability (1 slot per ability)
+var ability_buttons: Dictionary = {}  # ability_id -> Button (icon)
+var ability_name_labels: Dictionary = {}  # ability_id -> Label (nama pendek di bawah icon)
+var ability_cost_labels: Dictionary = {}  # ability_id -> Label ("2 SP" / "CD 2" / "USED" / "ACTIVE")
+var actions_box: VBoxContainer  # blok kanan bar bawah: Wait + Flee/Restart/Mute
+var foes_panel: PanelContainer  # kolom kanan: daftar musuh + intent
+var log_panel: PanelContainer  # kolom kanan: combat log
+var passive_panel: PanelContainer  # kolom kanan: daftar passive (scroll sendiri)
 var passive_label: Label
 var passive_scroll: ScrollContainer  # passive list scrolls (S7 list is long)
 var intent_label: Label
-var targeting_label: Label
+var targeting_label: Label  # baris status di atas deret icon: ABILITY / targeting hint / Spirit Vision aktif
 var end_panel: PanelContainer
 var end_title: Label
 var end_text: Label
@@ -466,7 +487,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -516,7 +537,7 @@ func _parse_args() -> void:
 				"autotest-title-menu",
 				"autotest-story", "autotest-ending", "autotest-suspend",
 				"autotest-scroll", "autotest-village-board",
-				"autotest-projectiles",
+				"autotest-projectiles", "autotest-dungeon-hud",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -532,7 +553,7 @@ func _parse_args() -> void:
 				"screenshot-sefirah", "screenshot-village-inn",
 				"screenshot-how-to", "screenshot-air-bullet",
 				"screenshot-paper-dagger", "screenshot-slash",
-				"screenshot-fire"]:
+				"screenshot-fire", "screenshot-dungeon-hud"]:
 			autotest_mode = clean
 
 
@@ -1836,6 +1857,8 @@ func _on_ability_button(ability_id: String) -> void:
 		board.queue_redraw()
 		return
 	match ability_id:
+		"spirit_vision":
+			_use_spirit_vision()
 		"damage_transfer":
 			_use_damage_transfer()
 		"paper_figurine_substitute":
@@ -3731,16 +3754,19 @@ func _update_hud() -> void:
 	var max_hp: int = int(player.get("max_hp", PLAYER_MAX_HP))
 	var max_sp: int = int(player.get("max_sp", PLAYER_MAX_SP))
 	hp_bar.value = 100.0 * maxi(hp, 0) / max_hp
-	hp_label.text = "HP %d/%d" % [maxi(hp, 0), max_hp]
+	# Stoneshard-style: the number sits beside the bar ("20/25") — the
+	# icon + fill colour say which resource it is (tier name lives in
+	# mad_tier_label under the bars now, not inside the Madness number).
+	hp_label.text = "%d/%d" % [maxi(hp, 0), max_hp]
 	sp_bar.value = 100.0 * sp / max_sp
-	sp_label.text = "Spirituality %d/%d" % [sp, max_sp]
+	sp_label.text = "%d/%d" % [sp, max_sp]
 	mad_bar.value = 100.0 * mad / PLAYER_MAX_MADNESS
-	mad_label.text = "Madness %d/%d (%s)" % [mad, PLAYER_MAX_MADNESS, _madness_tier_name(mad)]
+	mad_label.text = "%d/%d" % [mad, PLAYER_MAX_MADNESS]
 	if mad_tier_label != null:
 		var tier_descs := ["no effect", "hallucinations appear", "whispers scramble actions",
 			"thick fog · abilities +5 Madness", "losing control"]
 		mad_tier_label.text = "%s — %s" % [_madness_tier_name(mad), tier_descs[_madness_tier_index(mad)]]
-	# Side-panel hint: while the movement preview is open it shows the
+	# Right-column hint: while the movement preview is open it shows the
 	# preview instruction instead of the default move/attack hint.
 	if hint_label != null:
 		if move_preview_on:
@@ -3754,8 +3780,10 @@ func _update_hud() -> void:
 		turn_label.text = "Turn %d · moves x%d" % [turn, moves_left]
 	else:
 		turn_label.text = "Turn %d" % turn
-	buff_label.visible = spirit_buff
-	spirit_button.disabled = phase != "player" or spirit_buff or sp < SPIRIT_COST
+	# Spirit Vision state lives on its icon slot now (gold frame + ACTIVE
+	# in the cost line — see _update_ability_buttons); the old buff label
+	# in the right column is gone, its text moved to the status line above
+	# the icons (see _update_passive_labels).
 	wait_button.disabled = phase != "player"
 	if enemy_status != null:
 		if enemies.is_empty():
@@ -3765,9 +3793,9 @@ func _update_hud() -> void:
 			for e in enemies:
 				parts.append("%s HP %d/%d" % [_short_enemy_name(str(e["name"])), maxi(int(e["hp"]), 0), int(e["max_hp"])])
 			enemy_status.text = "Enemies: " + "  ·  ".join(parts)
-		# Narrow column (320 px): the line wraps to 2 lines if needed.
-		# Font stays 14 px — the UI minimum (UI-DESIGN.md §2); the old
-		# shrink-to-11 loop is gone.
+		# FOES panel (488 px inner): the line usually fits on one line and
+		# wraps to 2 if needed. Font stays 14 px — the UI minimum
+		# (UI-DESIGN.md §2); the old shrink-to-11 loop is gone.
 		enemy_status.add_theme_font_size_override("font_size", 14)
 	# Fase 3: wounds block + ITEMS row.
 	if wound_label != null:
@@ -3791,7 +3819,11 @@ func _update_hud() -> void:
 	_update_hallucination()
 
 
-# Ability buttons: enabled/disabled + cooldown text follows combat state.
+# Ability icons: enabled/disabled + the cost line under each icon follows
+# combat state. The icon itself is never overwritten with text (the old
+# code rewrote b.text — the icon must stay visible); cooldown / used /
+# active state goes in the small cost label, and the armed target (or an
+# active Spirit Vision) gets a gold frame.
 func _update_ability_buttons() -> void:
 	for id in ability_buttons.keys():
 		var b: Button = ability_buttons[id]
@@ -3805,6 +3837,9 @@ func _update_ability_buttons() -> void:
 		if bool(once_used.get(id, false)):
 			dis = true
 		match id:
+			"spirit_vision":
+				if spirit_buff:
+					dis = true
 			"paper_dagger":
 				if _player_sequence() == 8 and not save_state.has_item("paper", 1):
 					dis = true
@@ -3832,13 +3867,24 @@ func _update_ability_buttons() -> void:
 				if _illusion_targets().is_empty():
 					dis = true
 		b.disabled = dis
-		var base := "%s · %d SP" % [_ability_short_name(id), int(a["cost_sp"])]
-		if cd > 0:
-			base += " (CD %d)" % cd
+		var cost_lab: Label = ability_cost_labels[id]
+		var cost_txt := "%d SP" % int(a["cost_sp"])
+		if id == "spirit_vision" and spirit_buff:
+			cost_txt = "ACTIVE"
+		elif cd > 0:
+			cost_txt = "CD %d" % cd
 		elif bool(once_used.get(id, false)):
-			base += " (used)"
-		if b.text != base:
-			b.text = base
+			cost_txt = "USED"
+		if cost_lab.text != cost_txt:
+			cost_lab.text = cost_txt
+		# Gold frame while this icon is the armed target (or Spirit Vision
+		# is active). Re-apply the style only when the state flips — the
+		# stylebox is rebuilt on every apply, and this runs on each HUD
+		# refresh, so a blind re-apply would churn garbage every action.
+		var armed: bool = targeting == id or (id == "spirit_vision" and spirit_buff)
+		if bool(b.get_meta("armed", false)) != armed:
+			b.set_meta("armed", armed)
+			UITheme.apply_icon_button(b, armed)
 
 
 # Short enemy name for one-line HUD labels (enemy status + intent): the
@@ -3912,16 +3958,18 @@ func _update_passive_labels() -> void:
 		intent_label.text = ""
 	if targeting_label == null:
 		return
+	# Status line above the icon row (Tugas 3): ABILITY normally, the
+	# targeting instruction while a target is picked, Spirit Vision while
+	# active. The passive list stays visible in its own panel now — the
+	# old code hid it while targeting because the 160 px strip could not
+	# fit both; that hiding is gone, and with the intent moved into the
+	# FOES panel the old passive/intent overlap is gone with it.
 	if targeting != "":
-		targeting_label.visible = true
-		targeting_label.text = _targeting_hint(targeting) + " (Tap the button again to cancel.)"
-		# Landscape: the strip is only 160 px tall — hide the long passive
-		# list while a target is being picked so the intent + targeting
-		# hint (the lines that matter right now) always fit.
-		passive_scroll.visible = false
+		targeting_label.text = _targeting_hint(targeting) + " (tap again to cancel)"
+	elif spirit_buff:
+		targeting_label.text = "◉ Spirit Vision ACTIVE — next attack +3 damage"
 	else:
-		targeting_label.visible = false
-		passive_scroll.visible = true
+		targeting_label.text = "ABILITY"
 
 
 func _make_bar(fill_color: Color) -> ProgressBar:
@@ -4356,6 +4404,34 @@ func _on_dialogue_leave() -> void:
 # buttons (GridContainer 3 cols x 2 rows, 48 px tall), enemy status, footer.
 # Ability strip (y=552..712, full width): header + ability grid (4 cols)
 # on the left, passive / intent / targeting labels in a 320 px column right.
+# One vital-bar row for the bottom bar: [pixel icon | bar | "20/25"].
+# Returns [row, bar, value_label]; Stoneshard shows the number beside the
+# bar, and the icon + fill colour say which resource it is.
+func _make_vital_bar_row(icon_path: String, fill: Color) -> Array:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	var icon := TextureRect.new()
+	icon.custom_minimum_size = Vector2(18, 18)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.texture = load(icon_path) as Texture2D
+	row.add_child(icon)
+	var bar := _make_bar(fill)
+	bar.custom_minimum_size = Vector2(0, 16)
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(bar)
+	var val := _make_label("", 13, UITheme.PARCHMENT)
+	val.custom_minimum_size = Vector2(62, 0)
+	val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	val.autowrap_mode = TextServer.AUTOWRAP_OFF
+	val.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(val)
+	return [row, bar, val]
+
+
 func _build_dungeon_hud() -> void:
 	dungeon_hud = Control.new()
 	dungeon_hud.name = "DungeonHUD"
@@ -4389,89 +4465,79 @@ func _build_dungeon_hud() -> void:
 	fullscreen_button_dungeon.pressed.connect(_toggle_fullscreen)
 	dungeon_hud.add_child(fullscreen_button_dungeon)
 
-	# Side panel: 3 stat rows (label over bar), x = 752, width 512.
-	var cols := [
-		["HP", UITheme.BLOOD],
-		["Spirituality", UITheme.OLIVE],
-		["Madness", UITheme.MADNESS],
-	]
-	var bars: Array[ProgressBar] = []
-	var y := 64.0
-	for c in cols:
-		var b := _make_bar(c[1])
-		b.position = Vector2(752, y + 20)
-		b.size = Vector2(512, 12)
-		dungeon_hud.add_child(b)
-		bars.append(b)
-		y += 34
-	# Stat labels (HP/SP/Madness values) — references kept for _update_hud.
-	# Explicit size: without a size, an autowrap label with no container wraps text
-	# per character (defect visible in the first dungeon screenshot).
-	hp_label = _make_stat_label("HP")
-	hp_label.position = Vector2(752, 64)
-	hp_label.size = Vector2(512, 20)
-	hp_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dungeon_hud.add_child(hp_label)
-	sp_label = _make_stat_label("Spirituality")
-	sp_label.position = Vector2(752, 98)
-	sp_label.size = Vector2(512, 20)
-	sp_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dungeon_hud.add_child(sp_label)
-	mad_label = _make_stat_label("Madness")
-	mad_label.position = Vector2(752, 132)
-	mad_label.size = Vector2(512, 20)
-	mad_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dungeon_hud.add_child(mad_label)
-	hp_bar = bars[0]
-	sp_bar = bars[1]
-	mad_bar = bars[2]
-
-	# Madness tier below the Madness bar.
-	mad_tier_label = _make_label("", 14, UITheme.TEXT_MUTED)
-	mad_tier_label.position = Vector2(752, 166)
-	mad_tier_label.size = Vector2(512, 20)
-	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dungeon_hud.add_child(mad_tier_label)
-
-	buff_label = _make_label("◉ Spirit Vision ACTIVE — next attack +3 damage",
-		15, UITheme.GOLD)
-	buff_label.position = Vector2(752, 188)
-	buff_label.size = Vector2(512, 22)
-	buff_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	buff_label.visible = false
-	dungeon_hud.add_child(buff_label)
-
-	dungeon_info = _make_label("", 16, UITheme.PARCHMENT)
-	dungeon_info.position = Vector2(752, 214)
-	dungeon_info.size = Vector2(512, 40)
+	# --- Right column (x 752..1264): one framed panel per info block. ---
+	# Stoneshard spreads its UI to the edges instead of stacking it in one
+	# column — the old HUD put bars, tier, buff, contract, hint, log,
+	# wounds, items AND the action grid in this one column, and the
+	# passive list shared a narrow strip with the intent line (the old
+	# passive/intent overlap). Each block now has its own panel, so no
+	# two texts can ever paint over each other.
+	dungeon_info = _make_label("", 15, UITheme.PARCHMENT)
+	dungeon_info.position = Vector2(752, 64)
+	dungeon_info.size = Vector2(512, 20)
+	dungeon_info.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(dungeon_info)
 
-	hint_label = _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
-		15, UITheme.TEXT_MUTED)
-	hint_label.position = Vector2(752, 258)
-	hint_label.size = Vector2(512, 20)
-	hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	dungeon_hud.add_child(hint_label)
+	# FOES: enemy list + Danger Intuition+ intent — the intent lives next
+	# to the enemy it describes now, not under the passive list.
+	foes_panel = UITheme.make_card()
+	foes_panel.position = Vector2(752, 92)
+	foes_panel.size = Vector2(512, 112)
+	dungeon_hud.add_child(foes_panel)
+	var foes_v := VBoxContainer.new()
+	foes_v.add_theme_constant_override("separation", 2)
+	foes_panel.add_child(foes_v)
+	foes_v.add_child(_make_title_label("FOES", 14, UITheme.GOLD, false))
+	enemy_status = _make_label("Enemies: —", 14, UITheme.PARCHMENT)
+	enemy_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foes_v.add_child(enemy_status)
+	intent_label = _make_label("", 14, UITheme.GOLD)
+	intent_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foes_v.add_child(intent_label)
 
-	# Log: 80 px tall — at 15 px the line height is ~23 px, so 3 log lines
-	# fit (the wound block below needed the space; _log trims to 3 wrapped
-	# lines, clipped by clip_contents).
+	# LOG: 3 wrapped lines max (see _log — it trims to what fits here).
+	log_panel = UITheme.make_card()
+	log_panel.position = Vector2(752, 212)
+	log_panel.size = Vector2(512, 116)
+	dungeon_hud.add_child(log_panel)
+	var log_v := VBoxContainer.new()
+	log_v.add_theme_constant_override("separation", 2)
+	log_panel.add_child(log_v)
+	log_v.add_child(_make_title_label("LOG", 14, UITheme.GOLD, false))
 	log_label = _make_label("", 15, UITheme.TEXT_MUTED)
-	log_label.position = Vector2(752, 282)
-	log_label.size = Vector2(512, 80)
-	log_label.clip_contents = true  # never draw over the action row below
-	dungeon_hud.add_child(log_label)
+	log_label.clip_contents = true  # never draw over the panel below
+	log_v.add_child(log_label)
+
+	# PASSIVES: its own scroll — the S7 list is long and used to run past
+	# the viewport bottom / over the intent line.
+	passive_panel = UITheme.make_card()
+	passive_panel.position = Vector2(752, 336)
+	passive_panel.size = Vector2(512, 96)
+	dungeon_hud.add_child(passive_panel)
+	var pas_v := VBoxContainer.new()
+	pas_v.add_theme_constant_override("separation", 2)
+	passive_panel.add_child(pas_v)
+	pas_v.add_child(_make_title_label("PASSIVES", 14, UITheme.GOLD, false))
+	passive_scroll = ScrollContainer.new()
+	passive_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	passive_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(passive_scroll.get_v_scroll_bar())
+	pas_v.add_child(passive_scroll)
+	passive_label = _make_label("", 14, UITheme.TEXT_MUTED)
+	passive_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	passive_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	passive_scroll.add_child(passive_label)
 
 	# Fase 3: WOUNDS block (2 compact lines) + ITEMS row (Bandage/Sedative).
 	wound_label = _make_label("", 14, UITheme.BLOOD_TEXT)
-	wound_label.position = Vector2(752, 366)
+	wound_label.position = Vector2(752, 440)
 	wound_label.size = Vector2(512, 40)
 	wound_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	wound_label.clip_text = true
 	dungeon_hud.add_child(wound_label)
 
 	var items_row := HBoxContainer.new()
-	items_row.position = Vector2(752, 410)
+	items_row.position = Vector2(752, 484)
 	items_row.size = Vector2(512, 44)
 	items_row.add_theme_constant_override("separation", 8)
 	dungeon_hud.add_child(items_row)
@@ -4486,120 +4552,158 @@ func _build_dungeon_hud() -> void:
 	sedative_button.pressed.connect(_use_sedative)
 	items_row.add_child(sedative_button)
 
-	# Action buttons (GridContainer 3 cols x 2 rows, 44 px tall — the
-	# minimum touch target — so the grid is 96 px tall and ends at 550,
-	# just above the ability strip at 552).
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.position = Vector2(752, 454)
-	grid.size = Vector2(512, 96)
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	dungeon_hud.add_child(grid)
+	hint_label = _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
+		13, UITheme.TEXT_MUTED)
+	hint_label.position = Vector2(752, 532)
+	hint_label.size = Vector2(512, 16)
+	hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	dungeon_hud.add_child(hint_label)
 
-	spirit_button = _make_button("Spirit Vision")
-	spirit_button.custom_minimum_size = Vector2(0, 44)
-	spirit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	spirit_button.pressed.connect(_use_spirit_vision)
-	grid.add_child(spirit_button)
+	# --- Bottom bar (y 552..712): vital bars | icon abilities | actions. --
+	# Stoneshard's bottom bar: portrait + HP/energy bars with numbers on
+	# the left, a numbered icon hotbar in the middle, actions at the right.
+	# The board (ends y 544) stays the focus in the middle.
+	dungeon_bottom_bar = PanelContainer.new()
+	# panel_style() with 12 px top/bottom margins: the icon row's minimum
+	# height is 127 px, so 16 px margins grew the bar to 175 px and pushed
+	# it past the viewport bottom (the bar is 160 px tall by geometry).
+	var bottom_style := UITheme.panel_style()
+	bottom_style.content_margin_top = 12
+	bottom_style.content_margin_bottom = 12
+	dungeon_bottom_bar.add_theme_stylebox_override("panel", bottom_style)
+	dungeon_bottom_bar.position = Vector2(16, 552)
+	dungeon_bottom_bar.size = Vector2(1248, 160)
+	dungeon_hud.add_child(dungeon_bottom_bar)
+	ability_panel = HBoxContainer.new()
+	ability_panel.add_theme_constant_override("separation", 12)
+	dungeon_bottom_bar.add_child(ability_panel)
 
+	# Left: portrait + HP/SP/Madness bars (number beside each bar) + tier.
+	vitals_box = VBoxContainer.new()
+	vitals_box.custom_minimum_size = Vector2(320, 0)
+	vitals_box.add_theme_constant_override("separation", 4)
+	vitals_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	ability_panel.add_child(vitals_box)
+	var vitals_top := HBoxContainer.new()
+	vitals_top.add_theme_constant_override("separation", 10)
+	vitals_box.add_child(vitals_top)
+	var portrait_frame := PanelContainer.new()
+	portrait_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
+	vitals_top.add_child(portrait_frame)
+	player_portrait = TextureRect.new()
+	player_portrait.custom_minimum_size = Vector2(48, 48)
+	player_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	player_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	player_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	player_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portrait_frame.add_child(player_portrait)
+	var bars_v := VBoxContainer.new()
+	bars_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bars_v.add_theme_constant_override("separation", 4)
+	vitals_top.add_child(bars_v)
+	var hp_row := _make_vital_bar_row("res://sprites/icons/heart.png", UITheme.BLOOD)
+	bars_v.add_child(hp_row[0])
+	hp_bar = hp_row[1]
+	hp_label = hp_row[2]
+	var sp_row := _make_vital_bar_row("res://sprites/icons/sp.png", UITheme.OLIVE)
+	bars_v.add_child(sp_row[0])
+	sp_bar = sp_row[1]
+	sp_label = sp_row[2]
+	var mad_row := _make_vital_bar_row("res://sprites/icons/madness.png", UITheme.MADNESS)
+	bars_v.add_child(mad_row[0])
+	mad_bar = mad_row[1]
+	mad_label = mad_row[2]
+	mad_tier_label = _make_label("", 13, UITheme.TEXT_MUTED)
+	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	vitals_box.add_child(mad_tier_label)
+
+	ability_panel.add_child(_make_v_divider())
+
+	# Middle: status line + icon hotbar (1 slot per ability).
+	abilities_box = VBoxContainer.new()
+	abilities_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	abilities_box.add_theme_constant_override("separation", 2)
+	abilities_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	ability_panel.add_child(abilities_box)
+	# Status line above the icons: ABILITY normally, the targeting
+	# instruction while a target is picked, Spirit Vision while active
+	# (the old buff label lived in the right column; it is this line now).
+	targeting_label = _make_label("ABILITY", 14, UITheme.GOLD)
+	targeting_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	targeting_label.clip_text = true
+	abilities_box.add_child(targeting_label)
+	ability_row = HBoxContainer.new()
+	ability_row.add_theme_constant_override("separation", 8)
+	ability_row.alignment = BoxContainer.ALIGNMENT_BEGIN
+	abilities_box.add_child(ability_row)
+
+	ability_panel.add_child(_make_v_divider())
+
+	# Right: turn actions. Wait is the primary (gold); Flee is replaced by
+	# Leave Dungeon once the dungeon is cleared (same slot, same count).
+	actions_box = VBoxContainer.new()
+	actions_box.custom_minimum_size = Vector2(240, 0)
+	actions_box.add_theme_constant_override("separation", 8)
+	actions_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	ability_panel.add_child(actions_box)
+	var act_row1 := HBoxContainer.new()
+	act_row1.add_theme_constant_override("separation", 8)
+	actions_box.add_child(act_row1)
 	# Wait ends the turn — the dungeon's main action (gold primary).
-	wait_button = _make_button("Wait")
-	wait_button.custom_minimum_size = Vector2(0, 44)
+	wait_button = _make_button("Wait", 14)
+	wait_button.custom_minimum_size = Vector2(0, 56)
 	wait_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UITheme.apply_button(wait_button, true)
 	wait_button.pressed.connect(_player_wait)
-	grid.add_child(wait_button)
-
-	flee_button = _make_button("Flee")
-	flee_button.custom_minimum_size = Vector2(0, 44)
+	act_row1.add_child(wait_button)
+	flee_button = _make_button("Flee", 14)
+	flee_button.custom_minimum_size = Vector2(0, 56)
 	flee_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	flee_button.pressed.connect(_flee_dungeon)
-	grid.add_child(flee_button)
-
-	# Shown only once the dungeon is cleared (replaces Flee in the grid —
-	# same visible count, so the layout does not shift).
-	leave_button = _make_button("Leave Dungeon")
-	leave_button.custom_minimum_size = Vector2(0, 44)
+	act_row1.add_child(flee_button)
+	leave_button = _make_button("Leave Dungeon", 14)
+	leave_button.custom_minimum_size = Vector2(0, 56)
 	leave_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	leave_button.pressed.connect(_leave_dungeon)
 	leave_button.visible = false
-	grid.add_child(leave_button)
-
-	var restart_button := _make_button("Restart")
-	restart_button.custom_minimum_size = Vector2(0, 44)
+	act_row1.add_child(leave_button)
+	var act_row2 := HBoxContainer.new()
+	act_row2.add_theme_constant_override("separation", 8)
+	actions_box.add_child(act_row2)
+	var restart_button := _make_button("Restart", 14)
+	restart_button.custom_minimum_size = Vector2(0, 56)
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	restart_button.pressed.connect(start_game)
-	grid.add_child(restart_button)
-
-	mute_button_dungeon = _make_button("♪ ON")
-	mute_button_dungeon.custom_minimum_size = Vector2(0, 44)
+	act_row2.add_child(restart_button)
+	mute_button_dungeon = _make_button("♪ ON", 14)
+	mute_button_dungeon.custom_minimum_size = Vector2(0, 56)
 	mute_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mute_button_dungeon.pressed.connect(_on_toggle_mute)
-	grid.add_child(mute_button_dungeon)
-
-	# Fase 3: the side panel is full (wounds + items took the footer slot),
-	# so the enemy-status line lives in the ability strip (right column).
-	# (Built in the ability strip below; see enemy_status.)
-
-	# Ability strip (Stage 2): full-width strip below the board (y=552..712).
-	# Left: ABILITY header + grid (4 cols, 48 px buttons — all 7 S7 abilities
-	# fit in 2 rows). Right: passive / intent / targeting labels, 320 px.
-	ability_panel = HBoxContainer.new()
-	ability_panel.position = Vector2(16, 552)
-	ability_panel.size = Vector2(1248, 160)
-	ability_panel.add_theme_constant_override("separation", 16)
-	dungeon_hud.add_child(ability_panel)
-
-	var left := VBoxContainer.new()
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.add_theme_constant_override("separation", 4)
-	ability_panel.add_child(left)
-	left.add_child(_make_title_label("ABILITY", 14, UITheme.GOLD, false))
-	ability_grid = GridContainer.new()
-	ability_grid.columns = 4
-	ability_grid.add_theme_constant_override("h_separation", 8)
-	ability_grid.add_theme_constant_override("v_separation", 8)
-	left.add_child(ability_grid)
-
-	var right := VBoxContainer.new()
-	right.custom_minimum_size = Vector2(320, 0)
-	right.add_theme_constant_override("separation", 2)
-	ability_panel.add_child(right)
-	# Passive list: at S7 five passives join into one long paragraph that
-	# does not fit the 160 px strip even at 14 px — it scrolls inside its
-	# own slim container instead of running past the viewport bottom,
-	# so intent + enemy status below it always stay visible.
-	passive_scroll = ScrollContainer.new()
-	passive_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	passive_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	UITheme.style_scrollbar(passive_scroll.get_v_scroll_bar())
-	right.add_child(passive_scroll)
-	passive_label = _make_label("", 14, UITheme.TEXT_MUTED)
-	passive_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	passive_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	passive_scroll.add_child(passive_label)
-	intent_label = _make_label("", 14, UITheme.GOLD)
-	intent_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(intent_label)
-	targeting_label = _make_label("", 14, UITheme.GOLD)
-	targeting_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	targeting_label.visible = false
-	right.add_child(targeting_label)
-	# Fase 3: enemy status moved here from the side panel (the wounds
-	# block + ITEMS row took its slot). Wraps to 2 lines if needed.
-	enemy_status = _make_label("Enemies: —", 14, UITheme.PARCHMENT)
-	enemy_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(enemy_status)
+	act_row2.add_child(mute_button_dungeon)
 
 
-# Rebuild the ability buttons for the player's current Sequence.
+# Thin vertical bronze divider between the bottom-bar blocks.
+func _make_v_divider() -> ColorRect:
+	var d := ColorRect.new()
+	d.color = UITheme.BRONZE
+	d.custom_minimum_size = Vector2(1, 0)
+	d.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	d.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return d
+
+
+# Rebuild the ability icons for the player's current Sequence.
 # Called by start_game() and when the Sequence changes (autotest).
+# Spirit Vision is slot 0 (the S9 eye) — at S9 it is the only icon, so the
+# bar is never an empty ABILITY header the way the old text strip was.
 func _rebuild_ability_buttons() -> void:
-	for c in ability_grid.get_children():
-		ability_grid.remove_child(c)
+	for c in ability_row.get_children():
+		ability_row.remove_child(c)
 		c.queue_free()
 	ability_buttons.clear()
+	ability_name_labels.clear()
+	ability_cost_labels.clear()
+	_add_ability_icon("spirit_vision")
 	var order := ["paper_dagger", "air_bullet", "damage_transfer", "flaming_jump",
 		"paper_figurine_substitute", "flame_controlling", "illusion"]
 	for id in order:
@@ -4608,13 +4712,89 @@ func _rebuild_ability_buttons() -> void:
 			continue  # the player's Sequence has not reached this ability yet
 		if bool(a.get("passive", false)):
 			continue
-		var b := _make_button("%s · %d SP" % [_ability_short_name(id), int(a["cost_sp"])], 14)
-		b.custom_minimum_size = Vector2(0, 48)
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.pressed.connect(_on_ability_button.bind(id))
-		ability_grid.add_child(b)
-		ability_buttons[id] = b
+		_add_ability_icon(id)
+	_update_portrait()
 	_update_hud()
+
+
+# One ability slot: 44 px pixel icon + short name + SP/cost line below.
+# The icon Button keeps the ability id in ability_buttons (same keys the
+# autotests use); the name is always visible, so the icon reads on a phone
+# without hovering, and the full effect is the tooltip.
+func _add_ability_icon(ability_id: String) -> void:
+	var a: Dictionary = GameData.ABILITIES[ability_id]
+	var slot := VBoxContainer.new()
+	slot.custom_minimum_size = Vector2(64, 0)
+	slot.add_theme_constant_override("separation", 1)
+	ability_row.add_child(slot)
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	# 44 px = the documented minimum touch target; the 32 px icon stays
+	# crisp at this size (NEAREST), and the slot's minimum height stays
+	# inside the 160 px bottom bar (see the bar's margin note above).
+	b.custom_minimum_size = Vector2(44, 44)
+	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	b.expand_icon = true
+	b.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	b.icon = load(_ability_icon_path(ability_id)) as Texture2D
+	b.tooltip_text = "%s — %d SP. %s" % [str(a["name"]), int(a["cost_sp"]), str(a["effect"])]
+	UITheme.apply_icon_button(b)
+	b.add_theme_color_override("icon_normal_color", Color(1, 1, 1))
+	b.add_theme_color_override("icon_hover_color", Color(1, 1, 1))
+	b.add_theme_color_override("icon_pressed_color", Color(1, 1, 1))
+	var dim := UITheme.STONE
+	dim.a = 0.45
+	b.add_theme_color_override("icon_disabled_color", dim)
+	b.pressed.connect(_on_ability_button.bind(ability_id))
+	slot.add_child(b)
+	ability_buttons[ability_id] = b
+	if ability_id == "spirit_vision":
+		spirit_button = b
+	var nm := _make_label(_ability_short_name(ability_id), 11, UITheme.PARCHMENT, true)
+	nm.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	nm.custom_minimum_size = Vector2(64, 26)
+	slot.add_child(nm)
+	ability_name_labels[ability_id] = nm
+	var cost := _make_label("%d SP" % int(a["cost_sp"]), 11, UITheme.GOLD, true)
+	cost.autowrap_mode = TextServer.AUTOWRAP_OFF
+	slot.add_child(cost)
+	ability_cost_labels[ability_id] = cost
+
+
+# Pixel icon per ability (sprites/icons/ability_*.png, drawn for Tugas 3 in
+# the locked Frenk palette — chunky 32x32, NEAREST upscale on the button).
+func _ability_icon_path(ability_id: String) -> String:
+	match ability_id:
+		"spirit_vision":
+			return "res://sprites/icons/ability_spirit_vision.png"
+		"paper_dagger":
+			return "res://sprites/icons/ability_paper_dagger.png"
+		"air_bullet":
+			return "res://sprites/icons/ability_air_bullet.png"
+		"damage_transfer":
+			return "res://sprites/icons/ability_damage_transfer.png"
+		"flaming_jump":
+			return "res://sprites/icons/ability_flaming_jump.png"
+		"paper_figurine_substitute":
+			return "res://sprites/icons/ability_paper_figurine.png"
+		"flame_controlling":
+			return "res://sprites/icons/ability_flame_controlling.png"
+		"illusion":
+			return "res://sprites/icons/ability_illusion.png"
+	return "res://sprites/icons/anchor.png"
+
+
+# Portrait beside the vital bars follows the Sequence (Seer/Clown/Magician).
+func _update_portrait() -> void:
+	if player_portrait == null:
+		return
+	var seq := _player_sequence()
+	var path := "res://sprites/player/seer_idle.png"
+	if seq == 8:
+		path = "res://sprites/player/clown_idle.png"
+	elif seq <= 7:
+		path = "res://sprites/player/magician_idle.png"
+	player_portrait.texture = load(path) as Texture2D
 
 
 # --- Screen: Title ---------------------------------------------------------
@@ -6794,16 +6974,16 @@ func _take_screenshot() -> void:
 		_update_hud()
 		board.queue_redraw()
 	else:
-		if autotest_mode == "screenshot-abilities":
+		if autotest_mode in ["screenshot-abilities", "screenshot-dungeon-hud"]:
 			# Magician S7 dungeon + Madness 35 (Uneasy tier + hallucination)
-			# for visual verification of the Ability panel.
+			# for visual verification of the Ability panel / new HUD.
 			save_state.data["sequence"] = 7
 			save_state.add_item("paper", 3)
 			save_state.add_item("paper_figurine", 1)
 			save_state.data["madness"] = 35
 		save_state.data["active_contract"] = "clear_ruins"
 		start_game()
-		if autotest_mode == "screenshot-abilities":
+		if autotest_mode in ["screenshot-abilities", "screenshot-dungeon-hud"]:
 			var foe = enemies[0]
 			var spot := _find_free_tile_near(1)
 			if spot.x >= 0:
@@ -6811,6 +6991,10 @@ func _take_screenshot() -> void:
 			player["madness"] = 35
 			_update_hud()
 			board.queue_redraw()
+		if autotest_mode == "screenshot-dungeon-hud":
+			# Arm Air Bullet for the shot: targeting hint in the status
+			# line above the icons + gold frame on the armed icon.
+			_on_ability_button("air_bullet")
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await get_tree().create_timer(0.5).timeout
@@ -6833,6 +7017,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-village.png"
 	elif autotest_mode == "screenshot-abilities":
 		path = "/tmp/lotm-shot-abilities.png"
+	elif autotest_mode == "screenshot-dungeon-hud":
+		path = "/tmp/lotm-shot-dungeon-hud.png"
 	elif autotest_mode == "screenshot-brew":
 		path = "/tmp/lotm-shot-brew.png"
 	elif autotest_mode == "screenshot-shop":
@@ -6890,6 +7076,125 @@ func _take_screenshot() -> void:
 	get_tree().quit(0)
 
 
+# --autotest-dungeon-hud (Tugas 3): the Stoneshard-like dungeon HUD.
+# Verifies the new layout through the real UI path: 8 icon slots (Spirit
+# Vision + 7 abilities) with icons, tooltips, short names and SP lines;
+# vital bars with numbers beside them; FOES / LOG / PASSIVES as separate
+# panels that never overlap; real icon clicks arm + cancel targeting and
+# fire Spirit Vision; every HUD block inside the 1280x720 viewport.
+func _autotest_dungeon_hud() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.add_item("paper", 3)
+	save_state.add_item("paper_figurine", 1)
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# --- 1. icon slots: all 8, icon + tooltip + name + cost line ---------
+	var expect := ["spirit_vision", "paper_dagger", "air_bullet", "damage_transfer",
+		"flaming_jump", "paper_figurine_substitute", "flame_controlling", "illusion"]
+	if ability_buttons.size() != expect.size():
+		fails.append("icon slots = %d (expected %d)" % [ability_buttons.size(), expect.size()])
+	for id in expect:
+		if not ability_buttons.has(id):
+			fails.append("missing icon slot: " + id)
+			continue
+		var b: Button = ability_buttons[id]
+		if b.icon == null:
+			fails.append("icon slot %s has no icon texture" % id)
+		if str(b.tooltip_text).is_empty():
+			fails.append("icon slot %s has no tooltip" % id)
+		var nm: Label = ability_name_labels.get(id, null)
+		if nm == null or nm.text != _ability_short_name(id):
+			fails.append("icon slot %s name = '%s' (expected '%s')" % [id, "" if nm == null else nm.text, _ability_short_name(id)])
+		var cost: Label = ability_cost_labels.get(id, null)
+		if cost == null or not str(cost.text).ends_with("SP"):
+			fails.append("icon slot %s cost = '%s' (expected 'N SP')" % [id, "" if cost == null else cost.text])
+		if b.text != "":
+			fails.append("icon slot %s has button text '%s' (icons must stay text-free)" % [id, b.text])
+	# --- 2. vital bars: numbers beside the bars, tier under them ---------
+	if hp_label.text != "30/30":
+		fails.append("hp_label = '%s' (expected '30/30')" % hp_label.text)
+	if sp_label.text != "14/14":
+		fails.append("sp_label = '%s' (expected '14/14')" % sp_label.text)
+	if mad_label.text != "5/100":
+		fails.append("mad_label = '%s' (expected '5/100' — Wraith gaze at start)" % mad_label.text)
+	if hp_bar.value < 99.0 or sp_bar.value < 99.0:
+		fails.append("vital bars not full at start (hp=%.0f sp=%.0f)" % [hp_bar.value, sp_bar.value])
+	if mad_tier_label.text.is_empty():
+		fails.append("mad_tier_label empty")
+	if player_portrait.texture == null:
+		fails.append("player portrait has no texture")
+	# --- 3. panels: separate, never overlapping ---------------------------
+	if foes_panel == null or log_panel == null or passive_panel == null or dungeon_bottom_bar == null:
+		fails.append("a HUD panel is missing (foes/log/passives/bottom)")
+	else:
+		if foes_panel.get_global_rect().intersects(log_panel.get_global_rect()):
+			fails.append("FOES panel overlaps LOG panel")
+		if log_panel.get_global_rect().intersects(passive_panel.get_global_rect()):
+			fails.append("LOG panel overlaps PASSIVES panel")
+		if passive_panel.get_global_rect().intersects(intent_label.get_global_rect()):
+			fails.append("PASSIVES panel overlaps the intent line (the old overlap)")
+		if not foes_panel.get_global_rect().encloses(intent_label.get_global_rect()):
+			fails.append("FOES panel does not contain its own intent line")
+		# Bottom-bar blocks disjoint.
+		if vitals_box.get_global_rect().intersects(abilities_box.get_global_rect()):
+			fails.append("vitals block overlaps the ability block")
+		if abilities_box.get_global_rect().intersects(actions_box.get_global_rect()):
+			fails.append("ability block overlaps the actions block")
+		# Every top-level HUD block inside the 1280x720 viewport.
+		var vp := Rect2(0, 0, 1280, 720)
+		for node in [foes_panel, log_panel, passive_panel, dungeon_bottom_bar, hint_label, dungeon_info]:
+			var r := (node as Control).get_global_rect()
+			if not vp.encloses(r):
+				fails.append("%s outside viewport: %s" % [(node as Control).name, str(r)])
+	# --- 4. enemy info: FOES list + intent --------------------------------
+	if str(enemy_status.text).is_empty() or not str(enemy_status.text).begins_with("Enemies:"):
+		fails.append("enemy_status = '%s'" % str(enemy_status.text))
+	if str(intent_label.text).is_empty():
+		fails.append("intent line empty at S7 (nearest enemy intent should show)")
+	# --- 5. real icon clicks ------------------------------------------------
+	# Air Bullet: arm via the icon, then tap it again to cancel.
+	(ability_buttons["air_bullet"] as Button).emit_signal("pressed")
+	if targeting != "air_bullet":
+		fails.append("Air Bullet icon click did not arm targeting (targeting='%s')" % targeting)
+	if not str(targeting_label.text).begins_with("Air Bullet:"):
+		fails.append("status line did not show the targeting hint ('%s')" % targeting_label.text)
+	(ability_buttons["air_bullet"] as Button).emit_signal("pressed")
+	if targeting != "":
+		fails.append("second Air Bullet icon click did not cancel (targeting='%s')" % targeting)
+	# Spirit Vision: tap the eye icon — buff on, SP -3, cost line ACTIVE.
+	var sp_before := int(player.get("sp", 0))
+	(ability_buttons["spirit_vision"] as Button).emit_signal("pressed")
+	if not spirit_buff:
+		fails.append("Spirit Vision icon click did not activate the buff")
+	if int(player.get("sp", 0)) != sp_before - SPIRIT_COST:
+		fails.append("Spirit Vision icon click: SP %d -> %d (expected -%d)" % [sp_before, int(player.get("sp", 0)), SPIRIT_COST])
+	if str(ability_cost_labels["spirit_vision"].text) != "ACTIVE":
+		fails.append("Spirit Vision cost line = '%s' (expected 'ACTIVE')" % str(ability_cost_labels["spirit_vision"].text))
+	if not str(targeting_label.text).begins_with("◉ Spirit Vision ACTIVE"):
+		fails.append("status line did not show Spirit Vision active ('%s')" % targeting_label.text)
+	# Wait (gold primary) still ends the turn from the actions block.
+	var turn_before := turn
+	wait_button.emit_signal("pressed")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if turn == turn_before and phase == "player":
+		fails.append("Wait did not advance the turn")
+	if fails.is_empty():
+		print("AUTOTEST autotest-dungeon-hud: PASS - 8 icon slots (icon+tooltip+name+cost), vital bars 30/30 14/14 5/100, FOES/LOG/PASSIVES disjoint, icon clicks arm/cancel/fire, all blocks in viewport.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-dungeon-hud: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
 func _run_autotest() -> void:
 	if autotest_mode == "autotest-story":
 		await _autotest_story()
@@ -6913,6 +7218,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-projectiles":
 		await _autotest_projectiles()
+		return
+
+	if autotest_mode == "autotest-dungeon-hud":
+		await _autotest_dungeon_hud()
 		return
 
 	if autotest_mode == "autotest-progression":

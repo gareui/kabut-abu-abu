@@ -198,20 +198,21 @@ static func make_card() -> PanelContainer:
 # Space/V/R are bound to combat actions in _unhandled_input, and a focused
 # button would swallow Space); the focus style exists so any future focus
 # path renders correctly per UI-DESIGN.md §4.
-static func _btn_style(bg: Color, border: Color, border_width: int, pressed: bool = false) -> StyleBoxFlat:
+static func _btn_style(bg: Color, border: Color, border_width: int, pressed: bool = false,
+		margin_h: int = 20, margin_v: int = 8) -> StyleBoxFlat:
 	var s := StyleBoxFlat.new()
 	s.bg_color = bg
 	s.border_color = border
 	s.set_border_width_all(border_width)
 	s.set_corner_radius_all(0)
-	s.content_margin_left = 20
-	s.content_margin_right = 20
+	s.content_margin_left = margin_h
+	s.content_margin_right = margin_h
 	if pressed:
-		s.content_margin_top = 9
-		s.content_margin_bottom = 7
+		s.content_margin_top = margin_v + 1
+		s.content_margin_bottom = margin_v - 1
 	else:
-		s.content_margin_top = 8
-		s.content_margin_bottom = 8
+		s.content_margin_top = margin_v
+		s.content_margin_bottom = margin_v
 	return s
 
 
@@ -225,6 +226,28 @@ static func _focus_style() -> StyleBoxFlat:
 	return s
 
 
+# Icon buttons (dungeon ability hotbar): same states as apply_button, but
+# with 2 px content margins — the normal 20 px side margins are sized for
+# text, and with expand_icon they shrink a 44 px icon to a ~4 px speck
+# (seen in the first dungeon-hud screenshot). The icon is the button's
+# content here, so it gets (almost) the whole button.
+static func apply_icon_button(b: Button, primary: bool = false) -> void:
+	var border: Color = GOLD if primary else BRONZE
+	var font_col: Color = GOLD if primary else PARCHMENT
+	b.add_theme_font_override("font", display_font())
+	b.add_theme_color_override("font_color", font_col)
+	b.add_theme_color_override("font_hover_color", GOLD)
+	b.add_theme_color_override("font_pressed_color", PARCHMENT)
+	var dis_col := STONE
+	dis_col.a = 0.5
+	b.add_theme_color_override("font_disabled_color", dis_col)
+	b.add_theme_color_override("font_focus_color", GOLD)
+	b.add_theme_stylebox_override("normal", _btn_style(PANEL, border, 2, false, 2, 2))
+	b.add_theme_stylebox_override("hover", _btn_style(PANEL_LIGHT, GOLD, 2, false, 2, 2))
+	b.add_theme_stylebox_override("pressed", _btn_style(PANEL_DEEP, border, 2, false, 2, 2))
+	b.add_theme_stylebox_override("disabled", _btn_style(PANEL_DEEP, STONE, 1, false, 2, 2))
+	b.add_theme_stylebox_override("focus", _focus_style())
+	b.focus_mode = Control.FOCUS_NONE
 # primary = the ONE main action per screen (START / Depart / DRINK /
 # TAKE / popup primary): gold border + gold text, same states otherwise.
 static func apply_button(b: Button, primary: bool = false) -> void:

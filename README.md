@@ -497,6 +497,7 @@ yang di-tap, dan gerak > 1 tile = DASH.
 ## Combat feel: per-attack projectiles + animated pixel fire (7 Dec 2026)
 
 - **Combat feel — per-attack projectiles + animated pixel fire (Tugas 2)** — Klein (15:08 WIB): "tambahkan efek proyektil masing masing item dan animasi untuk api pixel ya semuanya sesuaikan gayanya aja." Air Bullet = pale air swirl, Paper Dagger = spinning white paper dagger, Flame Controlling = fireball; melee = steel arc + red trail, enemy slashes coloured per attacker type; Flaming Jump leaves ember bursts at both ends, Illusion a pale shimmer. Flame/torch sprites redrawn as two distinct pixel shapes (tall flame vs short+wide + detached ember) with staggered per-tile flicker + rising embers. Visual only — no damage, cost, range, cooldown, or mechanic changed; no enemy ranged attacks exist (all enemies are melee), and shields/info abilities (Spirit Vision, Divination, Damage Transfer, Paper Figurine) deliberately get no projectile. Verification: check-only 0 error, 30/30 autotests PASS (incl. new `--autotest-projectiles`), 1280×720 Xvfb screenshots read directly (air-bullet / paper-dagger / slash mid-flight, fireball + flame frames A/B). Headless CANNOT prove the feel on Klein's phone — playtest: fire Air Bullet and watch the swirl cross the board; light a fire and watch it flicker; check the slash reads on a small screen.
+- **Dungeon HUD ala Stoneshard (Tugas 3)** — Klein (15:12 WIB): "menu dalam dungeonnya dibuat seperti ui ingame stoneshard biar clean dan ga dikiri doang, skillnya dibuat icon dan bar darah lain lain buat aja mirip ui stoneshard ingame." Riset dulu dari screenshot Stoneshard asli (bar vital + hotbar icon bernomor di bawah, log kiri bawah, quest kiri atas — lihat `../ui-polish/dungeon-hud-refs.md`): bar bawah (16,552, 1248×160) = portrait Seer/Clown/Magician + bar HP (merah darah) / SP (olive) / Madness (violet redup) dengan angka di kanan tiap bar + deret 8 icon ability pixel baru 44 px (`sprites/icons/ability_*.png`, palet Frenk: mata Spirit Vision, belati kertas, swirl udara, panah tukar, api+lompat, boneka kertas, api, ilusi ganda) + Wait (gold) / Flee–Leave / Restart / Mute; kolom kanan (752..1264) = panel Contract + FOES (daftar musuh + intent Danger Intuition+) + LOG + PASSIVES (scroll sendiri) + wounds/items + hint — tidak ada lagi dua blok info berbagi satu kolom sempit. Nama pendek + biaya SP/CD/ACTIVE di bawah tiap icon, tooltip = nama + efek + biaya, icon yang di-arm berbingkai emas, baris status di atas icon menampilkan hint targeting / Spirit Vision aktif. BONUS: overlap lama teks passive vs baris "Danger Intuition+" terperbaiki sebagai efek samping — intent pindah ke panel FOES, passive punya panel sendiri. Tidak ada mekanik, balance, angka, atau alur berubah; semua fungsi HUD lama tetap ada (Spirit Vision, Wait, Flee/Leave, Fullscreen, log, intent, wounds, passive). Verification: check-only 0 error, 31 mode autotest (incl. new `--autotest-dungeon-hud`: 8 slot icon + tooltip + nama + biaya, bar vital 30/30 14/14 5/100, panel FOES/LOG/PASSIVES tidak beririsan, klik icon asli arm/cancel/fire Spirit Vision + Wait majukan giliran), 1280×720 Xvfb screenshots read directly (S9 1 icon, S7 8 icon + Air Bullet armed, dungeon clear + Leave Dungeon). Headless CANNOT prove keterbacaan icon/bar di HP nyata — playtest: tap tiap icon, baca nama + biaya di layar kecil, cek bar vital sekilas saat bertarung.
 
 ## Phase 3 changes
 
@@ -1089,6 +1090,7 @@ $GODOT --headless --path . -- --autotest-suspend
 $GODOT --headless --path . -- --autotest-scroll
 $GODOT --headless --path . -- --autotest-village-board
 $GODOT --headless --path . -- --autotest-projectiles
+$GODOT --headless --path . -- --autotest-dungeon-hud
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-village-walk
@@ -1096,6 +1098,7 @@ $GODOT --headless --path . -- --autotest-projectiles
 #                             xvfb-run $GODOT --path . -- --screenshot-sefirah
 #                             xvfb-run $GODOT --path . -- --screenshot-village-inn
 #                             xvfb-run $GODOT --path . -- --screenshot-abilities
+#                             xvfb-run $GODOT --path . -- --screenshot-dungeon-hud
 #                             xvfb-run $GODOT --path . -- --screenshot-brew
 #                             xvfb-run $GODOT --path . -- --screenshot-shop
 #                             xvfb-run $GODOT --path . -- --screenshot-title

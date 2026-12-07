@@ -84,6 +84,8 @@
 #     lure: placement range 3 (reachable floor only, walls block it),
 #     enemies walk toward + attack the illusion when it is closer than
 #     the player, illusion shatters after 1 hit, lasts 2 turns
+#   godot --headless --path . -- --autotest-fullscreen   -> fullscreen
+#     buttons exist on title + dungeon HUD; toggle twice must not crash
 #   (under Xvfb) -- --screenshot                    -> 1 dungeon frame
 #   (under Xvfb) -- --screenshot-title              -> 1 frame of the title screen
 #   (under Xvfb) -- --screenshot-village            -> 1 frame of Tingen village
@@ -102,6 +104,8 @@
 #     placed as a lure + a Brigand stepped up beside it
 #   (under Xvfb) -- --screenshot-late-game          -> S7 dungeon with the
 #     buffed late-game foes (Magician 24 HP, Guardian 30 HP, Wraith 18 HP)
+#   (under Xvfb) -- --screenshot-fullscreen         -> title screen with
+#     the Fullscreen button (dungeon HUD shot: plain --screenshot)
 # ---------------------------------------------------------------------------
 
 extends Node2D
@@ -235,6 +239,10 @@ var audio: AudioManager
 var title_art: TitleArt
 var mute_button_title: Button
 var mute_button_dungeon: Button
+# Fullscreen toggle (mobile Chrome): one button on the title screen, one
+# in the dungeon HUD header. Labels track the real state.
+var fullscreen_button_title: Button
+var fullscreen_button_dungeon: Button
 var shake_time := 0.0
 var shake_strength := 0.0
 
@@ -329,7 +337,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -362,14 +370,15 @@ func _parse_args() -> void:
 				"autotest-manual-leave", "autotest-move-preview",
 				"autotest-illusion", "autotest-lore",
 				"autotest-wounds", "autotest-sewer", "autotest-sprites",
-				"autotest-audio", "autotest-dialogue",
+				"autotest-audio", "autotest-dialogue", "autotest-fullscreen",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
 				"screenshot-popup", "screenshot-move", "screenshot-illusion",
 				"screenshot-late-game", "screenshot-rogue",
 				"screenshot-wounds", "screenshot-sewer", "screenshot-dialogue",
-				"screenshot-settings", "screenshot-sprites"]:
+				"screenshot-settings", "screenshot-sprites",
+				"screenshot-fullscreen"]:
 			autotest_mode = clean
 
 
@@ -2660,6 +2669,55 @@ func _update_mute_buttons() -> void:
 		mute_button_dungeon.text = txt
 
 
+# --- Fullscreen (mobile Chrome) --------------------------------------------
+# The 1280x720 landscape canvas is tiny on a portrait phone and the export
+# page blocks pinch-zoom, so the game needs its own fullscreen toggle.
+# Web: real browser fullscreen via JavaScriptBridge. The bridge is fetched
+# through Engine.get_singleton (untyped Variant) so this script still
+# parses on non-web builds, where the JavaScriptBridge class does not
+# exist. Non-web: DisplayServer fullscreen. The toggle only ever runs
+# from a button tap — a user gesture, which the browser requires for
+# requestFullscreen. requestFullscreen is async, so the label refreshes
+# after a short delay (that also covers leaving via ESC).
+func _js_bridge():
+	if not OS.has_feature("web"):
+		return null
+	if not Engine.has_singleton("JavaScriptBridge"):
+		return null
+	return Engine.get_singleton("JavaScriptBridge")
+
+
+func _is_browser_fullscreen() -> bool:
+	var js = _js_bridge()
+	if js == null:
+		return DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
+	return bool(js.eval("document.fullscreenElement != null"))
+
+
+func _toggle_fullscreen() -> void:
+	var js = _js_bridge()
+	if js != null:
+		if _is_browser_fullscreen():
+			js.eval("document.exitFullscreen()")
+		else:
+			js.eval("document.documentElement.requestFullscreen()")
+		await get_tree().create_timer(0.4).timeout
+	else:
+		if DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		else:
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+	_update_fullscreen_buttons()
+
+
+func _update_fullscreen_buttons() -> void:
+	var txt := "⛶ Exit Fullscreen" if _is_browser_fullscreen() else "⛶ Fullscreen"
+	if fullscreen_button_title != null:
+		fullscreen_button_title.text = txt
+	if fullscreen_button_dungeon != null:
+		fullscreen_button_dungeon.text = txt
+
+
 # --- Helper teks -----------------------------------------------------------
 func _sequence_name(seq: int) -> String:
 	match seq:
@@ -3269,6 +3327,13 @@ func _build_dungeon_hud() -> void:
 	turn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dungeon_hud.add_child(turn_label)
 
+	# Fullscreen toggle, top-right corner (between the title and Turn).
+	fullscreen_button_dungeon = _make_button("⛶ Fullscreen", 15)
+	fullscreen_button_dungeon.position = Vector2(886, 8)
+	fullscreen_button_dungeon.size = Vector2(170, 32)
+	fullscreen_button_dungeon.pressed.connect(_toggle_fullscreen)
+	dungeon_hud.add_child(fullscreen_button_dungeon)
+
 	# Side panel: 3 stat rows (label over bar), x = 752, width 512.
 	var cols := [
 		["HP", Color(0.75, 0.2, 0.2)],
@@ -3525,9 +3590,22 @@ func _build_title_screen() -> void:
 	continue_button.pressed.connect(_on_continue)
 	v.add_child(continue_button)
 
+	# Mute + Fullscreen share one row, so the title screen still fits the
+	# 720 px viewport without scrolling (it was already exactly at
+	# capacity before the Fullscreen button existed).
+	var sound_row := HBoxContainer.new()
+	sound_row.add_theme_constant_override("separation", 8)
+	v.add_child(sound_row)
 	mute_button_title = _make_big_button("♪ ON")
+	mute_button_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mute_button_title.pressed.connect(_on_toggle_mute)
-	v.add_child(mute_button_title)
+	sound_row.add_child(mute_button_title)
+
+	# Fullscreen (mobile Chrome): the landscape canvas is tiny in portrait.
+	fullscreen_button_title = _make_big_button("⛶ Fullscreen")
+	fullscreen_button_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	fullscreen_button_title.pressed.connect(_toggle_fullscreen)
+	sound_row.add_child(fullscreen_button_title)
 
 	# Fase 3: Settings (volume sliders) on the title screen.
 	var settings_button := _make_big_button("SETTINGS")
@@ -3845,6 +3923,9 @@ func show_screen(sname: String) -> void:
 			save_state.data["sefirah_rest_used"] = false
 			save_state.data["sefirah_anchors_used"] = []
 			_refresh_sefirah()
+	# Fullscreen label may be stale if the player left fullscreen with
+	# ESC — refresh whenever the screen changes.
+	_update_fullscreen_buttons()
 
 
 # --- Title / village actions --------------------------------------------------
@@ -4312,6 +4393,10 @@ func _take_screenshot() -> void:
 	save_state.new_game()
 	if autotest_mode == "screenshot-title":
 		show_screen("title")
+	elif autotest_mode == "screenshot-fullscreen":
+		# Title screen with the Fullscreen button (the dungeon HUD button
+		# is verified by the plain --screenshot dungeon frame).
+		show_screen("title")
 	elif autotest_mode == "screenshot-village":
 		show_screen("village")
 	elif autotest_mode == "screenshot-shop":
@@ -4604,6 +4689,8 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-settings.png"
 	elif autotest_mode == "screenshot-sprites":
 		path = "/tmp/lotm-shot-sprites.png"
+	elif autotest_mode == "screenshot-fullscreen":
+		path = "/tmp/lotm-shot-fullscreen.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -4660,6 +4747,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-dialogue":
 		await _autotest_dialogue()
+		return
+
+	if autotest_mode == "autotest-fullscreen":
+		await _autotest_fullscreen()
 		return
 
 	if autotest_mode == "autotest-shop":
@@ -6890,6 +6981,44 @@ func _autotest_sprites() -> void:
 
 
 # --- --autotest-audio (§4.4) -------------------------------------------------
+func _autotest_fullscreen() -> void:
+	# Fullscreen buttons exist on the title screen and in the dungeon HUD
+	# header; toggling twice (non-web path: DisplayServer) must not crash.
+	# The label cannot be asserted to flip here: on headless the display
+	# server stays windowed, so the state read is always "not fullscreen".
+	var fails: Array[String] = []
+	save_state.new_game()
+	show_screen("title")
+	if fullscreen_button_title == null:
+		fails.append("title button missing")
+	elif not fullscreen_button_title.visible:
+		fails.append("title button hidden")
+	if fullscreen_button_title != null and fullscreen_button_title.text != "⛶ Fullscreen":
+		fails.append("title button label=%s" % fullscreen_button_title.text)
+	_toggle_fullscreen()
+	await get_tree().process_frame
+	_toggle_fullscreen()
+	await get_tree().process_frame
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	if fullscreen_button_dungeon == null:
+		fails.append("dungeon button missing")
+	elif not fullscreen_button_dungeon.is_visible_in_tree():
+		fails.append("dungeon button hidden")
+	if fullscreen_button_dungeon != null and fullscreen_button_dungeon.text != "⛶ Fullscreen":
+		fails.append("dungeon button label=%s" % fullscreen_button_dungeon.text)
+	_toggle_fullscreen()
+	await get_tree().process_frame
+	_toggle_fullscreen()
+	await get_tree().process_frame
+	if fails.is_empty():
+		print("AUTOTEST autotest-fullscreen: PASS - title + dungeon buttons present with '⛶ Fullscreen' label, toggle twice on each screen without crash.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-fullscreen: FAIL - %s" % ", ".join(fails))
+		get_tree().quit(1)
+
+
 func _autotest_audio() -> void:
 	var fails: Array[String] = []
 	var m_base := AudioManager.MUSIC_VOLUME_DB

@@ -3,7 +3,11 @@
 A turn-based grid game in the style of Stoneshard, themed on **Lord of the Mysteries**.
 **Mobile-first: landscape 1280×720, every action via buttons / taps.**
 Base resolution is 1280×720 — best played in landscape; on a portrait
-phone the game letterboxes (stretch aspect "keep").
+phone the game letterboxes (stretch aspect "keep"). On a phone, tap the
+"⛶ Fullscreen" button (title screen, next to the mute toggle, and in the
+top-right corner of the dungeon HUD) — the page blocks pinch-zoom, so
+fullscreen is how the game fills the screen. Tap it again (or press ESC)
+to leave fullscreen.
 Built from the prototype `~/workspace/game-dev/lotm-prototype/` (archive —
 do not modify) into this new project.
 
@@ -55,6 +59,7 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
 | Divination (before departing) | "Divination" button in the village (1x per expedition) — also +20% Seer digestion |
 | Drink potion / advance Sequence | Brew Workshop → "DRINK POTION ..." button (requirements shown in the panel) |
 | Mute / unmute sound | "♪ ON/OFF" toggle on the title screen and in the dungeon HUD |
+| Fullscreen (phone) | "⛶ Fullscreen" button on the title screen (next to the mute toggle) and in the top-right corner of the dungeon HUD — tap again (or ESC) to leave |
 | All village menus | Large buttons (min. height 56 px) |
 
 ## How to advance Sequence (Phase 1 progression flow)

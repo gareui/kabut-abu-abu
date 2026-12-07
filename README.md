@@ -212,9 +212,86 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   victory + ending letters on parchment, settings with iron sliders.
   Mechanics, balance, numbers, content text, viewport, Fullscreen
   button and save/load are unchanged.
-- **Verification** — check-only 0 error, 25/25 autotests PASS,
+- **Verification** — check-only 0 error, 24/24 autotests PASS,
   1280×720 Xvfb screenshots read directly for every screen
   (before/after in `game-dev/ui-polish/baseline/` + `after/`).
+
+## UI simplify + scroll fix (7 Dec 2026, `3fd8a10`)
+
+Klein (from his phone, Chrome landscape fullscreen): "gabisa scroll"
++ UI too much text / cramped. Both fixed in this round.
+
+- **Scroll diagnosis (proven by code + `--autotest-scroll`)** — every
+  screen is a `ScrollContainer` whose content is ~100% Buttons and
+  Labels, both default `MOUSE_FILTER_STOP`: a drag starting on a
+  Button/Label is consumed by that control and the ScrollContainer
+  never sees it, and on a phone there is practically no empty area to
+  start a scroll from. `project.godot` sets only
+  `emulate_touch_from_mouse=true`; `emulate_mouse_from_touch` keeps
+  its Godot 4 default (true). Fix: a screen-level drag handler in
+  `_input` (runs before the GUI) that scrolls the `ScrollContainer`
+  under the finger on `InputEventScreenTouch`/`InputEventScreenDrag`
+  (mouse drags arrive via `emulate_touch_from_mouse`, same path).
+  Tap-vs-drag threshold 24 px: short taps still click; a real drag
+  scrolls and swallows the release (touch + the emulated mouse release
+  — the flag is set when the drag first exceeds the threshold, not at
+  release, because Godot dispatches the emulated mouse release before
+  its touch release). Covers village, contract board, shop, brew,
+  dialogue, settings, story, popup and ending text. Event positions
+  arrive in `_input` already in canvas pixels — the engine maps
+  viewport → canvas with the stretch transform before dispatch (a
+  drag injected at viewport (32, 39) reaches `_input` as canvas
+  (640, 500)), so the handler uses them as-is; the same mapping is
+  why synthetic autotest input must be injected in viewport pixels
+  (see `_stretch_canvas_to_window()`).
+- **Village** — the 9-line stats paragraph is now compact icon chips
+  (coin+gold, heart+HP, SP drop, eye+Madness+tier, Sequence sprite,
+  active contract, digestion, anchors, wounds; acting principle kept
+  as one small muted line). Talk row uses NPC portraits. Buttons
+  shortened (`Brew`, `Inn — Sleep`, `Divination (1×)`).
+- **Contract board → mini quest board** — one dense card per quest
+  (enemy portrait + name + short reward line + status/gate line).
+  Tap a card → popup with the full mission (description, enemies,
+  reward, gate, `TAKE CONTRACT` / `CLOSE`); the popup text scrolls
+  if long. A hint line (`Tap a contract for details · ▼ more below
+  — scroll`) shows while the board overflows and is not at the
+  bottom, so story quest Q2 is never hidden below the fold without
+  a hint. Card children are `MOUSE_FILTER_IGNORE` so the tap reaches
+  the card. Shop price lines shortened; brew drink requirements in
+  4 short lines.
+- **Icons** — new pixel icons in `sprites/icons/` (24×24, palette
+  from `ui_theme.gd`): coin, heart, SP, Madness eye, contract
+  scroll, potion, anchor, wound bandage. Quest cards, Sequence chip
+  and Talk row reuse existing sprites (enemy idle, player idle, NPC
+  portraits). No emoji, no modern/glossy icons.
+- **Popup/ending text layout fix found by screenshot review** — a
+  bare `Label` inside a `ScrollContainer` keeps its minimum width,
+  which with autowrap on is ~0, so the text collapsed into a
+  one-character column (the autotest only checks text content, so it
+  passed while the render was unreadable). Fixed with
+  `SIZE_EXPAND_FILL` on the scroll + label (same pattern the
+  dialogue panel already had), in the popup and the ending panel.
+- **Verification** — check-only 0 error all scripts; 25/25
+  autotests PASS (24 old + new `--autotest-scroll`, which reproduces
+  the bug with the handler off, then proves drag scrolls the board +
+  popup, tap opens the quest popup + TAKE works, and a village drag
+  does not fire buttons). Drag scrolls 1:1 — a 300 px drag moves the
+  board 299 px (verifier probe; the test's raw `MouseMotion`
+  injection was removed — it double-scrolled the board in the test
+  only, a real phone sends touch and the engine emulates the mouse
+  side itself). 1280×720 Xvfb screenshots read directly
+  for every changed screen (before/after in
+  `game-dev/ui-polish/simplify/before/` + `after/`). Village
+  overflows by ~36 px after the chip card (accepted: a small scroll;
+  at rest everything fits). Screens still text-dense by design:
+  brew (recipe text is the content) and dialogue/ending letters.
+- **Honesty: headless CANNOT prove touch scrolling on a real phone.**
+  Proven: code review + synthetic autotest + screenshots (content
+  visibly shifts after a drag). Phone test for Klein: open the game,
+  on the Contract Board drag up/down over the cards — the list must
+  follow the finger and a short tap must still open the quest popup;
+  same drag test on the village screen. If a drag still does nothing
+  on his phone, report exactly which screen and the phone/browser.
 
 ## Phase 3 changes
 

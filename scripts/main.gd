@@ -105,7 +105,9 @@
 #   godot --headless --path . -- --autotest-village-board -> village board:
 #     all 12 objects exist + tappable; tap object -> walk/dash -> arrival
 #     opens its function; retarget cancels the first walk; empty-tile tap
-#     walks without opening anything; anchor talk changes no state
+#     walks without opening anything; anchor talk changes no state;
+#     Tugas 4: all 12 objects frameless (StyleBoxEmpty), no framed panel
+#     inside the board, every object has a name label + selection glow
 #   godot --headless --path . -- --autotest-projectiles -> per-attack FX:
 #     Air Bullet / Paper Dagger / fireball projectiles spawn + resolve,
 #     player + enemy melee slashes spawn per attacker type, Flaming Jump
@@ -424,6 +426,8 @@ const VILLAGE_DASH_PER_TILE := 0.09  # detik per tile, dash multi-tile
 const VILLAGE_ARRIVE_FREEZE := 0.18  # freeze saat tiba (dash saja)
 var village_board: Control
 var village_objects: Dictionary = {}  # id -> Button (objek di papan)
+var village_object_glows: Dictionary = {}  # id -> TextureRect (Tugas 4: kolam cahaya lembut di bawah objek — indikasi hover/target TANPA frame)
+var village_glow_target := ""  # id objek yang terakhir di-tap (glow-nya bertahan sampai objek lain di-tap)
 var village_object_tiles: Dictionary = {}  # id -> Vector2i (tile objek)
 var village_object_stand: Dictionary = {}  # id -> Vector2i (tile pemain berdiri)
 var village_player_token: TextureRect
@@ -5003,12 +5007,21 @@ func _build_village_screen() -> void:
 	v.add_child(village_msg)
 
 
-# --- Village board (Tugas 2) -------------------------------------------------
+# --- Village board (Tugas 2 + Tugas 4) ------------------------------------
 # Papan 8x4: baris 0 bangunan besar (Castle / Divination / Contract Board),
 # baris 1 Inn / Shop / Brew, baris 2 NPC (Mara / Thom / Dunn / Lena / Bram),
-# baris 3 jalan + gerbang Depart. Setiap objek = Button dengan sprite di
-# atas nama (teks Button dipertahankan — _find_button_by_text + autotest
-# scroll mencarinya — tapi digambar transparan, label anak yang terlihat).
+# baris 3 jalan + gerbang Depart. Setiap objek = Button TANPA stylebox
+# (Tugas 4: StyleBoxEmpty di semua state — tidak ada lagi frame/border
+# gaya tombol di POI mana pun; Depart pun tidak lagi berbingkai emas).
+# Yang terlihat hanya sprite + label nama kecil tanpa frame (nameplate
+# mengambang dengan bayangan teks, bukan panel). Objek tetap dikenali
+# lewat: sprite yang lebih besar (icon mengisi tombol, bukan 28 px),
+# label nama, kolam cahaya hangat di latar (village_board_bg.gd), dan
+# glow seleksi lembut (village_object_glows) saat hover / di-tap —
+# sorotan cahaya di bawah objek, bukan frame (game-ui-ux: feedback
+# seleksi harus berbeda dari chrome; game-feel: hover = tier kecil).
+# Teks Button dipertahankan tapi transparan — _find_button_by_text +
+# autotest masih menemukannya; yang terlihat adalah sprite + label anak.
 func _build_village_board(parent: VBoxContainer) -> void:
 	var board_wrap := Control.new()
 	board_wrap.custom_minimum_size = Vector2(VILLAGE_COLS * VILLAGE_TILE.x, VILLAGE_ROWS * VILLAGE_TILE.y)
@@ -5034,13 +5047,35 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		{"id": "bram", "name": "Bram", "tile": Vector2i(7, 2), "span": 1, "icon": "res://sprites/npc/bram.png"},
 		{"id": "depart", "name": "Depart: Dungeon", "tile": Vector2i(6, 3), "span": 2, "icon": "res://sprites/village/gate.png", "primary": true},
 	]
+	# Glow seleksi dibuat dulu (di atas latar, di bawah semua tombol).
+	for d in defs:
+		var gid := str(d["id"])
+		var gtile := d["tile"] as Vector2i
+		var gspan := int(d["span"])
+		var glow := TextureRect.new()
+		glow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		glow.custom_minimum_size = Vector2(gspan * VILLAGE_TILE.x + 24, 60)
+		glow.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		glow.stretch_mode = TextureRect.STRETCH_SCALE
+		glow.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		glow.texture = _village_light_texture()
+		glow.modulate = Color(1, 1, 1, 0.0)  # mati; hover / tap menyalakannya
+		var gcx := (gtile.x + gspan * 0.5) * VILLAGE_TILE.x
+		glow.position = Vector2(gcx - (gspan * VILLAGE_TILE.x + 24) * 0.5,
+			gtile.y * VILLAGE_TILE.y + VILLAGE_TILE.y - 52)
+		board_wrap.add_child(glow)
+		village_object_glows[gid] = glow
 	for d in defs:
 		var oid := str(d["id"])
 		var tile := d["tile"] as Vector2i
 		var span := int(d["span"])
 		var b := _make_button(str(d["name"]), 15)
-		if bool(d.get("primary", false)):
-			UITheme.apply_button(b, true)
+		# Tugas 4: TANPA border/frame di semua state (normal/hover/
+		# pressed/disabled/focus) — tombolnya tembus pandang; Depart
+		# dibedakan lewat label emas + glow, bukan bingkai emas.
+		var _empty := StyleBoxEmpty.new()
+		for _state in ["normal", "hover", "pressed", "disabled", "focus"]:
+			b.add_theme_stylebox_override(_state, _empty)
 		# Teks Button transparan (tetap ada untuk _find_button_by_text);
 		# yang terlihat adalah sprite + label anak di bawah.
 		var invisible := Color(0, 0, 0, 0)
@@ -5053,15 +5088,13 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		b.position = Vector2(tile.x * VILLAGE_TILE.x + 3, tile.y * VILLAGE_TILE.y + 3)
 		b.size = b.custom_minimum_size
 		board_wrap.add_child(b)
-		var col := VBoxContainer.new()
-		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		col.set_anchors_preset(Control.PRESET_FULL_RECT)
-		col.add_theme_constant_override("separation", 0)
-		b.add_child(col)
+		# Sprite mengisi tombol (kecuali 16 px bawah untuk nameplate) —
+		# bangunan 48 px tampil ~38 px (dulu 28 px), NPC 20x28 tampil
+		# ~27x38 px, NEAREST supaya tetap chunky pixel.
 		var icon := TextureRect.new()
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		icon.custom_minimum_size = Vector2(0, 28)
-		icon.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+		icon.offset_bottom = -16
 		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -5073,12 +5106,23 @@ func _build_village_board(parent: VBoxContainer) -> void:
 			tex = load(ipath) as Texture2D
 		if tex != null:
 			icon.texture = tex
-		col.add_child(icon)
-		var lab := _make_label(str(d["name"]), 15, UITheme.PARCHMENT, true)
+		b.add_child(icon)
+		# Nameplate mengambang di bawah sprite: teks + bayangan gelap,
+		# tanpa panel/frame di belakangnya. Depart berlabel emas (satu-
+		# satunya penanda "aksi utama" di papan, ganti bingkai emas).
+		var lab := _make_label(str(d["name"]), 15,
+			UITheme.GOLD if bool(d.get("primary", false)) else UITheme.PARCHMENT, true)
 		lab.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		lab.autowrap_mode = TextServer.AUTOWRAP_OFF
-		col.add_child(lab)
+		lab.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		lab.offset_top = -17
+		lab.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
+		lab.add_theme_constant_override("shadow_offset_x", 1)
+		lab.add_theme_constant_override("shadow_offset_y", 1)
+		b.add_child(lab)
 		b.pressed.connect(_village_on_object_tapped.bind(oid))
+		b.mouse_entered.connect(_village_on_object_hover.bind(oid, true))
+		b.mouse_exited.connect(_village_on_object_hover.bind(oid, false))
 		village_objects[oid] = b
 		village_object_tiles[oid] = tile
 		# Tile depan objek = tempat pemain berdiri (baris di bawah objek;
@@ -5109,6 +5153,30 @@ func _build_village_board(parent: VBoxContainer) -> void:
 	village_player_token.texture = _village_player_sprite(false)
 	board_wrap.add_child(village_player_token)
 	_village_snap_token()
+
+
+# Tugas 4 — indikasi seleksi TANPA frame: kolam cahaya lembut di bawah
+# objek. Hover = redup (0.5), objek yang sedang dituju = terang (0.85)
+# dan bertahan sampai objek lain di-tap (village_glow_target). Di layar
+# sentuh tidak ada hover — tap langsung menyalakan glow target.
+func _village_on_object_hover(oid: String, hovering: bool) -> void:
+	var g := village_object_glows.get(oid) as TextureRect
+	if g == null:
+		return
+	if hovering:
+		g.modulate = Color(1, 1, 1, 0.5)
+	elif oid == village_glow_target:
+		g.modulate = Color(1, 1, 1, 0.85)
+	else:
+		g.modulate = Color(1, 1, 1, 0.0)
+
+
+func _village_set_target_glow(oid: String) -> void:
+	village_glow_target = oid
+	for k in village_object_glows.keys():
+		var g := village_object_glows[k] as TextureRect
+		if g != null:
+			g.modulate = Color(1, 1, 1, 0.85 if str(k) == oid else 0.0)
 
 
 func _village_player_sprite(walking: bool) -> Texture2D:
@@ -5191,6 +5259,8 @@ func _village_start_walk_to_tile(tile: Vector2i) -> void:
 func _village_begin_walk(dest_tile: Vector2i, oid: String) -> void:
 	if village_player_token == null:
 		return
+	if oid != "":
+		_village_set_target_glow(oid)
 	_village_clear_ghosts()
 	village_walk_freeze = 0.0
 	# Posisi sekarang (pusat token) sebagai awal — retarget mulus.
@@ -10116,10 +10186,13 @@ func _autotest_scroll() -> void:
 		get_tree().quit(1)
 
 
-# --- --autotest-village-board (Tugas 2) -------------------------------------
+# --- --autotest-village-board (Tugas 2 + Tugas 4) -------------------------
 # Tap objek -> karakter berjalan/dash -> interaksi terbuka saat tiba.
 # Semua tap di sini memakai jalur tap asli (_scroll_test_tap, seperti jari),
 # bukan pemanggilan fungsi langsung — yang diuji adalah papan itu sendiri.
+# Tugas 4 menambah seksi (11): papan environment tanpa border — semua
+# objek ber-StyleBoxEmpty, tanpa panel ber-frame di dalam papan, tiap
+# objek punya label nama + glow seleksi.
 func _village_board_tap_object(oid: String) -> void:
 	var b := village_objects[oid] as Button
 	_scroll_test_tap(b.get_global_rect().get_center())
@@ -10280,8 +10353,34 @@ func _autotest_village_board() -> void:
 		fails.append("(10) worst dash %.2fs >= 1s" % worst_dash)
 	if VILLAGE_WALK_PER_TILE >= 1.0:
 		fails.append("(10) 1-tile walk %.2fs >= 1s" % VILLAGE_WALK_PER_TILE)
+	# (11) Tugas 4 — environment, TANPA border: semua objek papan tidak
+	# punya frame tombol (StyleBoxEmpty di semua state), tidak ada panel
+	# ber-frame di dalam papan sama sekali (label nama mengambang tanpa
+	# panel), dan tiap objek punya glow seleksi lembut.
+	var bg := village_board.get_child(0)
+	if not (bg is VillageBoardBg):
+		fails.append("(11) village board background is not VillageBoardBg")
+	for _ch in village_board.get_children():
+		if _ch is PanelContainer:
+			fails.append("(11) framed PanelContainer inside the village board (%s)" % _ch.get_class())
+	for oid in want:
+		var b := village_objects[oid] as Button
+		for state in ["normal", "hover", "pressed", "disabled", "focus"]:
+			var sb := b.get_theme_stylebox(state)
+			if not (sb is StyleBoxEmpty):
+				fails.append("(11) object %s has a %s stylebox (%s), expected none" % [oid, state, sb.get_class()])
+		if not village_object_glows.has(oid):
+			fails.append("(11) object %s has no selection glow" % oid)
+		var lab_found := false
+		for _c in b.get_children():
+			if _c is Label:
+				lab_found = true
+				if _c.get_parent() != b:
+					fails.append("(11) object %s label is not a direct frameless child" % oid)
+		if not lab_found:
+			fails.append("(11) object %s has no name label" % oid)
 	if fails.is_empty():
-		print("AUTOTEST autotest-village-board: PASS - 12 board objects tappable; Shop 1-tile walk (no dash) opened shop; Contract Board 3-tile dash left a gold trail and opened contracts; Inn sleep restored HP; Mara dialogue opened; Lena anchor talk changed no state; retarget Divination->Brew cancelled the first walk (1 arrival, no leak); empty-tile walk opened nothing; Depart/Divination without a contract warned; worst dash %.2fs < 1s." % worst_dash)
+		print("AUTOTEST autotest-village-board: PASS - 12 board objects tappable; Shop 1-tile walk (no dash) opened shop; Contract Board 3-tile dash left a gold trail and opened contracts; Inn sleep restored HP; Mara dialogue opened; Lena anchor talk changed no state; retarget Divination->Brew cancelled the first walk (1 arrival, no leak); empty-tile walk opened nothing; Depart/Divination without a contract warned; worst dash %.2fs < 1s; Tugas 4: all 12 objects frameless (StyleBoxEmpty in every state), no framed panel inside the board, every object has a name label + selection glow." % worst_dash)
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-village-board: FAIL - " + "; ".join(fails))

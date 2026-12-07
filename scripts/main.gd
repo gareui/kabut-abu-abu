@@ -110,6 +110,10 @@
 
 extends Node2D
 
+# UI polish round (7 Des 2026): central theme — palette, fonts, reusable
+# panel / button / bar / divider styles. See scripts/ui_theme.gd.
+const UITheme = preload("res://scripts/ui_theme.gd")
+
 # --- Board constants (landscape 1280x720) ---------------------------------
 # Board: 12x8 tiles of 60 px = 720x480 at (16, 64), ends (736, 544).
 # Side panel right: x 752..1264. Ability strip bottom: y 552..712 (160 tall,
@@ -217,6 +221,7 @@ var dialogue_panel: PanelContainer
 var dialogue_name: Label
 var dialogue_text: Label
 var dialogue_portrait: TextureRect
+var dialogue_portrait_frame: PanelContainer  # bronze frame; hidden with the portrait
 var dialogue_fallback: Label
 var dialogue_next: Button
 var settings_panel: PanelContainer
@@ -275,6 +280,7 @@ var ability_panel: HBoxContainer
 var ability_grid: GridContainer
 var ability_buttons: Dictionary = {}  # ability_id -> Button
 var passive_label: Label
+var passive_scroll: ScrollContainer  # passive list scrolls (S7 list is long)
 var intent_label: Label
 var targeting_label: Label
 var end_panel: PanelContainer
@@ -3230,7 +3236,7 @@ func _fx_hit(tile: Vector2i, dmg: int) -> void:
 func _fx_miss(tile: Vector2i) -> void:
 	if board == null:
 		return
-	board.spawn_popup(tile, "MISS", Color(0.75, 0.75, 0.8))
+	board.spawn_popup(tile, "MISS", UITheme.TEXT_MUTED)
 
 
 func _fx_kill(tile: Vector2i) -> void:
@@ -3397,10 +3403,10 @@ func _update_hud() -> void:
 		if move_preview_on:
 			hint_label.text = "Move preview: tap a highlighted tile (up to %d tile%s)." % [
 				maxi(moves_left, 1), "s" if moves_left > 1 else ""]
-			hint_label.add_theme_color_override("font_color", Color(0.55, 0.95, 0.6))
+			hint_label.add_theme_color_override("font_color", UITheme.GOLD)
 		else:
 			hint_label.text = "Tap an adjacent tile to move, tap an enemy to attack."
-			hint_label.add_theme_color_override("font_color", Color(0.72, 0.72, 0.8))
+			hint_label.add_theme_color_override("font_color", UITheme.TEXT_MUTED)
 	if _has_body_control():
 		turn_label.text = "Turn %d · moves x%d" % [turn, moves_left]
 	else:
@@ -3416,13 +3422,10 @@ func _update_hud() -> void:
 			for e in enemies:
 				parts.append("%s HP %d/%d" % [_short_enemy_name(str(e["name"])), maxi(int(e["hp"]), 0), int(e["max_hp"])])
 			enemy_status.text = "Enemies: " + "  ·  ".join(parts)
-		# Narrow column (320 px): shrink the font (down to 12) if the
-		# line would wrap past 2 lines.
-		var es_font := enemy_status.get_theme_font("font")
-		var es_size := 13
-		while es_size > 11 and es_font.get_string_size(enemy_status.text, HORIZONTAL_ALIGNMENT_LEFT, -1, es_size).x > 620.0:
-			es_size -= 1
-		enemy_status.add_theme_font_size_override("font_size", es_size)
+		# Narrow column (320 px): the line wraps to 2 lines if needed.
+		# Font stays 14 px — the UI minimum (UI-DESIGN.md §2); the old
+		# shrink-to-11 loop is gone.
+		enemy_status.add_theme_font_size_override("font_size", 14)
 	# Fase 3: wounds block + ITEMS row.
 	if wound_label != null:
 		wound_label.text = _wound_block_text()
@@ -3572,10 +3575,10 @@ func _update_passive_labels() -> void:
 		# Landscape: the strip is only 160 px tall — hide the long passive
 		# list while a target is being picked so the intent + targeting
 		# hint (the lines that matter right now) always fit.
-		passive_label.visible = false
+		passive_scroll.visible = false
 	else:
 		targeting_label.visible = false
-		passive_label.visible = true
+		passive_scroll.visible = true
 
 
 func _make_bar(fill_color: Color) -> ProgressBar:
@@ -3585,14 +3588,7 @@ func _make_bar(fill_color: Color) -> ProgressBar:
 	b.value = 100
 	b.show_percentage = false
 	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = Color(0.08, 0.08, 0.12)
-	bg.set_corner_radius_all(4)
-	var fg := StyleBoxFlat.new()
-	fg.bg_color = fill_color
-	fg.set_corner_radius_all(4)
-	b.add_theme_stylebox_override("background", bg)
-	b.add_theme_stylebox_override("fill", fg)
+	UITheme.style_bar(b, fill_color)
 	return b
 
 
@@ -3600,8 +3596,9 @@ func _make_stat_label(text: String) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	l.add_theme_font_override("font", UITheme.body_font_bold())
 	l.add_theme_font_size_override("font_size", 15)
-	l.add_theme_color_override("font_color", Color(0.82, 0.82, 0.88))
+	l.add_theme_color_override("font_color", UITheme.PARCHMENT)
 	return l
 
 
@@ -3609,20 +3606,48 @@ func _make_button(text: String, font_size: int = 16) -> Button:
 	var b := Button.new()
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
+	# Minimum 44 px touch target (UI-DESIGN.md §4); call sites that need
+	# a taller button override custom_minimum_size afterwards.
+	b.custom_minimum_size = Vector2(0, UITheme.BUTTON_MIN_HEIGHT)
+	UITheme.apply_button(b)
 	b.add_theme_font_size_override("font_size", font_size)
 	return b
 
 
 func _make_big_button(text: String) -> Button:
 	var b := _make_button(text, 18)
-	b.custom_minimum_size = Vector2(0, 56)
+	b.custom_minimum_size = Vector2(0, 48)
+	return b
+
+
+# The ONE main action per screen (START / Depart / DRINK / TAKE / popup
+# primary): gold border + gold text (UI-DESIGN.md §4).
+func _make_primary_button(text: String) -> Button:
+	var b := _make_big_button(text)
+	UITheme.apply_button(b, true)
 	return b
 
 
 func _make_label(text: String, size: int = 14,
-		col: Color = Color(0.82, 0.82, 0.88), center: bool = false) -> Label:
+		col: Color = UITheme.PARCHMENT, center: bool = false) -> Label:
 	var l := Label.new()
 	l.text = text
+	# Headings (18+) read in Spectral SemiBold, body in Regular.
+	l.add_theme_font_override("font", UITheme.body_font_bold() if size >= 18 else UITheme.body_font())
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	if center:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+
+# Screen / panel titles: Cinzel bold, parchment or gold (UI-DESIGN.md §2).
+func _make_title_label(text: String, size: int = 32,
+		col: Color = UITheme.PARCHMENT, center: bool = true) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_override("font", UITheme.display_font_bold())
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", col)
 	if center:
@@ -3632,40 +3657,17 @@ func _make_label(text: String, size: int = 14,
 
 
 func _panel_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.04, 0.04, 0.07, 1.0)
-	# Landscape: keep the content column centered at ~752 px wide
-	# ((1280 - 752) / 2 = 264 px side margins) so lines stay readable
-	# and buttons never stretch to 1200 px.
-	style.content_margin_left = 264
-	style.content_margin_right = 264
-	style.content_margin_top = 24
-	style.content_margin_bottom = 24
-	return style
+	# Full-screen panel — centered content column, see UITheme.screen_style().
+	return UITheme.screen_style()
 
 
 # Phase 2: title panel only — semi-transparent so the TitleArt behind it shows.
 func _title_panel_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.04, 0.04, 0.07, 0.82)
-	style.content_margin_left = 264
-	style.content_margin_right = 264
-	style.content_margin_top = 12
-	style.content_margin_bottom = 12
-	return style
+	return UITheme.title_panel_style()
 
 
 func _popup_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.07, 0.07, 0.11, 0.97)
-	style.border_color = Color(0.5, 0.5, 0.6)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(8)
-	style.content_margin_left = 24
-	style.content_margin_right = 24
-	style.content_margin_top = 20
-	style.content_margin_bottom = 20
-	return style
+	return UITheme.panel_style()
 
 
 # A new screen: a full-screen PanelContainer + a vertical ScrollContainer +
@@ -3679,6 +3681,7 @@ func _new_screen(sname: String) -> VBoxContainer:
 	var scroll := ScrollContainer.new()
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(scroll.get_v_scroll_bar())
 	p.add_child(scroll)
 	var v := VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3717,16 +3720,17 @@ func _build_ending_panel() -> void:
 	hud.add_child(ending_center)
 	ending_panel = PanelContainer.new()
 	ending_panel.custom_minimum_size = Vector2(640, 0)
-	ending_panel.add_theme_stylebox_override("panel", _popup_style())
+	# Ending letter on parchment (UI-DESIGN.md §6: story / endings).
+	ending_panel.add_theme_stylebox_override("panel", UITheme.parchment_style())
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	ending_panel.add_child(vbox)
 
-	ending_title = _make_label("", 30, Color(0.9, 0.9, 0.95), true)
+	ending_title = _make_title_label("", 30, UITheme.GOLD_DEEP, true)
 	vbox.add_child(ending_title)
-	ending_text = _make_label("", 15, Color(0.82, 0.82, 0.88), true)
+	ending_text = _make_label("", 16, UITheme.INK, true)
 	vbox.add_child(ending_text)
-	ending_keep_button = _make_big_button("Keep Playing")
+	ending_keep_button = _make_primary_button("Keep Playing")
 	ending_keep_button.pressed.connect(_on_ending_keep)
 	vbox.add_child(ending_keep_button)
 	ending_new_button = _make_big_button("New Run")
@@ -3749,7 +3753,7 @@ func _build_settings_panel() -> void:
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	settings_panel.add_child(vbox)
-	vbox.add_child(_make_label("SETTINGS", 28, Color(0.9, 0.9, 0.95), true))
+	vbox.add_child(_make_title_label("SETTINGS", 28, UITheme.PARCHMENT, true))
 	settings_music_label = _make_label("Music volume: 100%", 16)
 	vbox.add_child(settings_music_label)
 	settings_music_slider = HSlider.new()
@@ -3758,6 +3762,7 @@ func _build_settings_panel() -> void:
 	settings_music_slider.step = 1
 	settings_music_slider.value = 100
 	settings_music_slider.custom_minimum_size = Vector2(0, 28)
+	UITheme.style_slider(settings_music_slider)
 	settings_music_slider.value_changed.connect(_on_settings_music_changed)
 	vbox.add_child(settings_music_slider)
 	settings_sfx_label = _make_label("SFX volume: 100%", 16)
@@ -3768,6 +3773,7 @@ func _build_settings_panel() -> void:
 	settings_sfx_slider.step = 1
 	settings_sfx_slider.value = 100
 	settings_sfx_slider.custom_minimum_size = Vector2(0, 28)
+	UITheme.style_slider(settings_sfx_slider)
 	settings_sfx_slider.value_changed.connect(_on_settings_sfx_changed)
 	vbox.add_child(settings_sfx_slider)
 	settings_mute_button = _make_big_button("♪ ON")
@@ -3776,7 +3782,7 @@ func _build_settings_panel() -> void:
 	var test_button := _make_big_button("TEST SOUND")
 	test_button.pressed.connect(_on_settings_test_sound)
 	vbox.add_child(test_button)
-	var close_button := _make_big_button("CLOSE")
+	var close_button := _make_primary_button("CLOSE")
 	close_button.pressed.connect(_on_settings_close)
 	vbox.add_child(close_button)
 	settings_panel.visible = false
@@ -3840,32 +3846,39 @@ func _build_dialogue_panel() -> void:
 	hud.add_child(center)
 	dialogue_panel = PanelContainer.new()
 	dialogue_panel.custom_minimum_size = Vector2(560, 0)
-	dialogue_panel.add_theme_stylebox_override("panel", _popup_style())
+	# Dialogue letter on parchment (UI-DESIGN.md §6); name in deep gold,
+	# body in ink — the raw gold fails contrast on parchment.
+	dialogue_panel.add_theme_stylebox_override("panel", UITheme.parchment_style())
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	dialogue_panel.add_child(vbox)
-	dialogue_name = _make_label("", 24, Color(0.9, 0.9, 0.95), true)
+	dialogue_name = _make_title_label("", 24, UITheme.GOLD_DEEP, true)
 	vbox.add_child(dialogue_name)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 16)
 	vbox.add_child(row)
+	# Portrait in a thin bronze frame.
+	var portrait_frame := PanelContainer.new()
+	portrait_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
+	dialogue_portrait_frame = portrait_frame
+	row.add_child(portrait_frame)
 	dialogue_portrait = TextureRect.new()
 	dialogue_portrait.custom_minimum_size = Vector2(60, 84)
 	dialogue_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	row.add_child(dialogue_portrait)
-	dialogue_fallback = _make_label("?", 40, Color(0.9, 0.9, 0.95), true)
+	portrait_frame.add_child(dialogue_portrait)
+	dialogue_fallback = _make_label("?", 40, UITheme.INK, true)
 	dialogue_fallback.custom_minimum_size = Vector2(60, 84)
 	row.add_child(dialogue_fallback)
-	dialogue_text = _make_label("", 16, Color(0.82, 0.82, 0.88))
+	dialogue_text = _make_label("", 16, UITheme.INK)
 	dialogue_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dialogue_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	row.add_child(dialogue_text)
 	var btn_row := HBoxContainer.new()
 	btn_row.add_theme_constant_override("separation", 8)
 	vbox.add_child(btn_row)
-	dialogue_next = _make_big_button("NEXT")
+	dialogue_next = _make_primary_button("NEXT")
 	dialogue_next.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	dialogue_next.pressed.connect(_on_dialogue_next)
 	btn_row.add_child(dialogue_next)
@@ -3919,9 +3932,11 @@ func _update_dialogue_panel() -> void:
 	if tex != null:
 		dialogue_portrait.texture = tex
 		dialogue_portrait.visible = true
+		dialogue_portrait_frame.visible = true
 		dialogue_fallback.visible = false
 	else:
 		dialogue_portrait.visible = false
+		dialogue_portrait_frame.visible = false
 		dialogue_fallback.visible = true
 		var initial := "?"
 		if GameDialogue.DIALOGUE.has(dialogue_npc):
@@ -3958,13 +3973,19 @@ func _build_dungeon_hud() -> void:
 	dungeon_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(dungeon_hud)
 
-	dungeon_title = _make_label("GRAY FOG", 22, Color(0.88, 0.88, 0.94))
+	dungeon_title = _make_title_label("GRAY FOG", 22, UITheme.PARCHMENT, false)
 	dungeon_title.position = Vector2(16, 10)
 	dungeon_title.size = Vector2(700, 32)
 	dungeon_title.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(dungeon_title)
 
-	turn_label = _make_label("Turn 1", 16, Color(0.82, 0.82, 0.88))
+	# Bronze divider under the header, framing the board's top edge.
+	var header_div := UITheme.make_divider()
+	header_div.position = Vector2(16, 56)
+	header_div.size = Vector2(720, 16)
+	dungeon_hud.add_child(header_div)
+
+	turn_label = _make_label("Turn 1", 16, UITheme.PARCHMENT)
 	turn_label.position = Vector2(1064, 12)
 	turn_label.size = Vector2(200, 28)
 	turn_label.autowrap_mode = TextServer.AUTOWRAP_OFF
@@ -3973,16 +3994,16 @@ func _build_dungeon_hud() -> void:
 
 	# Fullscreen toggle, top-right corner (between the title and Turn).
 	fullscreen_button_dungeon = _make_button("⛶ Fullscreen", 15)
-	fullscreen_button_dungeon.position = Vector2(886, 8)
-	fullscreen_button_dungeon.size = Vector2(170, 32)
+	fullscreen_button_dungeon.position = Vector2(886, 4)
+	fullscreen_button_dungeon.size = Vector2(170, 44)
 	fullscreen_button_dungeon.pressed.connect(_toggle_fullscreen)
 	dungeon_hud.add_child(fullscreen_button_dungeon)
 
 	# Side panel: 3 stat rows (label over bar), x = 752, width 512.
 	var cols := [
-		["HP", Color(0.75, 0.2, 0.2)],
-		["Spirituality", Color(0.25, 0.45, 0.85)],
-		["Madness", Color(0.6, 0.3, 0.75)],
+		["HP", UITheme.BLOOD],
+		["Spirituality", UITheme.OLIVE],
+		["Madness", UITheme.MADNESS],
 	]
 	var bars: Array[ProgressBar] = []
 	var y := 64.0
@@ -4016,88 +4037,92 @@ func _build_dungeon_hud() -> void:
 	mad_bar = bars[2]
 
 	# Madness tier below the Madness bar.
-	mad_tier_label = _make_label("", 14, Color(0.82, 0.68, 0.96))
+	mad_tier_label = _make_label("", 14, UITheme.TEXT_MUTED)
 	mad_tier_label.position = Vector2(752, 166)
 	mad_tier_label.size = Vector2(512, 20)
 	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(mad_tier_label)
 
 	buff_label = _make_label("◉ Spirit Vision ACTIVE — next attack +3 damage",
-		15, Color(0.95, 0.8, 0.3))
+		15, UITheme.GOLD)
 	buff_label.position = Vector2(752, 188)
 	buff_label.size = Vector2(512, 22)
 	buff_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	buff_label.visible = false
 	dungeon_hud.add_child(buff_label)
 
-	dungeon_info = _make_label("", 16, Color(0.82, 0.82, 0.88))
+	dungeon_info = _make_label("", 16, UITheme.PARCHMENT)
 	dungeon_info.position = Vector2(752, 214)
 	dungeon_info.size = Vector2(512, 40)
 	dungeon_hud.add_child(dungeon_info)
 
 	hint_label = _make_label("Tap an adjacent tile to move, tap an enemy to attack.",
-		15, Color(0.72, 0.72, 0.8))
+		15, UITheme.TEXT_MUTED)
 	hint_label.position = Vector2(752, 258)
 	hint_label.size = Vector2(512, 20)
 	hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	dungeon_hud.add_child(hint_label)
 
-	# Log: 84 px tall — at 15 px the line height is ~23 px, so 3 log lines
+	# Log: 80 px tall — at 15 px the line height is ~23 px, so 3 log lines
 	# fit (the wound block below needed the space; _log trims to 3 wrapped
 	# lines, clipped by clip_contents).
-	log_label = _make_label("", 15, Color(0.72, 0.72, 0.8))
+	log_label = _make_label("", 15, UITheme.TEXT_MUTED)
 	log_label.position = Vector2(752, 282)
-	log_label.size = Vector2(512, 84)
+	log_label.size = Vector2(512, 80)
 	log_label.clip_contents = true  # never draw over the action row below
 	dungeon_hud.add_child(log_label)
 
 	# Fase 3: WOUNDS block (2 compact lines) + ITEMS row (Bandage/Sedative).
-	wound_label = _make_label("", 14, Color(0.9, 0.75, 0.75))
-	wound_label.position = Vector2(752, 370)
+	wound_label = _make_label("", 14, UITheme.BLOOD_TEXT)
+	wound_label.position = Vector2(752, 366)
 	wound_label.size = Vector2(512, 40)
 	wound_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	wound_label.clip_text = true
 	dungeon_hud.add_child(wound_label)
 
 	var items_row := HBoxContainer.new()
-	items_row.position = Vector2(752, 414)
-	items_row.size = Vector2(512, 36)
+	items_row.position = Vector2(752, 410)
+	items_row.size = Vector2(512, 44)
 	items_row.add_theme_constant_override("separation", 8)
 	dungeon_hud.add_child(items_row)
 	bandage_button = _make_button("Use Bandage (0)", 14)
-	bandage_button.custom_minimum_size = Vector2(0, 36)
+	bandage_button.custom_minimum_size = Vector2(0, 44)
 	bandage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bandage_button.pressed.connect(_use_bandage)
 	items_row.add_child(bandage_button)
 	sedative_button = _make_button("Use Sedative (0)", 14)
-	sedative_button.custom_minimum_size = Vector2(0, 36)
+	sedative_button.custom_minimum_size = Vector2(0, 44)
 	sedative_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sedative_button.pressed.connect(_use_sedative)
 	items_row.add_child(sedative_button)
 
-	# Action buttons (GridContainer 3 cols x 2 rows, 42 px tall).
+	# Action buttons (GridContainer 3 cols x 2 rows, 44 px tall — the
+	# minimum touch target — so the grid is 96 px tall and ends at 550,
+	# just above the ability strip at 552).
 	var grid := GridContainer.new()
 	grid.columns = 3
-	grid.position = Vector2(752, 458)
-	grid.size = Vector2(512, 92)
+	grid.position = Vector2(752, 454)
+	grid.size = Vector2(512, 96)
 	grid.add_theme_constant_override("h_separation", 8)
 	grid.add_theme_constant_override("v_separation", 8)
 	dungeon_hud.add_child(grid)
 
 	spirit_button = _make_button("Spirit Vision")
-	spirit_button.custom_minimum_size = Vector2(0, 42)
+	spirit_button.custom_minimum_size = Vector2(0, 44)
 	spirit_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spirit_button.pressed.connect(_use_spirit_vision)
 	grid.add_child(spirit_button)
 
+	# Wait ends the turn — the dungeon's main action (gold primary).
 	wait_button = _make_button("Wait")
-	wait_button.custom_minimum_size = Vector2(0, 42)
+	wait_button.custom_minimum_size = Vector2(0, 44)
 	wait_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.apply_button(wait_button, true)
 	wait_button.pressed.connect(_player_wait)
 	grid.add_child(wait_button)
 
 	flee_button = _make_button("Flee")
-	flee_button.custom_minimum_size = Vector2(0, 42)
+	flee_button.custom_minimum_size = Vector2(0, 44)
 	flee_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	flee_button.pressed.connect(_flee_dungeon)
 	grid.add_child(flee_button)
@@ -4105,20 +4130,20 @@ func _build_dungeon_hud() -> void:
 	# Shown only once the dungeon is cleared (replaces Flee in the grid —
 	# same visible count, so the layout does not shift).
 	leave_button = _make_button("Leave Dungeon")
-	leave_button.custom_minimum_size = Vector2(0, 42)
+	leave_button.custom_minimum_size = Vector2(0, 44)
 	leave_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	leave_button.pressed.connect(_leave_dungeon)
 	leave_button.visible = false
 	grid.add_child(leave_button)
 
 	var restart_button := _make_button("Restart")
-	restart_button.custom_minimum_size = Vector2(0, 42)
+	restart_button.custom_minimum_size = Vector2(0, 44)
 	restart_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	restart_button.pressed.connect(start_game)
 	grid.add_child(restart_button)
 
 	mute_button_dungeon = _make_button("♪ ON")
-	mute_button_dungeon.custom_minimum_size = Vector2(0, 42)
+	mute_button_dungeon.custom_minimum_size = Vector2(0, 44)
 	mute_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mute_button_dungeon.pressed.connect(_on_toggle_mute)
 	grid.add_child(mute_button_dungeon)
@@ -4140,7 +4165,7 @@ func _build_dungeon_hud() -> void:
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_theme_constant_override("separation", 4)
 	ability_panel.add_child(left)
-	left.add_child(_make_label("ABILITY", 14, Color(0.68, 0.68, 0.76)))
+	left.add_child(_make_title_label("ABILITY", 14, UITheme.GOLD, false))
 	ability_grid = GridContainer.new()
 	ability_grid.columns = 4
 	ability_grid.add_theme_constant_override("h_separation", 8)
@@ -4151,19 +4176,29 @@ func _build_dungeon_hud() -> void:
 	right.custom_minimum_size = Vector2(320, 0)
 	right.add_theme_constant_override("separation", 2)
 	ability_panel.add_child(right)
-	passive_label = _make_label("", 13, Color(0.76, 0.76, 0.84))
+	# Passive list: at S7 five passives join into one long paragraph that
+	# does not fit the 160 px strip even at 14 px — it scrolls inside its
+	# own slim container instead of running past the viewport bottom,
+	# so intent + enemy status below it always stay visible.
+	passive_scroll = ScrollContainer.new()
+	passive_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	passive_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	UITheme.style_scrollbar(passive_scroll.get_v_scroll_bar())
+	right.add_child(passive_scroll)
+	passive_label = _make_label("", 14, UITheme.TEXT_MUTED)
 	passive_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	right.add_child(passive_label)
-	intent_label = _make_label("", 13, Color(0.95, 0.8, 0.3))
+	passive_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	passive_scroll.add_child(passive_label)
+	intent_label = _make_label("", 14, UITheme.GOLD)
 	intent_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(intent_label)
-	targeting_label = _make_label("", 13, Color(0.95, 0.8, 0.3))
+	targeting_label = _make_label("", 14, UITheme.GOLD)
 	targeting_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	targeting_label.visible = false
 	right.add_child(targeting_label)
 	# Fase 3: enemy status moved here from the side panel (the wounds
 	# block + ITEMS row took its slot). Wraps to 2 lines if needed.
-	enemy_status = _make_label("Enemies: —", 13, Color(0.82, 0.82, 0.88))
+	enemy_status = _make_label("Enemies: —", 14, UITheme.PARCHMENT)
 	enemy_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	right.add_child(enemy_status)
 
@@ -4203,16 +4238,17 @@ func _build_title_screen() -> void:
 	# Tighter spacing so all three buttons fit in the 720 px viewport.
 	v.add_theme_constant_override("separation", 4)
 
-	var t := _make_label("GRAY FOG", 36, Color(0.9, 0.9, 0.95), true)
+	var t := _make_title_label("GRAY FOG", 36, UITheme.GOLD, true)
 	v.add_child(t)
+	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label("Phase 4 — Seer, Sequence 9 · Fool Pathway",
-		16, Color(0.78, 0.78, 0.85), true))
+		16, UITheme.TEXT_MUTED, true))
 	v.add_child(_make_label(
 		"Tingen, Kingdom of Loen, 1349. You are a new member of the Nighthawks — a Sequence 9 Beyonder of the Seer Pathway.\n"
 		+ "Victims are found with their characteristics gone. Someone is harvesting Beyonders.\n\n"
 		+ "Take a contract, prepare supplies, enter the dungeon. Gather ingredients, brew potions, and advance in Sequence —\n"
 		+ "before the gray fog swallows your sanity.",
-		14, Color(0.88, 0.88, 0.93), true))
+		14, UITheme.PARCHMENT, true))
 	v.add_child(_make_label(
 		"HOW TO PLAY\n"
 		+ "• Tingen village: take a contract, buy supplies at the shop, brew potions.\n"
@@ -4222,11 +4258,12 @@ func _build_title_screen() -> void:
 		+ "• Divination in the village (1x per expedition) foretells the dungeon's contents before you depart.\n"
 		+ "• Win: defeat all enemies. Lose: HP runs out, or Madness hits 100 (losing control).\n"
 		+ "• Sefirah Castle: rest (Madness -30), visit an Anchor (-15), save the game.",
-		14, Color(0.76, 0.76, 0.84), true))
+		14, UITheme.TEXT_MUTED, true))
 	v.add_child(_make_label("Best played in landscape — rotate your phone for the full view.",
-		14, Color(0.82, 0.82, 0.88), true))
+		14, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
 
-	var start_button := _make_big_button("START")
+	var start_button := _make_primary_button("START")
 	start_button.pressed.connect(_on_new_game)
 	v.add_child(start_button)
 
@@ -4256,11 +4293,11 @@ func _build_title_screen() -> void:
 	settings_button.pressed.connect(_show_settings_popup)
 	v.add_child(settings_button)
 
-	title_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+	title_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(title_msg)
 
 	# Fase 4 (§1.1): ending yang sudah ditemukan di run sebelumnya.
-	title_endings_label = _make_label("", 14, Color(0.76, 0.76, 0.84), true)
+	title_endings_label = _make_label("", 14, UITheme.TEXT_MUTED, true)
 	v.add_child(title_endings_label)
 
 
@@ -4268,16 +4305,23 @@ func _build_title_screen() -> void:
 func _build_village_screen() -> void:
 	var v := _new_screen("village")
 
-	v.add_child(_make_label("TINGEN", 34, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_title_label("TINGEN", 34, UITheme.PARCHMENT, true))
 	v.add_child(_make_label("Village — Kingdom of Loen, 1349",
-		16, Color(0.78, 0.78, 0.85), true))
+		16, UITheme.TEXT_MUTED, true))
+	v.add_child(UITheme.make_divider())
 
+	# Stats + story objective in one framed card (top bar, UI-DESIGN.md §6).
+	var stats_card := UITheme.make_card()
+	var stats_box := VBoxContainer.new()
+	stats_box.add_theme_constant_override("separation", 4)
+	stats_card.add_child(stats_box)
+	v.add_child(stats_card)
 	village_stats = _make_label("", 16)
-	v.add_child(village_stats)
+	stats_box.add_child(village_stats)
 
 	# Fase 4 (§1.1): Story line — satu label objective, selalu terlihat.
-	story_label = _make_label("", 15, Color(0.95, 0.8, 0.3))
-	v.add_child(story_label)
+	story_label = _make_label("", 15, UITheme.GOLD)
+	stats_box.add_child(story_label)
 
 	# Two-column button grid (4 rows) so all seven actions fit in the
 	# 720 px viewport without scrolling the village hub.
@@ -4317,7 +4361,7 @@ func _build_village_screen() -> void:
 	b_div.pressed.connect(_on_divination)
 	vgrid.add_child(b_div)
 
-	var b_dungeon := _make_big_button("Depart: Dungeon")
+	var b_dungeon := _make_primary_button("Depart: Dungeon")
 	b_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_dungeon.pressed.connect(_on_start_dungeon)
 	vgrid.add_child(b_dungeon)
@@ -4333,17 +4377,17 @@ func _build_village_screen() -> void:
 	talk_row.add_theme_constant_override("separation", 8)
 	v.add_child(talk_row)
 	var b_mara := _make_button("Talk to Mara", 15)
-	b_mara.custom_minimum_size = Vector2(0, 48)
+	b_mara.custom_minimum_size = Vector2(0, 44)
 	b_mara.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_mara.pressed.connect(_show_dialogue.bind("mara"))
 	talk_row.add_child(b_mara)
 	var b_thom := _make_button("Talk to Thom", 15)
-	b_thom.custom_minimum_size = Vector2(0, 48)
+	b_thom.custom_minimum_size = Vector2(0, 44)
 	b_thom.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_thom.pressed.connect(_show_dialogue.bind("thom"))
 	talk_row.add_child(b_thom)
 	var b_dunn := _make_button("Talk to Sgt. Dunn", 15)
-	b_dunn.custom_minimum_size = Vector2(0, 48)
+	b_dunn.custom_minimum_size = Vector2(0, 44)
 	b_dunn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_dunn.pressed.connect(_show_dialogue.bind("dunn"))
 	talk_row.add_child(b_dunn)
@@ -4353,27 +4397,28 @@ func _build_village_screen() -> void:
 	item_row.add_theme_constant_override("separation", 8)
 	v.add_child(item_row)
 	village_bandage_button = _make_button("Use Bandage", 15)
-	village_bandage_button.custom_minimum_size = Vector2(0, 48)
+	village_bandage_button.custom_minimum_size = Vector2(0, 44)
 	village_bandage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	village_bandage_button.pressed.connect(_use_bandage)
 	item_row.add_child(village_bandage_button)
 	village_sedative_button = _make_button("Use Sedative", 15)
-	village_sedative_button.custom_minimum_size = Vector2(0, 48)
+	village_sedative_button.custom_minimum_size = Vector2(0, 44)
 	village_sedative_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	village_sedative_button.pressed.connect(_use_sedative)
 	item_row.add_child(village_sedative_button)
 
-	village_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+	village_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(village_msg)
 	v.add_child(_make_label("All actions via buttons / taps. Keyboard optional.",
-		14, Color(0.68, 0.68, 0.76), true))
+		14, UITheme.TEXT_MUTED, true))
 
 
 # --- Screen: Shop ----------------------------------------------------------
 func _build_shop_screen() -> void:
 	var v := _new_screen("shop")
-	v.add_child(_make_label("SHOP", 32, Color(0.9, 0.9, 0.95), true))
-	shop_gold = _make_label("", 16, Color(0.95, 0.8, 0.3), true)
+	v.add_child(_make_title_label("SHOP", 32, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
+	shop_gold = _make_label("", 16, UITheme.GOLD, true)
 	v.add_child(shop_gold)
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -4386,7 +4431,7 @@ func _build_shop_screen() -> void:
 	shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_rows.add_theme_constant_override("separation", 8)
 	scroll.add_child(shop_rows)
-	shop_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+	shop_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(shop_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -4396,13 +4441,14 @@ func _build_shop_screen() -> void:
 # --- Screen: Contracts -----------------------------------------------------
 func _build_contracts_screen() -> void:
 	var v := _new_screen("contracts")
-	v.add_child(_make_label("CONTRACT BOARD", 32, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_title_label("CONTRACT BOARD", 32, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label("One active contract at a time. Taking a new contract replaces the old one.",
-		15, Color(0.78, 0.78, 0.85), true))
+		15, UITheme.TEXT_MUTED, true))
 	contracts_rows = VBoxContainer.new()
 	contracts_rows.add_theme_constant_override("separation", 16)
 	v.add_child(contracts_rows)
-	contracts_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+	contracts_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(contracts_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -4414,19 +4460,20 @@ func _build_brew_screen() -> void:
 	var v := _new_screen("brew")
 	# Tighter spacing so the DRINK + Back buttons fit in 720 px.
 	v.add_theme_constant_override("separation", 8)
-	v.add_child(_make_label("BREW WORKSHOP", 32, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_title_label("BREW WORKSHOP", 32, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label("Combine ingredients by recipe into a potion. Then drink the potion to advance in Sequence — once your digestion is 100% and your ritual is complete.",
-		15, Color(0.78, 0.78, 0.85), true))
-	brew_owned = _make_label("", 16, Color(0.95, 0.8, 0.3), true)
+		15, UITheme.TEXT_MUTED, true))
+	brew_owned = _make_label("", 16, UITheme.GOLD, true)
 	v.add_child(brew_owned)
 	# Stage 3: progression panel — digestion + ritual + drinking a potion.
-	brew_digestion_label = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
+	brew_digestion_label = _make_label("", 16, UITheme.PARCHMENT, true)
 	v.add_child(brew_digestion_label)
-	brew_ritual_label = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
+	brew_ritual_label = _make_label("", 16, UITheme.PARCHMENT, true)
 	v.add_child(brew_ritual_label)
-	brew_drink_reqs = _make_label("", 15, Color(0.76, 0.76, 0.84), true)
+	brew_drink_reqs = _make_label("", 15, UITheme.TEXT_MUTED, true)
 	v.add_child(brew_drink_reqs)
-	brew_drink_button = _make_big_button("DRINK POTION")
+	brew_drink_button = _make_primary_button("DRINK POTION")
 	brew_drink_button.pressed.connect(_on_drink_button_pressed)
 	v.add_child(brew_drink_button)
 	# The recipe list can be long — use a ScrollContainer like the shop,
@@ -4442,7 +4489,7 @@ func _build_brew_screen() -> void:
 	brew_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brew_rows.add_theme_constant_override("separation", 16)
 	scroll.add_child(brew_rows)
-	brew_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+	brew_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(brew_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -4452,15 +4499,16 @@ func _build_brew_screen() -> void:
 # --- Screen: Sefirah Castle -----------------------------------------------
 func _build_sefirah_screen() -> void:
 	var v := _new_screen("sefirah")
-	v.add_child(_make_label("SEFIRAH CASTLE", 32, Color(0.9, 0.9, 0.95), true))
+	v.add_child(_make_title_label("SEFIRAH CASTLE", 32, UITheme.PARCHMENT, true))
+	v.add_child(UITheme.make_divider())
 	v.add_child(_make_label(
 		"Above the gray fog, among the stars. An ancient castle only you can enter.\n"
 		+ "Here the fog cannot touch you — a place to rest and save.",
-		16, Color(0.82, 0.82, 0.88), true))
+		16, UITheme.PARCHMENT, true))
 	sefirah_stats = _make_label("", 16)
 	v.add_child(sefirah_stats)
 
-	rest_button = _make_big_button("Rest — 1 Night (Madness -30, HP/SP Full)")
+	rest_button = _make_primary_button("Rest — 1 Night (Madness -30, HP/SP Full)")
 	rest_button.pressed.connect(_on_rest_sefirah)
 	v.add_child(rest_button)
 
@@ -4469,14 +4517,14 @@ func _build_sefirah_screen() -> void:
 	v.add_child(save_btn)
 
 	v.add_child(_make_label("Visit Anchor (Madness -15, choose one per visit):",
-		16, Color(0.82, 0.82, 0.88), true))
+		16, UITheme.PARCHMENT, true))
 	for a in GameData.ANCHORS:
 		var ab := _make_big_button("Visit: %s" % str(a["name"]))
 		ab.pressed.connect(_on_visit_anchor.bind(str(a["id"])))
 		sefirah_anchor_buttons.append(ab)
 		v.add_child(ab)
 
-	sefirah_msg = _make_label("", 15, Color(0.95, 0.8, 0.3), true)
+	sefirah_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(sefirah_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
@@ -4495,16 +4543,17 @@ func _build_end_panel() -> void:
 	hud.add_child(end_center)
 	end_panel = PanelContainer.new()
 	end_panel.custom_minimum_size = Vector2(560, 0)
-	end_panel.add_theme_stylebox_override("panel", _popup_style())
+	# Victory / defeat letter on parchment (UI-DESIGN.md §6).
+	end_panel.add_theme_stylebox_override("panel", UITheme.parchment_style())
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 10)
 	end_panel.add_child(vbox)
 
-	end_title = _make_label("", 34, Color(0.9, 0.9, 0.95), true)
+	end_title = _make_title_label("", 34, UITheme.GOLD_DEEP, true)
 	vbox.add_child(end_title)
-	end_text = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
+	end_text = _make_label("", 16, UITheme.INK, true)
 	vbox.add_child(end_text)
-	end_button = _make_big_button("Back to Village")
+	end_button = _make_primary_button("Back to Village")
 	end_button.pressed.connect(_on_return_to_village)
 	vbox.add_child(end_button)
 
@@ -4526,11 +4575,11 @@ func _build_popup_panel() -> void:
 	vbox.add_theme_constant_override("separation", 10)
 	popup_panel.add_child(vbox)
 
-	popup_title = _make_label("", 28, Color(0.9, 0.9, 0.95), true)
+	popup_title = _make_title_label("", 28, UITheme.GOLD, true)
 	vbox.add_child(popup_title)
-	popup_text = _make_label("", 16, Color(0.82, 0.82, 0.88), true)
+	popup_text = _make_label("", 16, UITheme.PARCHMENT, true)
 	vbox.add_child(popup_text)
-	popup_primary = _make_big_button("CONTINUE")
+	popup_primary = _make_primary_button("CONTINUE")
 	popup_primary.pressed.connect(_on_popup_primary)
 	vbox.add_child(popup_primary)
 	popup_secondary = _make_big_button("CANCEL")
@@ -4820,7 +4869,7 @@ func _refresh_shop() -> void:
 		info.add_child(nm)
 		var pr := _make_label("Buy: %d gold  ·  Sell: %d gold  ·  Owned: %d" % [
 			int(it["buy"]), int(it["sell"]), save_state.get_item_count(id)],
-			14, Color(0.76, 0.76, 0.84))
+			14, UITheme.TEXT_MUTED)
 		info.add_child(pr)
 		row.add_child(info)
 		var buy_b := _make_button("BUY", 16)
@@ -4831,7 +4880,10 @@ func _refresh_shop() -> void:
 		sell_b.custom_minimum_size = Vector2(84, 48)
 		sell_b.pressed.connect(_sell_item.bind(id))
 		row.add_child(sell_b)
-		shop_rows.add_child(row)
+		# Each item row is a framed card (UI-DESIGN.md §3, slot grid).
+		var card := UITheme.make_card()
+		card.add_child(row)
+		shop_rows.add_child(card)
 
 
 func _buy_item(item_id: String) -> void:
@@ -4872,20 +4924,24 @@ func _refresh_standing_block() -> void:
 	var standing := GameStory.standing_for(surrendered, harvested)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
-	box.add_child(_make_label("NIGHTHAWKS STANDING — %s" % standing, 18, Color(0.9, 0.9, 0.95)))
+	box.add_child(_make_label("NIGHTHAWKS STANDING — %s" % standing, 18, UITheme.PARCHMENT))
+	box.add_child(UITheme.make_divider())
 	box.add_child(_make_label(str(GameStory.STANDING_TEXT[standing]), 15))
 	box.add_child(_make_label("Harvest recovered: %d · Handed to the church: %d · Kept: %d" % [
-		harvested, surrendered, kept], 15, Color(0.95, 0.8, 0.3)))
+		harvested, surrendered, kept], 15, UITheme.GOLD))
 	var choice := _story_surrender_choice()
 	surrender_button = _make_big_button("Hand over a characteristic")
 	if choice == "":
 		surrender_button.disabled = true
-		box.add_child(_make_label("You hold no characteristics.", 15, Color(0.95, 0.55, 0.4)))
+		box.add_child(_make_label("You hold no characteristics.", 15, UITheme.BLOOD_TEXT))
 	else:
 		surrender_button.text = "Hand over 1 %s" % str(GameData.ITEMS[choice]["name"])
 		surrender_button.pressed.connect(_on_surrender_pressed)
 	box.add_child(surrender_button)
-	contracts_rows.add_child(box)
+	# Standing block is a framed card above the contract cards.
+	var standing_card := UITheme.make_card()
+	standing_card.add_child(box)
+	contracts_rows.add_child(standing_card)
 
 
 func _refresh_contracts() -> void:
@@ -4904,14 +4960,15 @@ func _refresh_contracts() -> void:
 			continue
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 4)
-		box.add_child(_make_label(str(ct["name"]), 18, Color(0.9, 0.9, 0.95)))
+		box.add_child(_make_label(str(ct["name"]), 18, UITheme.PARCHMENT))
+		box.add_child(UITheme.make_divider())
 		box.add_child(_make_label(str(ct["desc"]), 15))
 		# Hunt the Wraith pays the characteristic of the player's own
 		# Sequence — show the scaled reward, not the static data value,
 		# so what is shown is what the win grants.
 		box.add_child(_make_label("Reward: %d gold + %s" % [
 			int(ct["reward_gold"]), _items_text(_scaled_contract_reward_items(id))],
-			15, Color(0.95, 0.8, 0.3)))
+			15, UITheme.GOLD))
 		if id == active:
 			var on := _make_big_button("ACTIVE ✓ — You are running this contract")
 			on.disabled = true
@@ -4929,10 +4986,13 @@ func _refresh_contracts() -> void:
 			if gate_seq > 0 and seq > gate_seq:
 				take.disabled = true
 				box.add_child(_make_label("Requires Sequence %d (%s)" % [
-					gate_seq, _sequence_name(gate_seq)], 15, Color(0.95, 0.55, 0.4)))
+					gate_seq, _sequence_name(gate_seq)], 15, UITheme.BLOOD_TEXT))
 			take.pressed.connect(_take_contract.bind(id))
 			box.add_child(take)
-		contracts_rows.add_child(box)
+		# Each contract is a framed event card (UI-DESIGN.md §6).
+		var card := UITheme.make_card()
+		card.add_child(box)
+		contracts_rows.add_child(card)
 
 
 func _take_contract(contract_id: String) -> void:
@@ -5031,8 +5091,9 @@ func _refresh_brew() -> void:
 		var r: Dictionary = GameData.RECIPES[rid]
 		var box := VBoxContainer.new()
 		box.add_theme_constant_override("separation", 4)
-		box.add_child(_make_label(str(r["name"]), 18, Color(0.9, 0.9, 0.95)))
-		box.add_child(_make_label(str(r["desc"]), 14, Color(0.76, 0.76, 0.84)))
+		box.add_child(_make_label(str(r["name"]), 18, UITheme.PARCHMENT))
+		box.add_child(UITheme.make_divider())
+		box.add_child(_make_label(str(r["desc"]), 14, UITheme.TEXT_MUTED))
 		var ings: Dictionary = r["ingredients"]
 		var lines: Array[String] = []
 		var complete := true
@@ -5048,7 +5109,10 @@ func _refresh_brew() -> void:
 		brew_b.disabled = not complete
 		brew_b.pressed.connect(_brew_recipe.bind(rid))
 		box.add_child(brew_b)
-		brew_rows.add_child(box)
+		# Each recipe is a framed parchment-style card (recipe on paper).
+		var recipe_card := UITheme.make_card()
+		recipe_card.add_child(box)
+		brew_rows.add_child(recipe_card)
 
 
 func _brew_recipe(recipe_id: String) -> void:
@@ -8161,9 +8225,17 @@ func _autotest_dialogue() -> void:
 
 # --- Fase 4: autotest helpers (§6.3) ------------------------------------------
 # Cari kartu kontrak di contracts_rows (dibangun _refresh_contracts).
+# A contract card is a PanelContainer (card style, UI polish round) around
+# the VBox the helpers used to read directly — unwrap one level.
+func _contract_card_children(card: Control) -> Array:
+	if card is PanelContainer and card.get_child_count() > 0:
+		return card.get_child(0).get_children()
+	return card.get_children()
+
+
 func _contracts_shows(contract_name: String) -> bool:
 	for box in contracts_rows.get_children():
-		for child in box.get_children():
+		for child in _contract_card_children(box):
 			if child is Label and child.text == contract_name:
 				return true
 	return false
@@ -8172,11 +8244,11 @@ func _contracts_shows(contract_name: String) -> bool:
 func _contracts_take_button(contract_name: String) -> Button:
 	for box in contracts_rows.get_children():
 		var found := false
-		for child in box.get_children():
+		for child in _contract_card_children(box):
 			if child is Label and child.text == contract_name:
 				found = true
 		if found:
-			for child in box.get_children():
+			for child in _contract_card_children(box):
 				if child is Button:
 					return child
 	return null

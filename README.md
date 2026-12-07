@@ -192,6 +192,30 @@ Open this project (`kabut-abu-abu/project.godot`) in **Godot 4.7.2**
   covers the new lines + keys; `--autotest-progression` regresses
   story-ignored play. 25 autotest modes total.
 
+## UI polish (7 Dec 2026)
+
+- **Central theme (`scripts/ui_theme.gd`)** — one palette for the whole
+  game (fog #14121A, panel #211D28, parchment #E8DCC0, bronze #8C6B4A,
+  olive #4A5240, stone #5A5468, gold #C9A227 as the single accent for
+  titles/borders, blood #A63A2E for HP/danger only); no hex literals
+  scattered through `main.gd` anymore. Panels are sharp (0–2 px
+  radius) with 2 px bronze borders; dividers are a 1 px bronze line
+  with a gold diamond; grid 8 px, panel padding 16 px.
+- **Fonts (`fonts/`, SIL OFL 1.1)** — Cinzel (titles + buttons, static
+  wght 600/700 instances) + Spectral (body). No text below 14 px, no
+  button below 44 px tall. The S7 passive list scrolls inside the
+  ability strip instead of running past the viewport bottom.
+- **Screens** — title (gold Cinzel + divider + START primary), village
+  (framed stats card + Depart primary), dungeon HUD (olive SP bar,
+  muted-violet Madness bar, gold Wait primary, framed buttons),
+  contracts/shop/brew as framed cards with dividers, dialogue +
+  victory + ending letters on parchment, settings with iron sliders.
+  Mechanics, balance, numbers, content text, viewport, Fullscreen
+  button and save/load are unchanged.
+- **Verification** — check-only 0 error, 25/25 autotests PASS,
+  1280×720 Xvfb screenshots read directly for every screen
+  (before/after in `game-dev/ui-polish/baseline/` + `after/`).
+
 ## Phase 3 changes
 
 - **Wound system (§1)** — enemy attacks that connect can wound (20% +
@@ -753,6 +777,7 @@ $GODOT --headless --check-only --path . --script scripts/data.gd
 $GODOT --headless --check-only --path . --script scripts/state.gd
 $GODOT --headless --check-only --path . --script scripts/story.gd
 $GODOT --headless --check-only --path . --script scripts/dialogue.gd
+$GODOT --headless --check-only --path . --script scripts/ui_theme.gd
 $GODOT --headless --path . -- --autotest
 $GODOT --headless --path . -- --autotest-madness
 $GODOT --headless --path . -- --autotest-lose
@@ -803,6 +828,12 @@ in Xvfb/headless are audio warnings (no audio device) and do not affect
 gameplay. Sound in the web export cannot be verified as audible via
 headless (the page loads, the AudioStreamPlayer is wired up, no errors
 while running) — it needs a real browser with audio to confirm by ear.
+
+Fresh clone: run `$GODOT --headless --import --path .` once before the
+headless checks — the fonts in `fonts/` need one import pass (headless
+never imports; a non-headless run or the web export imports by itself).
+Without it, headless runs print "No loader found for resource:
+res://fonts/..." and fall back to Godot's default font.
 
 ## Notes
 

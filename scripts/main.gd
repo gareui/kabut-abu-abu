@@ -125,6 +125,20 @@
 #     status, spread chains, illusion never ignites, suspend round-trips
 #     `burning` (old snapshots backfill to 0). Langkah 2 (bleed + poison)
 #     extends this same mode.
+#   godot --headless --path . -- --autotest-admin        -> Mode Admin/
+#     Tester: switch S9<->S8<->S7 (stats, hotbar, portrait, moves follow;
+#     madness/gold/ritual/characteristics untouched; switch blocked while
+#     suspended; save reloads with the tester flag; End tester mode only
+#     at the original Sequence)
+#   godot --headless --path . -- --autotest-battle-walk  -> Battle walk/
+#     dash: 2-tile preview = dash (gold trail, 180 ms freeze, enemy phase
+#     exactly once after), 1-tile tap = walk (no trail/freeze, Body
+#     Control keeps the turn), input blocked mid-walk, wading = walk,
+#     Flaming Jump untouched
+#   (under Xvfb) -- --screenshot-admin               -> admin panel on the
+#     title screen + S7 dungeon HUD after the switch (8 icons + TESTER badge)
+#   (under Xvfb) -- --screenshot-battle-dash         -> mid-dash frame in the
+#     dungeon (2-tile preview dash, gold trail visible)
 #   (under Xvfb) -- --screenshot-status-effects     -> S7 dungeon, a
 #     burning death has just spread: burn pips + FOES "Burning 2t" +
 #     the spread line in the log
@@ -471,6 +485,35 @@ var village_ghosts: Array = []  # {node: TextureRect, life: float}
 var village_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
 var village_last_dash := false  # test hook: jalan terakhir adalah dash
 var village_walk_count := 0  # test hook: jalan yang selesai
+# --- Battle walk/dash (Tugas 2 ronde ini, 7 Des 2026) ---------------------
+# Gerak pemain di dungeon memakai feel yang SAMA dengan papan desa:
+# 1 tile = jalan (0.17 dtk/tile, ease smoothstep, 2-frame 0.11 dtk),
+# >1 tile = dash (0.09 dtk/tile, linear, jejak emas tiap 0.06 dtk,
+# freeze 0.18 dtk saat tiba). HANYA animasi — biaya move, ekonomi
+# giliran, dan aturan tile TIDAK BERUBAH. Posisi logika pindah langsung
+# ke tujuan (seperti dulu); yang dianimasikan hanya posisi RENDER
+# (battle_walk_render_center, dibaca board.gd) + frame jalan.
+# _end_player_turn() dipanggil TEPAT SEKALI di _battle_walk_finish(),
+# setelah animasi + freeze selesai — tidak pernah di tengah jalan.
+var battle_walk_active := false
+var battle_walk_path: Array = []  # tile yang dilalui (tanpa tile awal)
+var battle_walk_seg := 0  # segmen path yang sedang dianimasikan
+var battle_walk_from_px := Vector2.ZERO  # pusat tile awal segmen (px papan)
+var battle_walk_to_px := Vector2.ZERO  # pusat tile tujuan segmen (px papan)
+var battle_walk_t := 0.0
+var battle_walk_dur := 0.1  # durasi segmen ini (per-tile)
+var battle_walk_dash := false
+var battle_walk_freeze := 0.0
+var battle_walk_anim_t := 0.0
+var battle_walk_frame := 0  # 0 = idle, 1 = walk_1 (dibaca board.gd)
+var battle_walk_render_center := Vector2.ZERO  # posisi render token saat ini
+var battle_walk_ghosts: Array = []  # {center: Vector2, life: float}
+var battle_walk_ghost_t := 0.0
+var battle_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
+var battle_walk_count := 0  # test hook: jalan battle yang selesai
+var battle_last_dash := false  # test hook: jalan battle terakhir adalah dash
+var battle_walk_end_turn := false  # jalan ini mengakhiri giliran saat tiba
+var battle_walk_force_animated := false  # test hook: animasikan walau fast
 # Fase 4: story + endings + suspend-save (§1–§4 desain).
 var dungeon_type := "reruntuhan"  # tipe dungeon aktif (tint lantai board.gd)
 var story_label: Label  # Story line di village (§1.1)
@@ -485,6 +528,25 @@ var _ending_primary := ""  # pilihan ending tombol primary popup (§2.2)
 var _ending_secondary := ""  # pilihan ending tombol secondary ("" = "Not yet")
 var _take_contract_pending := ""  # kontrak menunggu confirm (§5.1)
 var _surrender_pending := ""  # karakteristik menunggu confirm surrender (§1.5)
+# --- Mode Admin/Tester (Tugas 1 ronde ini, 7 Des 2026) --------------------
+# Alat tes untuk Klein (tester): switch Sequence S9/S8/S7 dari title /
+# Settings / desa / dungeon. DOKUMENTASI LENGKAP apa yang diubah switch
+# ada di _admin_switch_sequence() + di panel admin itu sendiri.
+# tester_active + tester_original_sequence tersimpan di save (bukan
+# flag tersembunyi): badge "TESTER" terlihat di desa + HUD dungeon
+# selama mode aktif, dan switch kembali ke Sequence semula selalu bisa.
+var admin_panel: PanelContainer
+var admin_current_label: Label
+var admin_original_label: Label
+var admin_msg: Label
+var admin_suspend_label: Label
+var admin_seq_buttons: Dictionary = {}  # seq int -> Button
+var admin_end_button: Button
+var tester_button_title: Button
+var tester_button_village: Button
+var tester_button_dungeon: Button
+var tester_button_settings: Button
+var tester_badge_label: Label  # "◆ TESTER — S7 Magician" di HUD dungeon
 
 
 func _ready() -> void:
@@ -514,7 +576,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -535,6 +597,10 @@ func _process(delta: float) -> void:
 	# bergerak mulus + bisa di-skip dengan tap objek lain.
 	if village_board != null and screen == "village":
 		_village_update_walk(delta)
+	# Battle walk/dash (ronde ini): animasi gerak pemain di dungeon —
+	# di _process supaya token meluncur mulus + freeze 180 ms terbaca.
+	if screen == "dungeon":
+		_battle_update_walk(delta)
 	if board == null:
 		return
 	if shake_time > 0.0:
@@ -566,6 +632,7 @@ func _parse_args() -> void:
 				"autotest-scroll", "autotest-village-board",
 				"autotest-projectiles", "autotest-dungeon-hud",
 				"autotest-status-effects",
+				"autotest-admin", "autotest-battle-walk",
 				"screenshot", "screenshot-village", "screenshot-abilities",
 				"screenshot-brew", "screenshot-shop", "screenshot-contracts",
 				"screenshot-title", "screenshot-clear", "screenshot-victory",
@@ -582,7 +649,8 @@ func _parse_args() -> void:
 				"screenshot-how-to", "screenshot-air-bullet",
 				"screenshot-paper-dagger", "screenshot-slash",
 				"screenshot-fire", "screenshot-dungeon-hud",
-				"screenshot-status-effects"]:
+				"screenshot-status-effects", "screenshot-admin",
+				"screenshot-battle-dash"]:
 			autotest_mode = clean
 
 
@@ -869,6 +937,7 @@ func start_game() -> void:
 	leave_button.visible = false
 	flee_button.visible = true
 	# Reset Stage 2 combat state.
+	_battle_cancel_walk()
 	targeting = ""
 	move_preview = {}
 	move_preview_on = false
@@ -1286,6 +1355,9 @@ func _on_board_click() -> void:
 func _handle_board_tap(t: Vector2i) -> void:
 	if screen != "dungeon" or phase != "player":
 		return
+	# Battle walk/dash: input diblokir selama animasi gerak berjalan.
+	if _battle_walk_busy():
+		return
 	if t.x < 0:
 		return
 	# Ability waiting for a target: the tap is routed to that ability first.
@@ -1344,6 +1416,8 @@ func _handle_board_tap(t: Vector2i) -> void:
 func _player_move(t: Vector2i, cost: int = 1) -> void:
 	if phase != "player":
 		return
+	if _battle_walk_busy():
+		return
 	if _maybe_whisper_hijack():
 		return
 	# Fase 3: stepping onto water ends the movement (wading) unless the
@@ -1354,17 +1428,227 @@ func _player_move(t: Vector2i, cost: int = 1) -> void:
 		player_facing = -1
 	elif t.x > int(player["pos"].x):
 		player_facing = 1
+	# Rute yang dilalui (BFS yang sama dengan move preview): 1 tile =
+	# jalan, 2 tile = dash. Wading (tujuan di air) selalu jalan, walau
+	# rutenya 2 tile — air bukan tempat berlari.
+	var from_tile: Vector2i = player["pos"]
+	var path := _move_path_to(t)
+	if path.is_empty():
+		path = [t]
+	var dash := path.size() > 1 and not is_water(t)
 	player["pos"] = t
-	_fx_dust(t)
 	_sfx("step")
 	_log("You move.")
 	moves_left = maxi(moves_left - cost, 0)
-	if moves_left > 0 and _has_body_control():
+	var end_turn := not (moves_left > 0 and _has_body_control())
+	if fast and not battle_walk_force_animated:
+		# Autotest (dan semua pemanggil scripted lama): gerak instan
+		# seperti dulu — tanpa animasi, tanpa menunggu frame.
+		battle_last_dash = dash
+		battle_walk_count += 1
+		_fx_dust(t)
+		if end_turn:
+			_end_player_turn()
+		else:
+			_log("Body Control: you can still move %d more tile%s." % [moves_left, "s" if moves_left > 1 else ""])
+			_update_hud()
+			board.queue_redraw()
+		return
+	_battle_begin_walk(from_tile, path, dash, end_turn)
+
+
+# --- Battle walk/dash (Tugas 2 ronde ini, 7 Des 2026) ----------------------
+# Gerak pemain di dungeon memakai feel yang SAMA dengan papan desa
+# (VILLAGE_WALK_PER_TILE / VILLAGE_DASH_PER_TILE / VILLAGE_ARRIVE_FREEZE):
+# jalan 1 tile = ease smoothstep + 2-frame (idle <-> walk_1, step 0.11);
+# dash >1 tile = linear + jejak emas tiap 0.06 dtk (alpha 0.55, life 0.3)
+# + freeze 180 ms saat tiba. HANYA animasi: biaya move, ekonomi giliran,
+# aturan tile, dan giliran musuh TIDAK BERUBAH. Posisi logika pindah
+# langsung ke tujuan (seperti dulu); yang dianimasikan hanya posisi
+# RENDER (battle_walk_render_center, dibaca board.gd) + frame jalan.
+# Input diblokir selama animasi (_battle_walk_busy di _handle_board_tap /
+# _on_ability_button / _player_wait). _end_player_turn() dipanggil TEPAT
+# SEKALI di _battle_walk_finish(), setelah animasi + freeze selesai —
+# giliran musuh TIDAK PERNAH jalan di tengah animasi.
+func _battle_walk_busy() -> bool:
+	return battle_walk_active or battle_walk_freeze > 0.0
+
+
+# Pusat tile (koordinat papan) — sama dengan board._tile_center.
+func _battle_tile_center(t: Vector2i) -> Vector2:
+	return BOARD_ORIGIN + Vector2(t) * TILE + Vector2(TILE, TILE) * 0.5
+
+
+# Rute dari posisi pemain ke `dest`: BFS yang sama persis dengan
+# _move_preview_costs (dinding, tile terisi, halusinasi, biaya air),
+# tapi menyimpan parent supaya rutenya bisa diikuti segmen demi segmen
+# (jalan 2 tile berbentuk L tidak memotong sudut dinding).
+# [] = tidak terjangkau (pemanggil pakai [dest] sebagai fallback).
+func _move_path_to(dest: Vector2i) -> Array:
+	var start: Vector2i = player["pos"]
+	if dest == start:
+		return []
+	var max_steps := maxi(moves_left, 1)
+	if _wound_level("leg") >= 1:
+		max_steps = 1
+	var dist := {start: 0}
+	var parent := {}
+	var queue: Array[Vector2i] = [start]
+	var i := 0
+	var hallu := Vector2i(-1, -1)
+	if not hallucination.is_empty():
+		hallu = hallucination.get("pos", Vector2i(-1, -1))
+	while i < queue.size():
+		var cur: Vector2i = queue[i]
+		i += 1
+		var d := int(dist[cur])
+		if d >= max_steps:
+			continue
+		for dx in [-1, 0, 1]:
+			for dy in [-1, 0, 1]:
+				if dx == 0 and dy == 0:
+					continue
+				var nt := cur + Vector2i(dx, dy)
+				if not in_bounds(nt) or is_wall(nt) or dist.has(nt):
+					continue
+				if is_occupied(nt) or nt == hallu:
+					continue
+				var step_cost := 1
+				if is_water(nt) and not _has_water_breath():
+					step_cost = max_steps - d
+				var nd := d + step_cost
+				if nd > max_steps:
+					continue
+				dist[nt] = nd
+				parent[nt] = cur
+				queue.append(nt)
+				if nt == dest:
+					var path: Array = []
+					var node: Vector2i = dest
+					while node != start:
+						path.push_front(node)
+						node = parent[node]
+					return path
+	return []
+
+
+func _battle_begin_walk(from_tile: Vector2i, path: Array, dash: bool, end_turn: bool) -> void:
+	if path.is_empty():
+		return
+	battle_walk_path = path.duplicate()
+	battle_walk_seg = 0
+	battle_walk_dash = dash
+	battle_last_dash = dash
+	battle_walk_end_turn = end_turn
+	battle_walk_from_px = _battle_tile_center(from_tile)
+	battle_walk_to_px = _battle_tile_center(path[0])
+	battle_walk_t = 0.0
+	battle_walk_dur = VILLAGE_DASH_PER_TILE if dash else VILLAGE_WALK_PER_TILE
+	battle_walk_active = true
+	battle_walk_freeze = 0.0
+	battle_walk_anim_t = 0.0
+	battle_walk_ghost_t = 0.0
+	battle_walk_frame = 0
+	battle_walk_render_center = battle_walk_from_px
+	_update_hud()
+	board.queue_redraw()
+
+
+func _battle_update_walk(delta: float) -> void:
+	# Jejak dash memudar (jalan biasa tidak meninggalkan jejak).
+	for i in range(battle_walk_ghosts.size() - 1, -1, -1):
+		var g: Dictionary = battle_walk_ghosts[i]
+		g["life"] = float(g["life"]) - delta
+		if float(g["life"]) <= 0.0:
+			battle_walk_ghosts.remove_at(i)
+	if battle_walk_freeze > 0.0:
+		# Freeze 180 ms saat tiba (pola Pixel FX, sama dengan desa):
+		# token diam sejenak, lalu giliran berlanjut.
+		battle_walk_freeze -= delta * battle_walk_speed_mult
+		if battle_walk_freeze <= 0.0:
+			battle_walk_freeze = 0.0
+			_battle_walk_finish()
+		return
+	if not battle_walk_active:
+		return
+	battle_walk_t += delta * battle_walk_speed_mult
+	var frac := clampf(battle_walk_t / battle_walk_dur, 0.0, 1.0)
+	# Jalan: ease halus sepanjang gerakan (bukan linear). Dash: linear.
+	var e := frac
+	if not battle_walk_dash:
+		e = frac * frac * (3.0 - 2.0 * frac)
+	battle_walk_render_center = battle_walk_from_px.lerp(battle_walk_to_px, e)
+	# Animasi jalan 2-frame (idle <-> walk_1); dash berkedip lebih cepat.
+	battle_walk_anim_t += delta * battle_walk_speed_mult
+	var step := 0.07 if battle_walk_dash else 0.11
+	if battle_walk_anim_t >= step:
+		battle_walk_anim_t = 0.0
+		battle_walk_frame = 1 - battle_walk_frame
+	if battle_walk_dash:
+		# Jejak afterimage emas (Pixel FX "run with after-images").
+		battle_walk_ghost_t += delta * battle_walk_speed_mult
+		if battle_walk_ghost_t >= 0.06:
+			battle_walk_ghost_t = 0.0
+			battle_walk_ghosts.append({"center": battle_walk_render_center, "life": 0.3})
+	if frac >= 1.0:
+		battle_walk_seg += 1
+		if battle_walk_seg >= battle_walk_path.size():
+			battle_walk_active = false
+			battle_walk_render_center = _battle_tile_center(player["pos"])
+			battle_walk_frame = 0
+			_fx_dust(player["pos"])
+			if battle_walk_dash:
+				battle_walk_freeze = VILLAGE_ARRIVE_FREEZE
+			else:
+				_battle_walk_finish()
+		else:
+			battle_walk_from_px = _battle_tile_center(battle_walk_path[battle_walk_seg - 1])
+			battle_walk_to_px = _battle_tile_center(battle_walk_path[battle_walk_seg])
+			battle_walk_t = 0.0
+			battle_walk_dur = VILLAGE_DASH_PER_TILE if battle_walk_dash else VILLAGE_WALK_PER_TILE
+
+
+# Selesai: dipanggil TEPAT SEKALI per jalan — di sinilah giliran
+# berlanjut: Body Control lanjut jalan, selebihnya _end_player_turn()
+# (giliran musuh jalan SETELAH animasi + freeze selesai, tidak pernah
+# di tengah jalan). Dua jalur masuk yang saling lepas: tiba-jalan
+# langsung, tiba-dash lewat freeze — tidak ada jalur ganda.
+func _battle_walk_finish() -> void:
+	battle_walk_active = false
+	battle_walk_freeze = 0.0
+	battle_walk_frame = 0
+	battle_walk_render_center = _battle_tile_center(player["pos"])
+	battle_walk_count += 1
+	var end_turn := battle_walk_end_turn
+	battle_walk_end_turn = false
+	if end_turn:
+		_end_player_turn()
+	else:
 		_log("Body Control: you can still move %d more tile%s." % [moves_left, "s" if moves_left > 1 else ""])
 		_update_hud()
 		board.queue_redraw()
-		return
-	_end_player_turn()
+
+
+# Batalkan jalan yang tertinggal (pindah layar / dungeon baru / resume):
+# tanpa _end_player_turn — giliran sudah berakhir dengan sendirinya.
+func _battle_cancel_walk() -> void:
+	battle_walk_active = false
+	battle_walk_freeze = 0.0
+	battle_walk_end_turn = false
+	battle_walk_frame = 0
+	battle_walk_ghosts.clear()
+	if not player.is_empty():
+		battle_walk_render_center = _battle_tile_center(player["pos"])
+
+
+# Progress jalan 0..1 (semua segmen) — dipakai screenshot polling.
+func _battle_walk_frac() -> float:
+	if battle_walk_path.is_empty():
+		return 1.0
+	if battle_walk_freeze > 0.0:
+		return 1.0
+	var seg_frac := clampf(battle_walk_t / battle_walk_dur, 0.0, 1.0)
+	return clampf((float(battle_walk_seg) + seg_frac) / float(battle_walk_path.size()), 0.0, 1.0)
 
 
 func _player_attack(e: Dictionary) -> void:
@@ -1545,6 +1829,8 @@ func _loot_text() -> String:
 # gives +3 damage on the next attack.
 func _use_spirit_vision() -> void:
 	if phase != "player":
+		return
+	if _battle_walk_busy():
 		return
 	if spirit_buff:
 		_log("Spirit Vision is already active.")
@@ -1946,6 +2232,8 @@ func _wound_summary_text() -> String:
 # --- Targeting (tap a target on the board) ---------------------------------------
 func _on_ability_button(ability_id: String) -> void:
 	if phase != "player":
+		return
+	if _battle_walk_busy():
 		return
 	_close_move_preview()  # any ability press closes the preview
 	if targeting == ability_id:
@@ -2401,6 +2689,8 @@ func _do_whisper_hijack() -> void:
 
 func _player_wait() -> void:
 	if phase != "player":
+		return
+	if _battle_walk_busy():
 		return
 	_log("You wait, holding your breath...")
 	_end_player_turn()
@@ -3333,6 +3623,7 @@ func _restore_suspend_snapshot(snap: Dictionary) -> bool:
 	dungeon_cleared = bool(snap.get("dungeon_cleared", false))
 	leave_button.visible = dungeon_cleared
 	flee_button.visible = not dungeon_cleared
+	_battle_cancel_walk()
 	targeting = ""
 	move_preview = {}
 	move_preview_on = false
@@ -3936,6 +4227,7 @@ func _update_hud() -> void:
 	_update_ability_buttons()
 	_update_passive_labels()
 	_update_hallucination()
+	_update_tester_badges()
 
 
 # Ability icons: enabled/disabled + the cost line under each icon follows
@@ -4243,6 +4535,7 @@ func _build_hud() -> void:
 	_build_end_panel()
 	_build_popup_panel()
 	_build_settings_panel()
+	_build_admin_panel()  # Mode Admin/Tester (ronde ini).
 	_build_dialogue_panel()
 	_build_ending_panel()  # Fase 4: layar ending (§2.3).
 
@@ -4329,6 +4622,12 @@ func _build_settings_panel() -> void:
 	var test_button := _make_big_button("TEST SOUND")
 	test_button.pressed.connect(_on_settings_test_sound)
 	vbox.add_child(test_button)
+	# Mode Admin/Tester (ronde ini): jalan kedua ke panel admin — dari
+	# Settings, supaya Klein bisa membukanya dari desa juga (desa punya
+	# tombol Settings di baris utilitas).
+	tester_button_settings = _make_big_button("TESTER MODE")
+	tester_button_settings.pressed.connect(_show_admin_panel)
+	vbox.add_child(tester_button_settings)
 	var close_button := _make_primary_button("CLOSE")
 	close_button.pressed.connect(_on_settings_close)
 	vbox.add_child(close_button)
@@ -4383,6 +4682,247 @@ func _on_settings_close() -> void:
 	_sfx("click")
 	save_state.save()
 	settings_panel.visible = false
+
+
+# --- Mode Admin/Tester (Tugas 1, 7 Des 2026) --------------------------------
+# Alat tes untuk Klein (tester): switch Sequence S9/S8/S7 dari title /
+# Settings / desa / dungeon. Panelnya diskret (tombol kecil "TESTER"),
+# dan badge "TESTER" terlihat di desa + HUD dungeon selama mode aktif,
+# supaya run tes tidak tertukar dengan run asli.
+#
+# APA YANG DI-SET SAAT SWITCH (didokumentasikan di sini DAN di panel):
+#   DIUBAH: sequence; max_hp/max_sp (S9 20/10, S8 25/12, S7 30/14 —
+#     rumus yang sama dengan Sequence-up sungguhan: +5 HP / +2 SP per
+#     tingkat dari S9); hp/sp diisi PENUH (seperti Sequence-up sungguhan);
+#     digestion = 0%; divination_count = 0 (keduanya direset seperti
+#     habis minum potion — Sequence baru mulai mencerna dari nol).
+#   TIDAK DIUBAH: Madness (tidak ada potion yang diminum, jadi tidak
+#     ada +20); gold; inventory; characteristics; ritual_done (ritual
+#     yang sudah selesai tetap selesai, yang belum tetap belum — kalau
+#     Klein mau naik Sequence "beneran" lewat potion, ritual tetap
+#     harus dikerjakan); wounds; story/quest/kontrak.
+#   DI DUNGEON (giliran pemain saja): player dict ikut di-update
+#     (sequence, max_hp/max_sp, hp/sp penuh — lalu _apply_torso_penalty
+#     seperti start_game), targeting dibatalkan, move preview ditutup,
+#     moves_left diisi ulang ke jatah Sequence baru (S9 = 1, S8/S7 = 2;
+#     luka kaki tetap menekan: L1 -> 1, L2 + limp -> 0), hotbar +
+#     portrait dibangun ulang. Cooldown/once_used TIDAK direset (satu
+#     pertarungan yang sama). Musuh yang SUDAH spawn TIDAK di-rescale
+#     (tipe Rogue mengikuti Sequence saat dungeon dibuat — aturan lore);
+#     ekspedisi BARU scale ke Sequence baru.
+#   DIBLOKIR: (a) selama ada suspended_dungeon — resume di titik itu
+#     membaca Sequence dari save, jadi switch diam-diam akan mengubah
+#     Sequence run yang ditunda; Klein harus Resume/Abandon dulu.
+#     (b) selama giliran musuh / animasi jalan battle.
+#   JALAN PULANG: Sequence semula dicatat sekali di
+#     tester_original_sequence saat switch pertama; tombol "End tester
+#     mode" muncul bila sudah kembali ke Sequence semula, dan
+#     menghapus flag tester_active (badge hilang).
+func _tester_active() -> bool:
+	return bool(save_state.data.get("tester_active", false))
+
+
+func _build_admin_panel() -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(center)
+	admin_panel = PanelContainer.new()
+	admin_panel.custom_minimum_size = Vector2(560, 0)
+	admin_panel.add_theme_stylebox_override("panel", _popup_style())
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	admin_panel.add_child(vbox)
+	vbox.add_child(_make_title_label("MODE TESTER — ADMIN", 24, UITheme.GOLD, true))
+	vbox.add_child(_make_label(
+		"Testing tool for Klein. Switch Sequence to test abilities — this is NOT the story path: no potion is drunk, no ritual or characteristic is spent or granted.",
+		15, UITheme.PARCHMENT))
+	admin_current_label = _make_label("", 16, UITheme.GOLD, true)
+	vbox.add_child(admin_current_label)
+	admin_original_label = _make_label("", 14, UITheme.TEXT_MUTED, true)
+	vbox.add_child(admin_original_label)
+	for seq in [9, 8, 7]:
+		var b := _make_big_button("Switch to S%d %s" % [seq, _sequence_name(seq)])
+		b.pressed.connect(_admin_switch_sequence.bind(seq))
+		vbox.add_child(b)
+		admin_seq_buttons[seq] = b
+	vbox.add_child(_make_label(
+		"What a switch sets: Sequence, Max HP/SP (S9 20/10 · S8 25/12 · S7 30/14), HP/SP refilled to full, Digestion 0%, Divination count 0. Unchanged: Madness, gold, items, characteristics, ritual progress, wounds, story/quests. In a dungeon the live run updates too (hotbar, portrait, moves left). Enemies already spawned keep their type — new expeditions scale to the new Sequence.",
+		14, UITheme.TEXT_MUTED))
+	admin_suspend_label = _make_label("", 14, UITheme.GOLD, true)
+	vbox.add_child(admin_suspend_label)
+	admin_end_button = _make_big_button("End tester mode (back at original Sequence)")
+	admin_end_button.pressed.connect(_admin_end_tester_mode)
+	vbox.add_child(admin_end_button)
+	admin_msg = _make_label("", 15, UITheme.GOLD, true)
+	vbox.add_child(admin_msg)
+	var close_button := _make_primary_button("CLOSE")
+	close_button.pressed.connect(_hide_admin_panel)
+	vbox.add_child(close_button)
+	admin_panel.visible = false
+	center.add_child(admin_panel)
+
+
+func _show_admin_panel() -> void:
+	_sfx("click")
+	if settings_panel != null:
+		settings_panel.visible = false
+	if admin_msg != null:
+		admin_msg.text = ""
+	_refresh_admin_panel()
+	admin_panel.visible = true
+
+
+func _hide_admin_panel() -> void:
+	_sfx("click")
+	admin_panel.visible = false
+
+
+func _refresh_admin_panel() -> void:
+	if admin_panel == null:
+		return
+	var has_run := not save_state.data.is_empty()
+	var seq := int(save_state.data.get("sequence", 9))
+	var orig := int(save_state.data.get("tester_original_sequence", seq))
+	if not has_run:
+		admin_current_label.text = "Current: no run loaded — START a new run or CONTINUE first."
+	else:
+		admin_current_label.text = "Current: S%d %s" % [seq, _sequence_name(seq)]
+	if _tester_active():
+		admin_original_label.text = "Original Sequence (before testing): S%d %s — switch back here to end tester mode." % [
+			orig, _sequence_name(orig)]
+	else:
+		admin_original_label.text = "Original Sequence: — (not testing yet)"
+	for k in admin_seq_buttons.keys():
+		var b: Button = admin_seq_buttons[k]
+		b.disabled = (not has_run) or int(k) == seq
+	if save_state.data.get("suspended_dungeon", null) != null:
+		admin_suspend_label.text = "Suspended expedition exists — Resume or Abandon it first. Switching is blocked while it waits."
+	elif screen == "dungeon" and phase != "player":
+		admin_suspend_label.text = "Wait until your turn — switching is blocked during the enemies' turn."
+	elif _battle_walk_busy():
+		admin_suspend_label.text = "Wait for the move animation to finish."
+	else:
+		admin_suspend_label.text = ""
+	if admin_end_button != null:
+		admin_end_button.visible = _tester_active() and has_run and seq == orig
+
+
+# Jatah gerak Sequence baru (rumus yang sama dengan _start_player_turn,
+# tanpa toggle limp — switch tidak memajukan giliran).
+func _admin_moves_allowance() -> int:
+	var a := 2 if _has_body_control() else 1
+	if _wound_level("leg") >= 1:
+		a = 1
+	if _wound_level("leg") >= 2 and limp_skip:
+		a = 0
+	return a
+
+
+func _admin_switch_sequence(target: int) -> void:
+	if target < 7 or target > 9:
+		return
+	if save_state.data.is_empty():
+		if admin_msg != null:
+			admin_msg.text = "No run loaded yet — START a new run or CONTINUE first."
+		return
+	var cur := int(save_state.data.get("sequence", 9))
+	if target == cur:
+		if admin_msg != null:
+			admin_msg.text = "Already %s (Sequence %d)." % [_sequence_name(cur), cur]
+		return
+	if save_state.data.get("suspended_dungeon", null) != null:
+		if admin_msg != null:
+			admin_msg.text = "Blocked: an expedition is suspended. Resume it or Abandon it first — switching now would resume that fight at the wrong Sequence."
+		_refresh_admin_panel()
+		return
+	if _battle_walk_busy():
+		if admin_msg != null:
+			admin_msg.text = "Wait for the move animation to finish, then switch."
+		return
+	if screen == "dungeon" and phase != "player":
+		if admin_msg != null:
+			admin_msg.text = "Wait until your turn — switching is blocked during the enemies' turn."
+		return
+	# Catat Sequence semula SEKALI (jalan pulang).
+	if not save_state.data.has("tester_original_sequence"):
+		save_state.data["tester_original_sequence"] = cur
+	save_state.data["tester_active"] = true
+	# Max HP/SP mengikuti rumus Sequence-up sungguhan dari S9 (20/10).
+	var new_max_hp := PLAYER_MAX_HP + (9 - target) * SEQ_UP_HP
+	var new_max_sp := PLAYER_MAX_SP + (9 - target) * SEQ_UP_SP
+	save_state.data["sequence"] = target
+	save_state.data["max_hp"] = new_max_hp
+	save_state.data["hp"] = new_max_hp
+	save_state.data["max_sp"] = new_max_sp
+	save_state.data["sp"] = new_max_sp
+	save_state.data["digestion"] = 0
+	save_state.data["divination_count"] = 0
+	save_state.save()
+	if screen == "dungeon":
+		player["sequence"] = target
+		player["max_hp"] = new_max_hp
+		player["max_sp"] = new_max_sp
+		player["hp"] = new_max_hp
+		player["sp"] = new_max_sp
+		_apply_torso_penalty()
+		targeting = ""
+		_close_move_preview()
+		moves_left = _admin_moves_allowance()
+		_rebuild_ability_buttons()  # hotbar + portrait mengikuti Sequence baru
+		_update_hud()
+		board.queue_redraw()
+		_log("TESTER: Sequence switched to %s (S%d). HP/SP refilled, moves x%d." % [
+			_sequence_name(target), target, moves_left])
+	_refresh_admin_panel()
+	_update_tester_badges()
+	if screen == "village":
+		_refresh_village()
+	_sfx("sequence_up")
+	if admin_msg != null:
+		admin_msg.text = "Switched to %s (Sequence %d). HP/SP full, Digestion 0%%. Switch back anytime." % [
+			_sequence_name(target), target]
+
+
+func _admin_end_tester_mode() -> void:
+	if not _tester_active():
+		return
+	var orig := int(save_state.data.get("tester_original_sequence",
+		int(save_state.data.get("sequence", 9))))
+	var cur := int(save_state.data.get("sequence", 9))
+	if cur != orig:
+		if admin_msg != null:
+			admin_msg.text = "Switch back to %s (Sequence %d) first — that is the Sequence this run started testing from." % [
+				_sequence_name(orig), orig]
+		return
+	save_state.data["tester_active"] = false
+	save_state.data.erase("tester_original_sequence")
+	save_state.save()
+	_refresh_admin_panel()
+	_update_tester_badges()
+	if screen == "village":
+		_refresh_village()
+	if admin_msg != null:
+		admin_msg.text = "Tester mode off. Back to your real run — S%d %s." % [cur, _sequence_name(cur)]
+
+
+# Badge "TESTER" di semua tempat yang terlihat: tombol TESTER di title +
+# dungeon bertanda ★, label emas di HUD dungeon, dan "· TESTER" di chip
+# Sequence desa. Dipanggil dari _refresh_village / _update_hud /
+# show_screen("title") — murah (set teks + visible saja).
+func _update_tester_badges() -> void:
+	var active := _tester_active()
+	var seq := int(save_state.data.get("sequence", 9))
+	if tester_button_title != null:
+		tester_button_title.text = "TESTER ★" if active else "TESTER"
+	if tester_button_dungeon != null:
+		tester_button_dungeon.text = "TESTER ★" if active else "TESTER"
+	if tester_badge_label != null:
+		tester_badge_label.visible = active
+		if active:
+			tester_badge_label.text = "◆ TESTER — S%d %s" % [seq, _sequence_name(seq)]
+	if village_seq_label != null and screen == "village":
+		village_seq_label.text = "S%d %s" % [seq, _sequence_name(seq)] + (" · TESTER" if active else "")
 
 
 # --- Fase 3: NPC dialogue panel (§5 desain) ---------------------------------
@@ -4735,6 +5275,13 @@ func _build_dungeon_hud() -> void:
 	mad_tier_label = _make_label("", 13, UITheme.TEXT_MUTED)
 	mad_tier_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	vitals_box.add_child(mad_tier_label)
+	# Mode Admin/Tester (ronde ini): penanda kecil yang terlihat selama
+	# mode tes aktif — supaya run tes tidak tertukar dengan run asli.
+	# Hanya visible bila tester_active (lihat _update_tester_badges).
+	tester_badge_label = _make_label("", 13, UITheme.GOLD)
+	tester_badge_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	tester_badge_label.visible = false
+	vitals_box.add_child(tester_badge_label)
 
 	ability_panel.add_child(_make_v_divider())
 
@@ -4799,6 +5346,13 @@ func _build_dungeon_hud() -> void:
 	mute_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mute_button_dungeon.pressed.connect(_on_toggle_mute)
 	act_row2.add_child(mute_button_dungeon)
+	# Mode Admin/Tester (ronde ini): switch Sequence di tengah dungeon
+	# (giliran pemain saja — lihat _admin_switch_sequence).
+	tester_button_dungeon = _make_button("TESTER", 14)
+	tester_button_dungeon.custom_minimum_size = Vector2(0, 56)
+	tester_button_dungeon.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tester_button_dungeon.pressed.connect(_show_admin_panel)
+	act_row2.add_child(tester_button_dungeon)
 
 
 # Thin vertical bronze divider between the bottom-bar blocks.
@@ -4996,6 +5550,15 @@ func _build_title_screen() -> void:
 	fullscreen_button_title.pressed.connect(_toggle_fullscreen)
 	sound_row.add_child(fullscreen_button_title)
 
+	# Mode Admin/Tester (ronde ini): tombol kecil yang diskret — alat tes
+	# untuk Klein (switch Sequence). Bukan untuk pemain normal: panelnya
+	# menjelaskan persis apa yang diubah switch.
+	tester_button_title = _make_big_button("TESTER")
+	tester_button_title.custom_minimum_size = Vector2(0, 44)
+	tester_button_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tester_button_title.pressed.connect(_show_admin_panel)
+	sound_row.add_child(tester_button_title)
+
 	var bottom_spacer := Control.new()
 	bottom_spacer.custom_minimum_size = Vector2(0, 20)
 	v.add_child(bottom_spacer)
@@ -5117,6 +5680,13 @@ func _build_village_screen() -> void:
 	b_settings.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	b_settings.pressed.connect(_show_settings_popup)
 	item_row.add_child(b_settings)
+	# Mode Admin/Tester (ronde ini): tombol kecil di baris utilitas desa —
+	# switch Sequence antar ekspedisi tanpa pulang ke title screen.
+	tester_button_village = _make_button("TESTER", 15)
+	tester_button_village.custom_minimum_size = Vector2(0, 44)
+	tester_button_village.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tester_button_village.pressed.connect(_show_admin_panel)
+	item_row.add_child(tester_button_village)
 
 	village_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(village_msg)
@@ -5774,6 +6344,8 @@ func show_screen(sname: String) -> void:
 	# Fase 3: overlay panels never survive a screen change.
 	if settings_panel != null:
 		settings_panel.visible = false
+	if admin_panel != null:
+		admin_panel.visible = false
 	if dialogue_panel != null:
 		dialogue_panel.visible = false
 	# Fase 4: ending panel juga tidak bertahan pindah layar.
@@ -5784,6 +6356,10 @@ func show_screen(sname: String) -> void:
 	# Village board: jalan yang tertinggal tidak boleh lanjut di layar lain.
 	if sname != "village":
 		_village_cancel_walk()
+	# Battle walk: animasi gerak yang tertinggal tidak boleh lanjut di
+	# layar lain (dan tidak boleh memanggil _end_player_turn di sana).
+	if sname != "dungeon":
+		_battle_cancel_walk()
 	# A screen always opens at the top (its lists rebuild on entry).
 	var sc0: ScrollContainer = screen_scrolls.get(sname, null)
 	if sc0 != null:
@@ -5803,6 +6379,7 @@ func show_screen(sname: String) -> void:
 			if title_endings_label != null:
 				var seen: Array = _story().get("endings_seen", [])
 				title_endings_label.text = "Endings found: " + (" · ".join(seen) if not seen.is_empty() else "—")
+			_update_tester_badges()
 		"village":
 			_refresh_village()
 		"shop":
@@ -5975,6 +6552,7 @@ func _refresh_village() -> void:
 	if village_player_token != null and not village_walk_active and village_walk_freeze <= 0.0:
 		village_player_token.texture = _village_player_sprite(false)
 		_village_snap_token()
+	_update_tester_badges()
 
 
 func _on_sleep_inn() -> void:
@@ -6691,6 +7269,84 @@ func _take_screenshot() -> void:
 		print("SCREENSHOT saved: /tmp/lotm-shot-village-dash.png")
 		get_tree().quit(0)
 		return
+	elif autotest_mode == "screenshot-admin":
+		# Mode Admin/Tester (ronde ini): dua frame — panel admin di atas
+		# title screen, lalu HUD dungeon setelah switch ke S7 (8 icon +
+		# portrait Magician + badge TESTER emas).
+		show_screen("title")
+		_show_admin_panel()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().create_timer(0.5).timeout
+		var img_a := get_viewport().get_texture().get_image()
+		img_a.save_png("/tmp/lotm-shot-admin.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-admin.png")
+		_admin_switch_sequence(7)
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().create_timer(0.5).timeout
+		var img_ad := get_viewport().get_texture().get_image()
+		img_ad.save_png("/tmp/lotm-shot-admin-dungeon.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-admin-dungeon.png")
+		get_tree().quit(0)
+		return
+	elif autotest_mode == "screenshot-battle-dash":
+		# Frame tengah dash 2 tile di dungeon (S8, via move preview):
+		# token di antara tile + jejak afterimage emas di belakangnya.
+		# Polling fraksi jalan (bukan timer) supaya frame-nya tepat.
+		# Jalan diperlambat 0.7x supaya jendela dash (0.18 dtk) cukup
+		# lebar untuk ditangkap Xvfb — pada 1.0x, 1 dari 2 run terlewat.
+		# Pada 0.7x jejak tertua masih alpha penuh (0.55). Bila jendela
+		# tetap terlewat, gagal keras (jangan pernah menyimpan frame
+		# pasca-dash sebagai "mid-dash").
+		save_state.data["sequence"] = 8
+		save_state.data["max_hp"] = 25
+		save_state.data["hp"] = 25
+		save_state.data["max_sp"] = 12
+		save_state.data["sp"] = 12
+		save_state.data["active_contract"] = "clear_ruins"
+		start_game()
+		player["madness"] = 0
+		_autotest_move_enemies_far()
+		_update_hud()
+		board.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_open_move_preview()
+		var dest_bd := Vector2i(-1, -1)
+		for t in move_preview.keys():
+			if _move_path_to(t).size() == 2 and not is_water(t):
+				dest_bd = t
+				break
+		if dest_bd.x < 0:
+			print("SCREENSHOT screenshot-battle-dash: no 2-tile preview destination.")
+			get_tree().quit(1)
+			return
+		battle_walk_speed_mult = 0.7
+		battle_walk_force_animated = true
+		_handle_board_tap(dest_bd)
+		# Tangkap di frac 0.8 (bukan 0.5): jejak tertua sudah ~0.9 tile
+		# di belakang token — sprite setinggi 1.4 tile menutupi jejak
+		# yang baru 0.3 tile di belakang (di frac 0.5 tidak terlihat).
+		var guard_bd := 0
+		while guard_bd < 120 and (not battle_walk_active or _battle_walk_frac() < 0.8 or battle_walk_ghosts.is_empty()):
+			guard_bd += 1
+			await get_tree().process_frame
+		if not battle_walk_active:
+			print("SCREENSHOT screenshot-battle-dash: missed the dash window.")
+			get_tree().quit(1)
+			return
+		var img_bd := get_viewport().get_texture().get_image()
+		img_bd.save_png("/tmp/lotm-shot-battle-dash.png")
+		print("SCREENSHOT saved: /tmp/lotm-shot-battle-dash.png")
+		get_tree().quit(0)
+		return
 	elif autotest_mode == "screenshot-shop":
 		show_screen("shop")
 	elif autotest_mode == "screenshot-contracts":
@@ -7332,6 +7988,10 @@ func _take_screenshot() -> void:
 		path = "/tmp/lotm-shot-village-inn.png"
 	elif autotest_mode == "screenshot-how-to":
 		path = "/tmp/lotm-shot-how-to.png"
+	elif autotest_mode == "screenshot-admin":
+		path = "/tmp/lotm-shot-admin.png"
+	elif autotest_mode == "screenshot-battle-dash":
+		path = "/tmp/lotm-shot-battle-dash.png"
 	img.save_png(path)
 	print("SCREENSHOT saved: " + path)
 	get_tree().quit(0)
@@ -7487,6 +8147,14 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-status-effects":
 		await _autotest_status_effects()
+		return
+
+	if autotest_mode == "autotest-admin":
+		await _autotest_admin()
+		return
+
+	if autotest_mode == "autotest-battle-walk":
+		await _autotest_battle_walk()
 		return
 
 	if autotest_mode == "autotest-progression":
@@ -9675,6 +10343,397 @@ func _autotest_status_effects() -> void:
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-status-effects: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --autotest-admin (Mode Admin/Tester, 7 Des 2026).
+# Switch Sequence S9<->S8<->S7 dari title/desa/dungeon: stats + hotbar +
+# gate mengikuti, save tetap valid, suspend tetap jalan (dan switch
+# DIBLOKIR selama ada suspend), jalan pulang ke Sequence semula selalu ada.
+func _autotest_admin() -> void:
+	var fails: Array[String] = []
+	save_state.new_game()
+	show_screen("title")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	# (0) Tombol TESTER ada di title + membuka panel admin.
+	if tester_button_title == null or not tester_button_title.visible:
+		fails.append("(0) TESTER button missing on the title screen")
+	_show_admin_panel()
+	await get_tree().process_frame
+	if not admin_panel.visible:
+		fails.append("(0) admin panel did not open")
+	elif not str(admin_current_label.text).contains("S9 Seer"):
+		fails.append("(0) admin current='%s' (expected S9 Seer)" % str(admin_current_label.text))
+	# (1) Switch S9->S8 dari title: stats + flag + original tercatat.
+	save_state.data["madness"] = 10
+	var gold0 := int(save_state.data["gold"])
+	_admin_switch_sequence(8)
+	if int(save_state.data.get("sequence", 0)) != 8:
+		fails.append("(1) sequence=%s after switch (expected 8)" % str(save_state.data.get("sequence")))
+	if int(save_state.data.get("max_hp", 0)) != 25 or int(save_state.data.get("hp", 0)) != 25:
+		fails.append("(1) HP %s/%s after S8 switch (expected 25/25)" % [
+			str(save_state.data.get("hp")), str(save_state.data.get("max_hp"))])
+	if int(save_state.data.get("max_sp", 0)) != 12 or int(save_state.data.get("sp", 0)) != 12:
+		fails.append("(1) SP %s/%s after S8 switch (expected 12/12)" % [
+			str(save_state.data.get("sp")), str(save_state.data.get("max_sp"))])
+	if int(save_state.data.get("digestion", -1)) != 0 or int(save_state.data.get("divination_count", -1)) != 0:
+		fails.append("(1) digestion/divination not reset (dig=%s div=%s)" % [
+			str(save_state.data.get("digestion")), str(save_state.data.get("divination_count"))])
+	if int(save_state.data.get("madness", -1)) != 10:
+		fails.append("(1) madness changed by the switch (10 -> %s — must stay)" % str(save_state.data.get("madness")))
+	if int(save_state.data.get("gold", -1)) != gold0:
+		fails.append("(1) gold changed by the switch (%d -> %s)" % [gold0, str(save_state.data.get("gold"))])
+	if not _tester_active() or int(save_state.data.get("tester_original_sequence", -1)) != 9:
+		fails.append("(1) tester flag/original not recorded (active=%s orig=%s)" % [
+			str(_tester_active()), str(save_state.data.get("tester_original_sequence"))])
+	if not str(admin_current_label.text).contains("S8 Clown"):
+		fails.append("(1) admin current label not updated (label='%s')" % str(admin_current_label.text))
+	# (2) S8->S7, lalu pulang S7->S9.
+	_admin_switch_sequence(7)
+	if int(save_state.data.get("max_hp", 0)) != 30 or int(save_state.data.get("max_sp", 0)) != 14:
+		fails.append("(2) S7 max HP/SP %s/%s (expected 30/14)" % [
+			str(save_state.data.get("max_hp")), str(save_state.data.get("max_sp"))])
+	_admin_switch_sequence(9)
+	if int(save_state.data.get("sequence", 0)) != 9 or int(save_state.data.get("max_hp", 0)) != 20:
+		fails.append("(2) switch back to S9 failed (seq=%s max_hp=%s)" % [
+			str(save_state.data.get("sequence")), str(save_state.data.get("max_hp"))])
+	if not _tester_active():
+		fails.append("(2) tester flag cleared by switching back (must stay until End tester mode)")
+	# (3) Desa mencerminkan Sequence + badge TESTER.
+	show_screen("village")
+	await get_tree().process_frame
+	if not str(village_seq_label.text).contains("S9 Seer") or not str(village_seq_label.text).contains("TESTER"):
+		fails.append("(3) village seq chip='%s' (expected 'S9 Seer · TESTER')" % str(village_seq_label.text))
+	# (4) Switch di tengah dungeon: hotbar + portrait + moves mengikuti.
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	if ability_buttons.has("paper_dagger") or ability_buttons.has("air_bullet"):
+		fails.append("(4) S9 hotbar has Clown/Magician icons")
+	_admin_switch_sequence(8)
+	if int(player.get("sequence", 0)) != 8 or int(player.get("max_hp", 0)) != 25 or int(player.get("hp", 0)) != 25:
+		fails.append("(4) live player not updated to S8 (seq=%s hp=%s/%s)" % [
+			str(player.get("sequence")), str(player.get("hp")), str(player.get("max_hp"))])
+	if not ability_buttons.has("paper_dagger") or ability_buttons.has("air_bullet"):
+		fails.append("(4) S8 hotbar wrong: paper_dagger=%s air_bullet=%s" % [
+			str(ability_buttons.has("paper_dagger")), str(ability_buttons.has("air_bullet"))])
+	if moves_left != 2:
+		fails.append("(4) moves_left=%d after S8 switch (expected 2)" % moves_left)
+	if player_portrait.texture == null:
+		fails.append("(4) portrait texture missing after S8 switch")
+	if tester_badge_label == null or not tester_badge_label.visible or not str(tester_badge_label.text).contains("S8 Clown"):
+		fails.append("(4) dungeon TESTER badge wrong: visible=%s text='%s'" % [
+			str(tester_badge_label.visible if tester_badge_label != null else null),
+			str(tester_badge_label.text if tester_badge_label != null else "")])
+	# Targeting dibatalkan saat switch: arm Paper Dagger lalu switch ke S9.
+	_on_ability_button("paper_dagger")
+	if targeting != "paper_dagger":
+		fails.append("(4) could not arm Paper Dagger before the switch test (targeting=%s)" % targeting)
+	_admin_switch_sequence(9)
+	if targeting != "":
+		fails.append("(4) targeting survived the switch (targeting=%s)" % targeting)
+	if ability_buttons.has("paper_dagger"):
+		fails.append("(4) S9 hotbar still has Paper Dagger after switching back")
+	if moves_left != 1:
+		fails.append("(4) moves_left=%d after S9 switch (expected 1)" % moves_left)
+	# (5) Musuh yang sudah spawn TIDAK di-rescale (aturan lore).
+	save_state.data["active_contract"] = "hunt_wraith"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var rogue_type := ""
+	for e in enemies:
+		if str(e.get("type", "")).begins_with("beyonder_liar"):
+			rogue_type = str(e.get("type", ""))
+	if rogue_type == "":
+		fails.append("(5) no rogue Beyonder in Hunt the Wraith at S9 (setup broken)")
+	else:
+		_admin_switch_sequence(7)
+		var rogue_after := ""
+		for e in enemies:
+			if str(e.get("type", "")).begins_with("beyonder_liar"):
+				rogue_after = str(e.get("type", ""))
+		if rogue_after != rogue_type:
+			fails.append("(5) spawned rogue rescaled %s -> %s (must keep its type)" % [rogue_type, rogue_after])
+		_admin_switch_sequence(9)
+	# (6) Switch DIBLOKIR selama ada suspend; suspend tetap bisa resume.
+	_suspend_save()
+	if save_state.data.get("suspended_dungeon", null) == null:
+		fails.append("(6) no suspend snapshot after _suspend_save (setup broken)")
+	else:
+		_admin_switch_sequence(8)
+		if int(save_state.data.get("sequence", 0)) != 9:
+			fails.append("(6) switch went through with a suspended expedition (sequence=%s)" % str(save_state.data.get("sequence")))
+		if not str(admin_msg.text).contains("suspended"):
+			fails.append("(6) no suspend warning in admin_msg (msg='%s')" % str(admin_msg.text))
+		var snap: Dictionary = save_state.data.get("suspended_dungeon", {})
+		if not _restore_suspend_snapshot(snap):
+			fails.append("(6) suspended dungeon did not restore after the blocked switch")
+		elif int(player.get("sequence", 0)) != 9:
+			fails.append("(6) resumed run has sequence %s (expected 9)" % str(player.get("sequence")))
+		save_state.data["suspended_dungeon"] = null
+		_admin_switch_sequence(8)
+		if int(save_state.data.get("sequence", 0)) != 8:
+			fails.append("(6) switch still blocked after the suspend was cleared")
+		_admin_switch_sequence(9)
+	# (7) Ritual + characteristics TIDAK tersentuh switch.
+	var rd: Dictionary = save_state.data.get("ritual_done", {})
+	rd["9"] = true
+	save_state.data["ritual_done"] = rd
+	var ch: Dictionary = save_state.data.get("characteristics", {})
+	ch["characteristic_seer"] = 2
+	save_state.data["characteristics"] = ch
+	_admin_switch_sequence(7)
+	if not bool((save_state.data.get("ritual_done", {}) as Dictionary).get("9", false)):
+		fails.append("(7) ritual_done lost by the switch")
+	if int((save_state.data.get("characteristics", {}) as Dictionary).get("characteristic_seer", 0)) != 2:
+		fails.append("(7) characteristics changed by the switch")
+	_admin_switch_sequence(9)
+	# (8) Save tetap valid (tulis + baca ulang di instance baru).
+	save_state.save()
+	var reloaded := GameState.new()
+	if not reloaded.load():
+		fails.append("(8) save did not reload after admin switches")
+	elif int(reloaded.data.get("sequence", 0)) != 9 or not bool(reloaded.data.get("tester_active", false)):
+		fails.append("(8) reloaded save wrong: sequence=%s tester=%s" % [
+			str(reloaded.data.get("sequence")), str(reloaded.data.get("tester_active"))])
+	# (9) End tester mode: hanya bisa di Sequence semula; badge hilang.
+	_admin_end_tester_mode()
+	if _tester_active():
+		fails.append("(9) tester mode did not end at the original Sequence")
+	if tester_badge_label != null and tester_badge_label.visible:
+		fails.append("(9) dungeon TESTER badge still visible after ending tester mode")
+	show_screen("village")
+	await get_tree().process_frame
+	if str(village_seq_label.text).contains("TESTER"):
+		fails.append("(9) village seq chip still shows TESTER after ending tester mode")
+	# (10) End tester mode ditolak bila belum kembali ke Sequence semula.
+	_admin_switch_sequence(7)
+	_admin_end_tester_mode()
+	if not _tester_active():
+		fails.append("(10) tester mode ended while at S7 (original S9) — must refuse")
+	_admin_switch_sequence(9)
+	_admin_end_tester_mode()
+	if _tester_active():
+		fails.append("(10) tester mode did not end after returning to S9")
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-admin: PASS - TESTER button + panel (S9 Seer); switch S9->S8 (25/12, HP/SP full, digestion 0, madness/gold kept, tester flag + original S9 recorded) ->S7 (30/14) ->S9; village chip + dungeon badge show TESTER; mid-dungeon switch rebuilds hotbar (Paper Dagger at S8, gone at S9) + portrait + moves (2 at S8, 1 at S9) and cancels targeting; spawned rogue keeps its type; switch blocked while suspended (resume still works at S9) and allowed after clearing; ritual + characteristics untouched; save reloads with tester flag; End tester mode only at the original Sequence.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-admin: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
+
+
+# --autotest-battle-walk (efek jalan/dash battle, 7 Des 2026).
+# 1 tile = jalan (ease, tanpa jejak, tanpa freeze, Body Control lanjut),
+# 2 tile via preview = dash (linear, jejak emas, freeze 180 ms, giliran
+# musuh jalan SETELAH animasi — tepat sekali), input diblokir selama
+# animasi, wading = jalan, Flaming Jump tidak tersentuh animasi jalan.
+func _autotest_battle_walk() -> void:
+	var fails: Array[String] = []
+	battle_walk_force_animated = true
+	save_state.new_game()
+	save_state.data["sequence"] = 8
+	save_state.data["max_hp"] = 25
+	save_state.data["hp"] = 25
+	save_state.data["max_sp"] = 12
+	save_state.data["sp"] = 12
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0  # Calm tier: no whisper hijack can eat a move
+	_autotest_move_enemies_far()
+	_update_hud()
+	# --- (1) Dash 2 tile via preview --------------------------------------
+	_open_move_preview()
+	var dest2 := Vector2i(-1, -1)
+	for t in move_preview.keys():
+		if _move_path_to(t).size() == 2 and not is_water(t):
+			dest2 = t
+			break
+	if dest2.x < 0:
+		fails.append("(1) no 2-tile preview destination (setup broken)")
+	else:
+		var start1: Vector2i = player["pos"]
+		var turn1 := turn
+		var walks1 := battle_walk_count
+		_handle_board_tap(dest2)
+		if not battle_walk_active:
+			fails.append("(1) 2-tile preview move did not start a battle walk")
+		elif not battle_walk_dash or not battle_last_dash:
+			fails.append("(1) 2-tile move was not a dash (dash=%s)" % str(battle_walk_dash))
+		elif player["pos"] != dest2:
+			fails.append("(1) logical position did not move at once (pos=%s dest=%s)" % [str(player["pos"]), str(dest2)])
+		elif battle_walk_render_center == _battle_tile_center(dest2):
+			fails.append("(1) render position already at the destination at walk start")
+		# Input diblokir selama animasi: tap tile sendiri tidak boleh
+		# membuka preview, tap tile lain tidak boleh menggerakkan pemain.
+		_handle_board_tap(player["pos"])
+		if move_preview_on:
+			fails.append("(1) tap on the player opened the move preview mid-dash")
+		var adj := _free_adjacent_tiles(start1)
+		if not adj.is_empty():
+			_handle_board_tap(adj[0])
+			if player["pos"] != dest2 or not battle_walk_active:
+				fails.append("(1) tap during the dash moved the player / stopped the walk")
+		# Setengah jalan: jejak emas sudah ada.
+		var guard := 0
+		while guard < 40 and _battle_walk_frac() < 0.4:
+			guard += 1
+			_battle_update_walk(0.02)
+		if battle_walk_ghosts.is_empty():
+			fails.append("(1) dash left no gold afterimage trail mid-dash")
+		# Segmen selesai -> freeze 180 ms terlihat...
+		guard = 0
+		while guard < 200 and battle_walk_active:
+			guard += 1
+			_battle_update_walk(0.02)
+		if battle_walk_freeze <= 0.0 and battle_walk_count <= walks1:
+			fails.append("(1) dash arrived with no 180 ms freeze (freeze=%s walks=%d)" % [str(battle_walk_freeze), battle_walk_count])
+		# ...lalu giliran musuh jalan tepat sekali, giliran kembali.
+		guard = 0
+		while guard < 200 and (battle_walk_freeze > 0.0 or battle_walk_count <= walks1):
+			guard += 1
+			_battle_update_walk(0.02)
+		if battle_walk_count != walks1 + 1:
+			fails.append("(1) battle walk finished %d times (expected exactly 1)" % (battle_walk_count - walks1))
+		if turn != turn1 + 1:
+			fails.append("(1) turn=%d after the dash (expected %d — enemy phase must run exactly once)" % [turn, turn1 + 1])
+		if phase != "player":
+			fails.append("(1) phase=%s after the dash (expected player)" % phase)
+		if moves_left != 2:
+			fails.append("(1) moves_left=%d at the new turn (expected 2, S8 Body Control)" % moves_left)
+	# --- (2) Jalan 1 tile: tanpa jejak, tanpa freeze, giliran lanjut -----
+	var start2: Vector2i = player["pos"]
+	var walk_dest := Vector2i(-1, -1)
+	for d in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1),
+			Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+		var nt: Vector2i = start2 + d
+		if in_bounds(nt) and not is_wall(nt) and not is_occupied(nt) and not is_water(nt):
+			walk_dest = nt
+			break
+	if walk_dest.x < 0:
+		fails.append("(2) no free adjacent tile (setup broken)")
+	else:
+		var turn2 := turn
+		var walks2 := battle_walk_count
+		var saw_frame_1 := false
+		_handle_board_tap(walk_dest)  # tap biasa 1 tile
+		if not battle_walk_active:
+			fails.append("(2) 1-tile tap did not start a battle walk")
+		elif battle_walk_dash or battle_last_dash:
+			fails.append("(2) 1-tile move was a dash (expected walk)")
+		var guard2 := 0
+		while guard2 < 100 and _battle_walk_frac() < 0.9:
+			guard2 += 1
+			_battle_update_walk(0.02)
+			if battle_walk_frame == 1:
+				saw_frame_1 = true
+		if not battle_walk_ghosts.is_empty():
+			fails.append("(2) walk left a gold trail (only dash leaves one)")
+		if not saw_frame_1:
+			fails.append("(2) walk animation never showed the walk_1 frame")
+		guard2 = 0
+		while guard2 < 200 and battle_walk_count <= walks2:
+			guard2 += 1
+			_battle_update_walk(0.02)
+		if battle_walk_count != walks2 + 1:
+			fails.append("(2) walk finished %d times (expected exactly 1)" % (battle_walk_count - walks2))
+		if battle_walk_freeze > 0.0:
+			fails.append("(2) walk ended with a freeze (only dash freezes)")
+		if turn != turn2:
+			fails.append("(2) turn advanced after a 1-tile S8 move (turn %d -> %d — Body Control must keep the turn)" % [turn2, turn])
+		if phase != "player" or moves_left != 1:
+			fails.append("(2) after the walk: phase=%s moves_left=%d (expected player/1)" % [phase, moves_left])
+	# --- (3) Wading di air = jalan, bukan dash ----------------------------
+	save_state.data["active_contract"] = "clear_sewers"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	var water_tile := Vector2i(-1, -1)
+	for t in water.keys():
+		if not is_occupied(t):
+			water_tile = t
+			break
+	if water_tile.x < 0:
+		fails.append("(3) no free water tile in the sewers (setup broken)")
+	else:
+		var dry_near := Vector2i(-1, -1)
+		for d in [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1),
+				Vector2i(1, 1), Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1)]:
+			var nt: Vector2i = water_tile + d
+			if in_bounds(nt) and not is_wall(nt) and not is_water(nt) and not is_occupied(nt):
+				dry_near = nt
+				break
+		if dry_near.x < 0:
+			fails.append("(3) no dry tile beside the water (setup broken)")
+		else:
+			player["pos"] = dry_near
+			moves_left = 2
+			phase = "player"
+			_update_hud()
+			board.queue_redraw()
+			var walks3 := battle_walk_count
+			var turn3 := turn
+			_handle_board_tap(water_tile)
+			if not battle_walk_active:
+				fails.append("(3) wading did not start a battle walk")
+			elif battle_walk_dash or battle_last_dash:
+				fails.append("(3) wading was a dash (expected walk — water is never a dash)")
+			var guard3 := 0
+			while guard3 < 200 and battle_walk_count <= walks3:
+				guard3 += 1
+				_battle_update_walk(0.02)
+			if turn != turn3 + 1:
+				fails.append("(3) turn=%d after wading (expected %d — wading spends all moves)" % [turn, turn3 + 1])
+	# --- (4) Flaming Jump tidak tersentuh animasi jalan --------------------
+	save_state.data["sequence"] = 7
+	save_state.data["max_hp"] = 30
+	save_state.data["hp"] = 30
+	save_state.data["max_sp"] = 14
+	save_state.data["sp"] = 14
+	save_state.data["active_contract"] = "clear_ruins"
+	start_game()
+	player["madness"] = 0
+	_autotest_move_enemies_far()
+	_update_hud()
+	var walks4 := battle_walk_count
+	# Berdiri di sebelah obor (setup tes), lalu lompat lewat UI ke tile
+	# lain di sebelah obor yang sama.
+	var torch_spot := Vector2i(-1, -1)
+	var jump_dest := Vector2i(-1, -1)
+	for torch in torches:
+		var around := _free_adjacent_tiles(torch)
+		if around.size() >= 2:
+			torch_spot = around[0]
+			jump_dest = around[1]
+			break
+	if torch_spot.x < 0:
+		fails.append("(4) no torch with 2 free neighbours (setup broken)")
+	else:
+		# Target dihitung dari posisi pemain — pindah dulu ke torch_spot.
+		player["pos"] = torch_spot
+		_update_hud()
+		board.queue_redraw()
+		if not _flaming_jump_targets().has(jump_dest):
+			fails.append("(4) tile beside the torch is not a Flaming Jump target (setup broken)")
+		else:
+			_on_ability_button("flaming_jump")
+			_handle_board_tap(jump_dest)
+			if player["pos"] != jump_dest:
+				fails.append("(4) Flaming Jump did not teleport (pos=%s dest=%s)" % [str(player["pos"]), str(jump_dest)])
+			if battle_walk_active or battle_walk_count != walks4:
+				fails.append("(4) Flaming Jump started a battle walk (active=%s walks %d -> %d)" % [
+					str(battle_walk_active), walks4, battle_walk_count])
+	battle_walk_force_animated = false
+
+	if fails.is_empty():
+		print("AUTOTEST autotest-battle-walk: PASS - 2-tile preview move = dash (linear, gold trail mid-dash, 180 ms freeze, enemy phase exactly once, turn +1, moves 2 at the new turn); input blocked mid-dash (no preview toggle, no move); 1-tile tap = walk (no trail, walk_1 frame shown, no freeze, Body Control keeps the turn, moves 1); wading = walk and spends all moves; Flaming Jump teleports with no battle walk.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-battle-walk: FAIL - " + "; ".join(fails))
 		get_tree().quit(1)
 
 

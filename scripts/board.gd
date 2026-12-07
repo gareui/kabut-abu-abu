@@ -227,6 +227,7 @@ func _draw() -> void:
 	_draw_illusion()
 	_draw_hover()
 	_draw_targeting()
+	_draw_battle_ghosts()
 	_draw_units()
 	_draw_hallucination()
 	_draw_fog()
@@ -334,6 +335,24 @@ func _draw_hover() -> void:
 	draw_rect(r, col, false, 2.0)
 
 
+# Battle walk/dash (ronde ini): jejak afterimage emas selama dash —
+# sprite pemain yang sama (frame walk_1), modulate emas, alpha memudar
+# mengikuti sisa life (0.55 -> 0). Digambar SEBELUM unit, jadi token
+# yang asli selalu di atas jejaknya.
+func _draw_battle_ghosts() -> void:
+	if game.battle_walk_ghosts.is_empty():
+		return
+	var seq := int(game.player.get("sequence", 9))
+	var pkey := "player_seer" if seq == 9 else ("player_clown" if seq == 8 else "player_magician")
+	var tex: Texture2D = _sprite_for(pkey, 1)
+	if tex == null:
+		return
+	for g in game.battle_walk_ghosts:
+		var a := clampf(float(g["life"]) / 0.3, 0.0, 0.55)
+		_draw_character_sprite(g["center"], tex, game.player_facing < 0,
+			Color(0.788, 0.635, 0.153, a))
+
+
 func _draw_units() -> void:
 	var font := ThemeDB.fallback_font
 	var r: float = game.TILE * 0.36  # unit circle radius, scaled to TILE
@@ -353,14 +372,22 @@ func _draw_units() -> void:
 		var pos: Vector2i = u["pos"]
 		var c: Vector2 = _tile_center(pos)
 		if bool(u["is_player"]):
+			# Battle walk/dash (ronde ini): selama animasi gerak, token
+			# digambar di posisi RENDER (interpolasi pixel), bukan di
+			# tile logika (yang sudah pindah ke tujuan) — + frame jalan
+			# dari mesin animasi (bukan dari jam global).
+			var pwf := walk_frame
+			if game.battle_walk_active or game.battle_walk_freeze > 0.0:
+				c = game.battle_walk_render_center
+				pwf = int(game.battle_walk_frame)
 			# Pemain: sprite per Sequence (Seer/Clown/Magician) atau
 			# lingkaran cahaya bulan + cincin putih + huruf S (fallback).
 			var seq := int(game.player.get("sequence", 9))
 			var pkey := "player_seer" if seq == 9 else ("player_clown" if seq == 8 else "player_magician")
-			var ptex: Texture2D = _sprite_for(pkey, walk_frame)
+			var ptex: Texture2D = _sprite_for(pkey, pwf)
 			var bob := 0.0
 			if ptex != null and not sprites.has(pkey + "_walk_1"):
-				bob = 1.0 if walk_frame == 1 else 0.0
+				bob = 1.0 if pwf == 1 else 0.0
 			if ptex != null:
 				_draw_character_sprite(c, ptex, game.player_facing < 0, Color.WHITE, bob)
 			else:

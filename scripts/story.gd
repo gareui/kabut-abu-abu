@@ -25,6 +25,9 @@ const SUSPEND_VERSION := 1
 
 # Objective line per quest — satu label di village (§1.1).
 const OBJECTIVES := {
+	# Ronde A — Act 0 (Human Start): q0a Pandai Besi, q0b Ramuan Pertama.
+	"q0a": "Story — Act 0: Your First Weapon — Talk to the Blacksmith.",
+	"q0b": "Story — Act 0: Your First Potion — Brew the Seer potion (S9) at the Brew Workshop, then drink it.",
 	"q1": "Story — Act 1: The Empty Rooms — Ask Sergeant Dunn, then Mara.",
 	"q2": "Story — Act 1: The Empty Rooms — Investigate the Empty House (Contract Board).",
 	"q3": "Story — Act 2: The Harvest — Ask Old Thom, then clear the sewers.",

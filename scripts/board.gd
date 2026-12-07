@@ -71,6 +71,9 @@ const SPRITE_PATHS := {
 	"player_magician": "res://sprites/player/magician_idle.png",
 	"player_magician_walk_1": "res://sprites/player/magician_walk_1.png",
 	"player_magician_walk_2": "res://sprites/player/magician_walk_2.png",
+	# Ronde A — Human Start: pemain manusia biasa (Sequence 10).
+	"player_human": "res://sprites/player/human_idle.png",
+	"player_human_walk_1": "res://sprites/player/human_walk_1.png",
 	"brigand": "res://sprites/enemy/brigand_idle.png",
 	"brigand_walk_1": "res://sprites/enemy/brigand_walk_1.png",
 	"brigand_walk_2": "res://sprites/enemy/brigand_walk_2.png",
@@ -127,6 +130,33 @@ func _ready() -> void:
 	if ResourceLoader.exists("res://sprites/icons/status_burn.png"):
 		_burn_icon = load("res://sprites/icons/status_burn.png") as Texture2D
 	reload_sprites()
+
+
+# Sprite pemain per Sequence — Ronde A: Sequence 10 = manusia biasa.
+static func player_sprite_key(seq: int) -> String:
+	if seq == 10:
+		return "player_human"
+	if seq == 9:
+		return "player_seer"
+	if seq == 8:
+		return "player_clown"
+	return "player_magician"
+
+
+# Ikon senjata di tangan (Ronde A): cache kecil — ikon 32x32 dari
+# GameData.WEAPONS, digambar 18x18 di samping token pemain.
+var _weapon_icon_cache: Dictionary = {}
+
+
+func _weapon_icon_tex(wid: String) -> Texture2D:
+	if wid == "" or not GameData.WEAPONS.has(wid):
+		return null
+	if _weapon_icon_cache.has(wid):
+		return _weapon_icon_cache[wid]
+	var tex := load_sprite(str((GameData.WEAPONS[wid] as Dictionary).get("icon", "")), Vector2i(32, 32))
+	if tex != null:
+		_weapon_icon_cache[wid] = tex
+	return tex
 
 
 # Muat (ulang) semua sprite: custom menang atas generate (§3.8 + override).
@@ -359,7 +389,7 @@ func _draw_battle_ghosts() -> void:
 	if game.battle_walk_ghosts.is_empty():
 		return
 	var seq := int(game.player.get("sequence", 9))
-	var pkey := "player_seer" if seq == 9 else ("player_clown" if seq == 8 else "player_magician")
+	var pkey := BoardView.player_sprite_key(seq)
 	var tex: Texture2D = _sprite_for(pkey, 1)
 	if tex == null:
 		return
@@ -401,7 +431,7 @@ func _draw_units() -> void:
 			# Pemain: sprite per Sequence (Seer/Clown/Magician) atau
 			# lingkaran cahaya bulan + cincin putih + huruf S (fallback).
 			var seq := int(game.player.get("sequence", 9))
-			var pkey := "player_seer" if seq == 9 else ("player_clown" if seq == 8 else "player_magician")
+			var pkey := BoardView.player_sprite_key(seq)
 			var ptex: Texture2D = _sprite_for(pkey, pwf)
 			var bob := 0.0
 			if ptex != null and not sprites.has(pkey + "_walk_1"):
@@ -429,6 +459,11 @@ func _draw_units() -> void:
 				draw_circle(c, r, pbody)
 				draw_arc(c, r, 0, TAU, 32, Color(0.95, 0.95, 1.0), 2.0)
 				_draw_centered_text(font, c + Vector2(0, letter_dy), "S", letter_size, Color(0.08, 0.08, 0.14))
+			# Ronde A: senjata di tangan — ikon kecil di sisi tangan pemain.
+			var wtex := _weapon_icon_tex(str(game.player.get("weapon", "")))
+			if wtex != null:
+				var hx := 16.0 if game.player_facing >= 0 else -16.0
+				draw_texture_rect(wtex, Rect2(c + Vector2(hx - 9, -26), Vector2(18, 18)), false, Color.WHITE, false)
 			_draw_hp_bar(c + Vector2(-game.TILE * 0.32, hp_dy), game.player["hp"],
 				int(game.player.get("max_hp", game.PLAYER_MAX_HP)))  # Tahap 3: max HP naik tiap Sequence
 			_draw_flash_at(pos)
@@ -585,7 +620,7 @@ func _draw_illusion() -> void:
 	var c := _tile_center(t)
 	var r: float = game.TILE * 0.36
 	var seq := int(game.player.get("sequence", 9))
-	var pkey := "player_seer" if seq == 9 else ("player_clown" if seq == 8 else "player_magician")
+	var pkey := BoardView.player_sprite_key(seq)
 	var ptex: Texture2D = _sprite_for(pkey)
 	if ptex != null:
 		_draw_character_sprite(c, ptex, game.player_facing < 0, Color(1, 1, 1, 0.45))

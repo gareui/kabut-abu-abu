@@ -39,10 +39,18 @@ extends RefCounted
 const SAVE_PATH := "user://kabut-abu-abu-save.json"
 
 # Nilai awal new game (§4 dokumen: Seer S9 — HP 20, SP 10, Madness 0).
+# Ronde A: new_game() tetap start Beyonder S9 (dipakai autotest lama +
+# backfill save — lihat load()). Run baru yang SESUNGGUHNYA memakai
+# new_game_human(weapon) lewat layar character creation (_on_new_game).
 const START_HP := 20
 const START_SP := 10
 const START_GOLD := 50
 const START_SEQUENCE := 9
+# Ronde A — Human Start (DESIGN §1.3): manusia biasa, Sequence 10.
+const HUMAN_SEQUENCE := 10
+const HUMAN_MAX_HP := 16
+const HUMAN_MAX_SP := 0
+const SAVE_VERSION := 2
 
 var data: Dictionary = {}
 
@@ -109,11 +117,58 @@ func new_game() -> Dictionary:
 		# Fase 4: kontrak aktif sudah pernah dimasuki? (§5.1 — confirm
 		# ambil kontrak baru hanya bila kontrak aktif berprogres).
 		"active_contract_started": false,
+		# Ronde A — Human Start (DESIGN §7.2, save v2):
+		#   save_version: 2. Save tanpa field ini = v1 -> migrasi di load().
+		#   phase: "human" (Act 0) | "beyonder" (Act 1+).
+		#   human_done: Act 0 selesai (sudah minum potion S9).
+		#   weapon: senjata permanen yang dipakai (GameData.WEAPONS).
+		#   weapons_owned: semua senjata yang dimiliki.
+		#   ammo: peluru di dalam magasin senjata saat ini.
+		#   fear: Ketakutan 0-100 — meter yang SAMA dengan Madness, nama
+		#     berbeda selama fase manusia (disinkronkan ke madness di save()).
+		"save_version": SAVE_VERSION,
+		"phase": "beyonder",
+		"human_done": true,
+		"weapon": "belati_tua",
+		"weapons_owned": ["belati_tua"],
+		"ammo": 0,
+		"fear": 0,
 	}
 	return data
 
 
+# Ronde A — run baru sebagai manusia biasa (DESIGN §1): HP 16, SP 0,
+# tanpa characteristic, Ketakutan 0, senjata = pilihan character creation.
+# Story mulai Act 0 quest q0a (Pandai Besi). Dipakai _begin_human_run.
+func new_game_human(weapon_id: String) -> Dictionary:
+	var d := new_game()
+	d["sequence"] = HUMAN_SEQUENCE
+	d["max_hp"] = HUMAN_MAX_HP
+	d["hp"] = HUMAN_MAX_HP
+	d["max_sp"] = HUMAN_MAX_SP
+	d["sp"] = HUMAN_MAX_SP
+	d["madness"] = 0
+	d["fear"] = 0
+	d["phase"] = "human"
+	d["human_done"] = false
+	var w := weapon_id if GameData.WEAPONS.has(weapon_id) else "revolver"
+	d["weapon"] = w
+	d["weapons_owned"] = [w]
+	var mag := int((GameData.WEAPONS[w] as Dictionary).get("mag", 0))
+	d["ammo"] = mag
+	var st: Dictionary = d.get("story", {})
+	st["act"] = 0
+	st["quest"] = "q0a"
+	d["story"] = st
+	data = d
+	return data
+
+
 func save() -> bool:
+	# Ronde A: Ketakutan dan Madness adalah SATU meter — "fear" di save
+	# selalu sama dengan "madness" saat ini (nama saja yang berbeda di
+	# fase manusia). Sinkron di sini supaya tidak ada jalur yang lupa.
+	data["fear"] = int(data.get("madness", 0))
 	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if f == null:
 		push_error("GameState.save: tidak bisa menulis " + SAVE_PATH)
@@ -136,6 +191,9 @@ func load() -> bool:
 		push_error("GameState.load: isi save rusak (bukan Dictionary).")
 		return false
 	data = parsed
+	# Ronde A: catat dulu apakah save ini v1 — backfill di bawah akan
+	# menambah save_version dari default, jadi ceknya harus sebelum itu.
+	var had_version: bool = parsed.has("save_version")
 	# Lengkapi field yang mungkin belum ada di save lama (kompatibilitas).
 	# PENTING: default diambil dari instance SEMENTARA — memanggil
 	# new_game() di instance ini akan menimpa `data` dengan state baru
@@ -145,6 +203,25 @@ func load() -> bool:
 	for k in defaults.keys():
 		if not data.has(k):
 			data[k] = defaults[k]
+	# Ronde A — migrasi save v1 -> v2 (DESIGN §7.2): save tanpa
+	# save_version dianggap v1 = pemain SUDAH Beyonder. Fase manusia
+	# hanya untuk run baru; angka combat save lama TIDAK berubah
+	# (Belati Tua dmg 5 = serangan dasar lama). Semua isi lain
+	# (characteristics, inventaris, gold, quest, ending, ritual,
+	# pencernaan) tidak disentuh.
+	if not had_version:
+		data["save_version"] = SAVE_VERSION
+		data["phase"] = "beyonder"
+		data["human_done"] = true
+		if str(data.get("weapon", "")) == "":
+			data["weapon"] = "belati_tua"
+		var owned: Array = data.get("weapons_owned", [])
+		if not owned.has(str(data.get("weapon", "belati_tua"))):
+			owned.append(str(data.get("weapon", "belati_tua")))
+		data["weapons_owned"] = owned
+		data["fear"] = int(data.get("madness", 0))
+		if not data.has("ammo"):
+			data["ammo"] = 0
 	return true
 
 

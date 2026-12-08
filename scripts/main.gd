@@ -6564,6 +6564,26 @@ func _make_button(text: String, font_size: int = 16) -> Button:
 	return b
 
 
+# Fix desa-bawah: rampingkan satu tombol dengan menggandakan stylebox
+# tiap state-nya lalu mengecilkan margin vertikal (8 -> margin_v).
+# Stylebox apply_button dibuat baru per tombol, jadi duplicate() di sini
+# aman — tombol lain tidak ikut berubah. State pressed mempertahankan
+# geseran teks 1 px (top +1 / bottom -1).
+func _slim_button_margins(b: Button, margin_v: int) -> void:
+	for state in ["normal", "hover", "pressed", "disabled"]:
+		var sb := b.get_theme_stylebox(state) as StyleBoxFlat
+		if sb == null:
+			continue
+		var slim := sb.duplicate() as StyleBoxFlat
+		if state == "pressed":
+			slim.content_margin_top = margin_v + 1
+			slim.content_margin_bottom = margin_v - 1
+		else:
+			slim.content_margin_top = margin_v
+			slim.content_margin_bottom = margin_v
+		b.add_theme_stylebox_override(state, slim)
+
+
 func _make_big_button(text: String) -> Button:
 	var b := _make_button(text, 18)
 	b.custom_minimum_size = Vector2(0, 48)
@@ -6609,12 +6629,12 @@ func _make_title_label(text: String, size: int = 32,
 # A stat chip: one small pixel icon + one short value (UI simplify round).
 # Returns [icon TextureRect, value Label] so callers can swap the icon
 # (Sequence sprite) or rewrite the value on refresh.
-func _make_stat_chip(parent: Control, icon_path: String) -> Array:
+func _make_stat_chip(parent: Control, icon_path: String, font_size: int = 16, icon_size: int = 24) -> Array:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	parent.add_child(row)
 	var icon := TextureRect.new()
-	icon.custom_minimum_size = Vector2(24, 24)
+	icon.custom_minimum_size = Vector2(icon_size, icon_size)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -6622,7 +6642,7 @@ func _make_stat_chip(parent: Control, icon_path: String) -> Array:
 	if icon_path != "":
 		icon.texture = load(icon_path) as Texture2D
 	row.add_child(icon)
-	var lab := _make_label("", 16)
+	var lab := _make_label("", font_size)
 	# One-line chips: autowrap OFF, so the HBox gives the label its full
 	# text width (an autowrapping Label inside an HBox collapses to the
 	# longest word and wraps into a tall stack).
@@ -8043,14 +8063,19 @@ func _how_to_play_text() -> String:
 # --- Screen: Village (Tingen) ----------------------------------------------
 func _build_village_screen() -> void:
 	var v := _new_screen("village")
-	# Tugas 2: jarak antar-baris dipangkas (12 -> 8) + tile papan 60 px,
-	# supaya papan + baris utilitas + pesan muat di 720 px tanpa scroll.
-	v.add_theme_constant_override("separation", 8)
+	# Fix desa-bawah 8 Des 07:35 WIB: konten desa 768 px > viewport
+	# 688 px — tombol bawah (USE BANDAGE / SETTINGS / TESTER) jatuh di
+	# bawah fold. Seluruh layar dipadatkan supaya muat 688 px TANPA
+	# scroll (papan 240 px TIDAK disentuh — itu pusat visual desa):
+	# jarak antar-baris 8 -> 6, judul 30 -> 26, divider 12 -> 6.
+	v.add_theme_constant_override("separation", 6)
 
-	v.add_child(_make_title_label("TINGEN", 30, UITheme.PARCHMENT, true))
+	v.add_child(_make_title_label("TINGEN", 26, UITheme.PARCHMENT, true))
 	v.add_child(_make_label("Village — Kingdom of Loen, 1349",
 		16, UITheme.TEXT_MUTED, true))
-	v.add_child(UITheme.make_divider())
+	var vdiv := UITheme.make_divider()
+	vdiv.custom_minimum_size = Vector2(0, 6)
+	v.add_child(vdiv)
 
 	# Stats as icon chips (UI simplify round): the same 9 facts as the old
 	# paragraph, but one icon + one short value each — no wall of text.
@@ -8058,35 +8083,51 @@ func _build_village_screen() -> void:
 	# tanpa bingkai) — chip stat + baris senjata/artifact dengan ikon,
 	# tombol aksi yang jelas, dan tanpa satu pun paragraf panjang.
 	var stats_card := UITheme.make_card()
+	# Fix desa-bawah: padding kartu 12 -> 8 (override lokal, BUKAN
+	# card_style global — kartu lain tidak berubah).
+	var stats_style := UITheme.card_style()
+	stats_style.content_margin_left = 8
+	stats_style.content_margin_right = 8
+	stats_style.content_margin_top = 8
+	stats_style.content_margin_bottom = 8
+	stats_card.add_theme_stylebox_override("panel", stats_style)
 	var stats_box := VBoxContainer.new()
-	stats_box.add_theme_constant_override("separation", 6)
+	stats_box.add_theme_constant_override("separation", 4)
 	stats_card.add_child(stats_box)
 	v.add_child(stats_card)
 	var chip_row1 := HBoxContainer.new()
 	chip_row1.add_theme_constant_override("separation", 18)
 	stats_box.add_child(chip_row1)
-	village_gold_label = _make_stat_chip(chip_row1, "res://sprites/icons/coin.png")[1]
-	village_hp_label = _make_stat_chip(chip_row1, "res://sprites/icons/heart.png")[1]
-	village_sp_label = _make_stat_chip(chip_row1, "res://sprites/icons/sp.png")[1]
-	village_madness_label = _make_stat_chip(chip_row1, "res://sprites/icons/madness.png")[1]
+	# Fix desa-bawah: chip baris 1-2 font 15 (baris 25 -> 24 px).
+	village_gold_label = _make_stat_chip(chip_row1, "res://sprites/icons/coin.png", 15)[1]
+	village_hp_label = _make_stat_chip(chip_row1, "res://sprites/icons/heart.png", 15)[1]
+	village_sp_label = _make_stat_chip(chip_row1, "res://sprites/icons/sp.png", 15)[1]
+	village_madness_label = _make_stat_chip(chip_row1, "res://sprites/icons/madness.png", 15)[1]
 	var chip_row2 := HBoxContainer.new()
 	chip_row2.add_theme_constant_override("separation", 18)
 	stats_box.add_child(chip_row2)
-	var seq_chip := _make_stat_chip(chip_row2, "")
+	var seq_chip := _make_stat_chip(chip_row2, "", 15)
 	village_seq_icon = seq_chip[0]
 	village_seq_label = seq_chip[1]
-	village_contract_label = _make_stat_chip(chip_row2, "res://sprites/icons/contract.png")[1]
-	village_digestion_label = _make_stat_chip(chip_row2, "res://sprites/icons/potion.png")[1]
+	village_contract_label = _make_stat_chip(chip_row2, "res://sprites/icons/contract.png", 15)[1]
+	village_digestion_label = _make_stat_chip(chip_row2, "res://sprites/icons/potion.png", 15)[1]
 	# Anchors + wounds share one row (Ronde UI): keduanya pendek, dan
 	# baris keempat yang lama membuat panel status terlalu tinggi.
 	var chip_row3 := HBoxContainer.new()
 	chip_row3.add_theme_constant_override("separation", 18)
 	stats_box.add_child(chip_row3)
-	village_anchor_label = _make_stat_chip(chip_row3, "res://sprites/icons/anchor.png")[1]
+	village_anchor_label = _make_stat_chip(chip_row3, "res://sprites/icons/anchor.png", 13, 20)[1]
 	# Wounds get their own chip in the same row: a wound list can exceed
 	# the 752 px column, and a clipped wound line would hide (bleeding) /
 	# (infected) — the two words that matter most.
-	village_wound_label = _make_stat_chip(chip_row3, "res://sprites/icons/wound.png")[1]
+	village_wound_label = _make_stat_chip(chip_row3, "res://sprites/icons/wound.png", 13, 20)[1]
+	# Fix desa-bawah: baris ini dulu 81 px (wounds 3 baris di 16 px pada
+	# lebar 325 px). Font 13 + ikon 20 + porsi lebar wounds 1,7x anchor
+	# membuat kasus TERBURUK (4 luka Severe (bleeding) (infected),
+	# ~140 char, + 3 anchor "✗ lost", ~77 char) muat 2 baris tiap sisi
+	# — baris jadi 44 px dalam SEMUA keadaan, bukan 81 px.
+	(village_anchor_label.get_parent() as Control).size_flags_stretch_ratio = 1.0
+	(village_wound_label.get_parent() as Control).size_flags_stretch_ratio = 1.7
 	# Fix load 8 Des 06:16 WIB: label anchor + wounds AUTOWRAP_OFF dengan
 	# teks panjang (mis. "Head Severe (bleeding) (infected), Torso ...")
 	# memaksa lebar minimum kartu status > kolom 752 px → panel layar
@@ -8104,12 +8145,15 @@ func _build_village_screen() -> void:
 	(village_wound_label.get_parent() as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	# Acting principle: kept in full (it tells the player how digestion
 	# works), but as one small muted line under the chips, not inside a
-	# 9-line paragraph.
-	village_principle_label = _make_label("", 14, UITheme.TEXT_MUTED)
+	# 9-line paragraph. Fix desa-bawah: 13 px (teks terpanjang 84 char
+	# tetap 1 baris pada lebar kartu).
+	village_principle_label = _make_label("", 13, UITheme.TEXT_MUTED)
 	stats_box.add_child(village_principle_label)
 
 	# Fase 4 (§1.1): Story line — satu label objective, selalu terlihat.
-	story_label = _make_label("", 15, UITheme.GOLD)
+	# Fix desa-bawah: 14 px (objective terpanjang q0b ~104 char tetap
+	# 1 baris pada lebar kartu; di 15 px nyaris membungkus).
+	story_label = _make_label("", 14, UITheme.GOLD)
 	stats_box.add_child(story_label)
 
 	# Ronde A: senjata yang dipakai. Ronde UI: baris senjata — ikon +
@@ -8133,7 +8177,11 @@ func _build_village_screen() -> void:
 	village_ammo_pips_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	wrow.add_child(village_ammo_pips_box)
 	var wswap := _make_button("GANTI SENJATA", 13)
-	wswap.custom_minimum_size = Vector2(0, 30)
+	# Fix desa-bawah: tombol kartu 34 -> 28 px (margin vertikal stylebox
+	# 8 -> 5; stylebox dibuat baru per tombol di apply_button, jadi
+	# override ini lokal — tombol lain tidak berubah).
+	_slim_button_margins(wswap, 5)
+	wswap.custom_minimum_size = Vector2(0, 28)
 	wswap.pressed.connect(func() -> void: show_screen("shop"))
 	wrow.add_child(wswap)
 
@@ -8156,7 +8204,8 @@ func _build_village_screen() -> void:
 	village_artifact_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	arow.add_child(village_artifact_label)
 	var aforged := _make_button("LIHAT FORGE", 13)
-	aforged.custom_minimum_size = Vector2(0, 30)
+	_slim_button_margins(aforged, 5)
+	aforged.custom_minimum_size = Vector2(0, 28)
 	aforged.pressed.connect(func() -> void: show_screen("forge"))
 	arow.add_child(aforged)
 
@@ -8165,7 +8214,7 @@ func _build_village_screen() -> void:
 	# langsung. Tidak ada lagi daftar tombol di samping.
 	_build_village_board(v)
 	v.add_child(_make_label("Tap a building or a person — Raka walks there.",
-		14, UITheme.TEXT_MUTED, true))
+		13, UITheme.TEXT_MUTED, true))
 
 	# Fase 3: use Bandage / Sedative in the village (free action) +
 	# Settings — baris utilitas kecil di bawah papan (bukan fungsi desa,
@@ -8196,7 +8245,7 @@ func _build_village_screen() -> void:
 	tester_button_village.pressed.connect(_show_admin_panel)
 	item_row.add_child(tester_button_village)
 
-	village_msg = _make_label("", 15, UITheme.GOLD, true)
+	village_msg = _make_label("", 14, UITheme.GOLD, true)
 	v.add_child(village_msg)
 
 
@@ -11218,12 +11267,17 @@ func _print_village_rects(tag: String) -> void:
 		var vb: Control = sc.get_child(0) as Control
 		if vb != null:
 			print("VILLAGE-RECTS %s: vbox pos=%s size=%s min=%s" % [tag, str(vb.position), str(vb.size), str(vb.get_combined_minimum_size())])
-			if vb.get_child_count() > 0:
-				var t: Control = vb.get_child(0) as Control
-				print("VILLAGE-RECTS %s: title global=%s size=%s" % [tag, str(t.get_global_rect().position), str(t.get_global_rect().size)])
+			for i in range(vb.get_child_count()):
+				var c: Control = vb.get_child(i) as Control
+				print("VILLAGE-RECTS %s: vbox[%d] %s global=%s size=%s min=%s" % [tag, i, str(c.get_class()) + "/" + c.name, str(c.get_global_rect().position), str(c.get_global_rect().size), str(c.get_combined_minimum_size())])
 			if vb.get_child_count() > 3:
 				var card: Control = vb.get_child(3) as Control
 				print("VILLAGE-RECTS %s: stats-card global=%s size=%s min=%s" % [tag, str(card.get_global_rect().position), str(card.get_global_rect().size), str(card.get_combined_minimum_size())])
+				var sb: Control = card.get_child(0) as Control
+				if sb != null:
+					for j in range(sb.get_child_count()):
+						var cc: Control = sb.get_child(j) as Control
+						print("VILLAGE-RECTS %s: stats[%d] global=%s size=%s min=%s" % [tag, j, str(cc.get_global_rect().position), str(cc.get_global_rect().size), str(cc.get_combined_minimum_size())])
 	if village_wound_label != null:
 		print("VILLAGE-RECTS %s: wound label global=%s size=%s min=%s text='%s'" % [tag, str(village_wound_label.get_global_rect().position), str(village_wound_label.get_global_rect().size), str(village_wound_label.get_combined_minimum_size()), village_wound_label.text])
 

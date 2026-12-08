@@ -863,6 +863,51 @@ hanya cara render (flat -> stack). Dibangun NATIVE di Godot (GDScript)
   `round-spritestack` tetap di `18b3585` (tanpa force-push);
   perbaikan ini commit di atasnya.
 
+## Fix Potongan Bawah Desa (8 Dec 2026, tag `fix-village-bottom`)
+
+Klein 8 Des 07:35 WIB menyetujui perbaikan: layar desa terpotong di
+BAWAH — konten 768 px vs viewport scroll 688 px, tombol USE BANDAGE /
+USE SEDATIVE / SETTINGS / TESTER jatuh di bawah fold. Pre-existing
+(terverifikasi identik di base `5bbaad2`), bukan regresi Sprite Stack.
+Rollback: tag `round-spritestack` (`18b3585`).
+
+- **Diagnosis (rect dump `--screenshot-village-load`, FRESH = LOAD):**
+  vbox 768 = judul 42 + subtitle 25 + divider 12 + kartu status 304 +
+  papan 240 + hint 22 + baris utilitas 44 + pesan 23 + separasi 7x8.
+  Penyebab utama kartu status 304 px: baris anchor+wounds 81 px
+  (wounds 3 baris di font 16 pada lebar 325 px) + padding kartu 24 +
+  separasi 6x6 + tombol kartu 34 px. Papan 240 px TIDAK disentuh —
+  pusat visual desa; `village_board_bg.gd` punya konstanta tile
+  sendiri, jadi mengecilkan tile akan mengacaukan latar.
+- **Perbaikan (`scripts/main.gd` saja):** separasi vbox 8 -> 6; judul
+  30 -> 26; divider 12 -> 6; padding kartu 12 -> 8 (override stylebox
+  lokal, bukan `card_style` global); separasi kartu 6 -> 4; chip
+  baris 1-2 font 16 -> 15; baris anchor+wounds font 16 -> 13, ikon
+  24 -> 20, porsi lebar wounds:anchor 1,7:1,0 (wounds terburuk 4x
+  Severe (bleeding) (infected) ~140 char + anchor 3x "✗ lost" ~77
+  char kini muat 2 baris tiap sisi — baris 81 -> 45 px dalam SEMUA
+  keadaan); principle 14 -> 13, story 15 -> 14 (objective terpanjang
+  q0b ~101 char tetap 1 baris); tombol GANTI SENJATA / LIHAT FORGE
+  34 -> 28 px (margin vertikal stylebox 8 -> 5 via
+  `_slim_button_margins`, duplikat stylebox per tombol — tombol lain
+  tidak berubah); hint 14 -> 13, pesan 15 -> 14. Baris utilitas
+  tetap 44 px (touch target). `_make_stat_chip` kini terima
+  `font_size` + `icon_size` (default 16/24, pemakaian lama tak berubah).
+- **Hasil:** vbox 768 -> 670 px (margin 18 px di bawah viewport 688),
+  kartu status 304 -> 234 px, scroll vertikal 0 di FRESH maupun LOAD
+  — judul terpotong di ATAS (dulu: scroll konten > viewport) ikut
+  selesai karena tidak ada lagi scroll sama sekali. Kasus terburuk
+  sintetis (4 luka + 3 anchor hilang) diukur 670 px; q0b diukur tetap
+  1 baris. TIDAK berubah: balance gameplay, format save, papan desa,
+  branch `status-revision-unreleased`.
+- **Verification:** check-only 0 error semua 11 script; sweep penuh
+  40/40 PASS (39 + `--autotest-hit-pause`, termasuk
+  `autotest-manual-leave` yang dulu flake); screenshot Xvfb 1280x720
+  dibaca langsung (`/tmp/lotm-shot-village-load.png`, kondisi desa
+  segar FRESH): judul TINGEN utuh, kartu status ringkas (wounds 2
+  baris terbaca penuh), papan utuh, hint utuh, USE BANDAGE (0) /
+  USE SEDATIVE (0) / SETTINGS / TESTER utuh — tanpa scrollbar.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

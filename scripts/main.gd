@@ -7131,27 +7131,29 @@ func _build_dialogue_panel() -> void:
 	vbox.add_child(row)
 	# Portrait in a thin bronze frame.
 	# Ronde Sprite Stack: FIGUR STACK BESAR (pengganti rencana portrait
-	# wajah flat) — figur stack utuh 20x40 tampil 60x120 px (skala 3x),
-	# seperti panel kiri ref 08; frame perunggu mengikuti aspek 20:40.
+	# wajah flat) — figur stack utuh 20x40 tampil 80x160 px (skala 4x,
+	# integer supaya pixel tetap rapi), seperti panel kiri ref 08;
+	# frame perunggu mengikuti aspek 20:40. (60x120 dinilai terlalu
+	# kecil saat verifikasi ronde — figur harus BESAR dan dominan.)
 	var portrait_frame := PanelContainer.new()
 	portrait_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
 	dialogue_portrait_frame = portrait_frame
 	row.add_child(portrait_frame)
 	dialogue_portrait = TextureRect.new()
-	dialogue_portrait.custom_minimum_size = Vector2(60, SpriteStack.STACKED_H * 3)
+	dialogue_portrait.custom_minimum_size = Vector2(80, SpriteStack.STACKED_H * 4)
 	dialogue_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	portrait_frame.add_child(dialogue_portrait)
 	dialogue_fallback = _make_label("?", 40, UITheme.INK, true)
-	dialogue_fallback.custom_minimum_size = Vector2(60, SpriteStack.STACKED_H * 3)
+	dialogue_fallback.custom_minimum_size = Vector2(80, SpriteStack.STACKED_H * 4)
 	row.add_child(dialogue_fallback)
 	# Long NPC lines scroll inside the panel instead of stretching it
 	# past the viewport (same drag-scroll handler as the screens).
 	dialogue_scroll = ScrollContainer.new()
 	dialogue_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	dialogue_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dialogue_scroll.custom_minimum_size = Vector2(0, SpriteStack.STACKED_H * 3)
+	dialogue_scroll.custom_minimum_size = Vector2(0, SpriteStack.STACKED_H * 4)
 	UITheme.style_scrollbar(dialogue_scroll.get_v_scroll_bar())
 	row.add_child(dialogue_scroll)
 	dialogue_text = _make_label("", 16, UITheme.INK)
@@ -8684,9 +8686,10 @@ func _build_shop_screen() -> void:
 	thom_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
 	thom_row.add_child(thom_frame)
 	var thom_portrait := TextureRect.new()
-	# Figur stack 20x40 tampil 50x100 px (skala 2.5x); frame perunggu
-	# mengikuti aspek 20:40.
-	thom_portrait.custom_minimum_size = Vector2(50, int(2.5 * SpriteStack.STACKED_H))
+	# Figur stack 20x40 tampil 80x160 px (skala 4x, integer) — BESAR
+	# dan dominan di header toko seperti ref 09 (50x100 dinilai terlalu
+	# kecil saat verifikasi ronde); frame perunggu mengikuti aspek 20:40.
+	thom_portrait.custom_minimum_size = Vector2(80, SpriteStack.STACKED_H * 4)
 	thom_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	thom_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	thom_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -8708,9 +8711,14 @@ func _build_shop_screen() -> void:
 	shop_gold.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	thom_row.add_child(shop_gold)
 	# Dua kolom: grid kiri (scroll sendiri) + kartu detail kanan (tetap).
+	# Tinggi 344 px: header Thom 160 px (figur besar) + grid 344 +
+	# pesan + Back harus muat 688 px viewport tanpa scroll layar —
+	# 344 menampung baris item pertama UTUH termasuk label harga
+	# ("5 g · ×0" di bawah nama; di 330 label itu terpotong 14 px)
+	# sementara tombol Back tetap terlihat penuh.
 	var shop_main := HBoxContainer.new()
 	shop_main.add_theme_constant_override("separation", 12)
-	shop_main.custom_minimum_size = Vector2(0, 360)
+	shop_main.custom_minimum_size = Vector2(0, 344)
 	shop_main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	v.add_child(shop_main)
 	var grid_scroll := ScrollContainer.new()

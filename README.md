@@ -810,8 +810,8 @@ hanya cara render (flat -> stack). Dibangun NATIVE di Godot (GDScript)
   (`walk_frame`) — token "kedip-kedip" padahal diam; kini frame 0 saat
   diam (pemain sudah statis sejak Ronde UI).
 - **TextureRect karakter (`main.gd`):** portrait dialog = FIGUR STACK
-  BESAR 60x120 (pengganti rencana portrait wajah flat; frame perunggu
-  mengikuti aspek 20:40); portrait Thom di shop 50x100; portrait HUD
+  BESAR 80x160 (skala 4x; pengganti rencana portrait wajah flat; frame
+  perunggu mengikuti aspek 20:40); portrait Thom di shop 80x160; portrait HUD
   pemain 26x52; token desa 40x80 (pivot kaki (20, 80), posisi
   `c - (20, 74)` supaya kaki tetap menapak); ikon NPC desa (Mara /
   Thom / Dunn / Lena / Bram / Blacksmith) = figur stack ~30x60,
@@ -853,6 +853,15 @@ hanya cara render (flat -> stack). Dibangun NATIVE di Godot (GDScript)
   ability, tanpa terpotong), round-e enemy-walk (tikus tengah jalan
   frac 0.47 + squid + slash). Layar desa terpotong di bawah (konten
   768 px) TERBUKTI identik di base — pre-existing, bukan regresi.
+- **Perbaikan pasca-verifikasi (koordinator):** figur dialog 60x120
+  dan Thom 50x100 dinilai terlalu kecil untuk syarat 'BESAR' (item 3)
+  — diperbesar ke 80x160 (skala 4x, integer); tinggi grid toko 360 ->
+  344 px (tombol Back tetap terlihat penuh + label harga baris item
+  pertama utuh). Screenshot dialog + shop diambil ulang dan dibaca
+  langsung (figur Mara/Thom besar dan dominan, teks utuh, Back
+  penuh). Sweep penuh diulang: 40/40 PASS tanpa gagal. Tag
+  `round-spritestack` tetap di `18b3585` (tanpa force-push);
+  perbaikan ini commit di atasnya.
 
 ## Phase 4 changes
 

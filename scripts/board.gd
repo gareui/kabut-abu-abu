@@ -171,6 +171,9 @@ func _weapon_icon_tex(wid: String) -> Texture2D:
 # Dipakai _ready dan autotest-sprites (setelah menulis file custom uji).
 func reload_sprites() -> void:
 	sprites.clear()
+	# Ronde Sprite Stack: tekstur stack di-cache per tekstur — reload
+	# (mis. override custom baru) harus membuang cache basi.
+	SpriteStack.clear_cache()
 	for key in SPRITE_PATHS.keys():
 		var path: String = SPRITE_PATHS[key]
 		var tex := load_sprite(path, expected_size_for(key))
@@ -196,11 +199,20 @@ func _sprite_for(key: String, walk_frame: int = 0) -> Texture2D:
 # stretch (game-feel): skala dari KAKI (pivot tengah-bawah) — dash
 # (lebar ~1.6x) dan squash saat kena hit. Default ONE = gambar sama
 # persis seperti sebelumnya (rect dihitung dari kaki, bukan dari tengah).
+# Ronde Sprite Stack (8 Des 2026): tekstur digambar sebagai STACK
+# (SpriteStack: 20x28 -> 20x40, 7 pita) ke rect kaki-anchor 60x120 —
+# kaki TETAP di y=0 (tile yang sama), figur menjulang 3D ke atas.
+# Bayangan elips halus di bawah kaki menambatkan figur ke tanah.
 func _draw_character_sprite(center: Vector2, tex: Texture2D, flip_x: bool, modulate: Color, bob_px: float = 0.0, stretch: Vector2 = Vector2.ONE) -> void:
 	var feet := center + Vector2(0, 30 + bob_px)
+	draw_set_transform(feet + Vector2(0, 2), 0.0, Vector2(22, 6))
+	draw_circle(Vector2.ZERO, 1.0, Color(0, 0, 0, 0.30))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	var stex: Texture2D = SpriteStack.stack_texture(tex)
 	var sc := Vector2(stretch.x * (-1.0 if flip_x else 1.0), stretch.y)
 	draw_set_transform(feet, 0.0, sc)
-	draw_texture_rect(tex, Rect2(Vector2(-30, -84), Vector2(60, 84)), false, modulate, false)
+	var sh := float(SpriteStack.STACKED_H * 3)
+	draw_texture_rect(stex, Rect2(Vector2(-30, -sh), Vector2(60, sh)), false, modulate, false)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 # Lapisan visual Fase 2 ("juice") — murni kosmetik, tidak menyentuh logika.
@@ -460,7 +472,11 @@ func _draw_units() -> void:
 	var letter_size := int(game.TILE * 0.36)
 	var letter_dy: float = game.TILE * 0.125
 	var hp_dy: float = -game.TILE * 0.47
-	var walk_frame := int(time * 2.0) % 2
+	# Ronde Sprite Stack: IDLE = SATU FRAME STATIS untuk SEMUA unit.
+	# Dulu musuh diam memakai jam global (walk_frame) — token
+	# "kedip-kedip" padahal diam; sekarang frame 0 saat diam (pemain
+	# sudah statis sejak Ronde UI, board.gd ~481-488). Frame 1 hanya
+	# saat benar-benar berjalan (enemy_walk_frame, ikut jarak).
 	# Y-sort (§3.7): semua unit diurutkan per tile Y — baris bawah
 	# menumpang baris atas (kaki-overlap benar untuk top-down).
 	var units: Array = []
@@ -533,8 +549,8 @@ func _draw_units() -> void:
 		# Ronde E: musuh yang sedang berjalan digambar di posisi RENDER
 		# (interpolasi pixel) + frame jalan — pola yang sama dengan
 		# battle walk pemain. Tile logika (pos) sudah di tujuan; musuh
-		# yang diam memakai perilaku lama (tile + walk_frame global).
-		var ewf := walk_frame
+		# yang diam memakai frame 0 (idle statis, Ronde Sprite Stack).
+		var ewf := 0
 		if game.enemy_walk_active and game.enemy_walk_tile == pos:
 			c = game.enemy_walk_render_center
 			ewf = int(game.enemy_walk_frame)

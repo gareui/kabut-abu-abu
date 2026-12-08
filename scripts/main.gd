@@ -581,7 +581,11 @@ var village_walk_t := 0.0
 var village_walk_dur := 0.1
 var village_walk_target := ""  # id objek yang dibuka saat tiba ("" = jalan saja)
 var village_walk_target_tile := Vector2i(-1, -1)
-var village_walk_anim_t := 0.0
+# Ronde Sprite Stack: gait ikut JARAK (anti-selip), bukan jam 0.11 dtk.
+# village_walk_tiles = jarak tempuh (tile) jalan yang sedang berjalan;
+# village_walk_frame = 0/1 dari fraksi jarak dalam tile saat ini.
+var village_walk_tiles := 1
+var village_walk_frame := 0
 var village_walk_ghost_t := 0.0  # RETIRED (Ronde UI): jejak dash dihapus
 var village_ghosts: Array = []  # RETIRED (Ronde UI): selalu kosong
 var village_walk_speed_mult := 1.0  # test hook: autotest mempercepat jalan
@@ -605,7 +609,6 @@ var battle_walk_from_px := Vector2.ZERO  # pusat tile awal segmen (px papan)
 var battle_walk_to_px := Vector2.ZERO  # pusat tile tujuan segmen (px papan)
 var battle_walk_t := 0.0
 var battle_walk_dur := 0.1  # durasi segmen ini (total / jumlah tile)
-var battle_walk_anim_t := 0.0
 var battle_walk_frame := 0  # 0 = idle, 1 = walk_1 (dibaca board.gd)
 var battle_walk_render_center := Vector2.ZERO  # posisi render token saat ini
 var battle_walk_ghosts: Array = []  # RETIRED (Ronde UI): selalu kosong
@@ -639,7 +642,6 @@ var enemy_walk_from_px := Vector2.ZERO
 var enemy_walk_to_px := Vector2.ZERO
 var enemy_walk_t := 0.0
 var enemy_walk_dur := ENEMY_WALK_PER_TILE
-var enemy_walk_anim_t := 0.0
 var enemy_walk_frame := 0  # 0 = idle, 1 = walk_1 (dibaca board.gd)
 var enemy_walk_render_center := Vector2.ZERO  # posisi render musuh saat ini
 var _enemy_walk_ref: Dictionary = {}  # ref dict musuh yang berjalan (debug/test)
@@ -2060,7 +2062,6 @@ func _battle_begin_walk(from_tile: Vector2i, path: Array, end_turn: bool, dur_pe
 	# Ronde E: dur_per_seg > 0 memaksa durasi segmen (dash figurine 0,09 dtk/tile).
 	battle_walk_dur = dur_per_seg if dur_per_seg > 0.0 else _walk_duration(path.size()) / float(path.size())
 	battle_walk_active = true
-	battle_walk_anim_t = 0.0
 	battle_walk_frame = 0
 	battle_walk_render_center = battle_walk_from_px
 	_update_hud()
@@ -2080,11 +2081,10 @@ func _battle_update_walk(delta: float) -> void:
 	# (1 partikel per frame, ~5 partikel selama dash 0,09 dtk).
 	if battle_walk_gold and board != null:
 		board.spawn_gold_particle(battle_walk_render_center)
-	# Animasi jalan 2-frame (idle <-> walk_1, step 0.11 dtk).
-	battle_walk_anim_t += delta * battle_walk_speed_mult
-	if battle_walk_anim_t >= 0.11:
-		battle_walk_anim_t = 0.0
-		battle_walk_frame = 1 - battle_walk_frame
+	# Ronde Sprite Stack: gait ikut JARAK (anti-selip) — frame 1 di
+	# setengah segmen kedua, 0 di setengah pertama; frac MENTAH per
+	# segmen, BUKAN eased (kaki menapak di tanah, bukan meluncur).
+	battle_walk_frame = 1 if frac >= 0.5 else 0
 	if frac >= 1.0:
 		battle_walk_seg += 1
 		if battle_walk_seg >= battle_walk_path.size():
@@ -2200,7 +2200,6 @@ func _enemy_begin_walk(e: Dictionary, from_tile: Vector2i, to_tile: Vector2i) ->
 	enemy_walk_t = 0.0
 	enemy_walk_dur = ENEMY_WALK_PER_TILE
 	enemy_walk_active = true
-	enemy_walk_anim_t = 0.0
 	enemy_walk_frame = 0
 	enemy_walk_render_center = enemy_walk_from_px
 	# `e` hanya dipakai untuk kejelasan pemanggil (state disimpan di
@@ -2233,10 +2232,9 @@ func _enemy_update_walk(delta: float) -> void:
 	var frac := clampf(enemy_walk_t / enemy_walk_dur, 0.0, 1.0)
 	var e := frac * frac * (3.0 - 2.0 * frac)  # smoothstep sepanjang gerakan
 	enemy_walk_render_center = enemy_walk_from_px.lerp(enemy_walk_to_px, e)
-	enemy_walk_anim_t += delta
-	if enemy_walk_anim_t >= 0.11:
-		enemy_walk_anim_t = 0.0
-		enemy_walk_frame = 1 - enemy_walk_frame
+	# Ronde Sprite Stack: gait ikut JARAK (anti-selip) — frame 1 di
+	# setengah tile kedua, 0 di setengah pertama; frac mentah, bukan eased.
+	enemy_walk_frame = 1 if frac >= 0.5 else 0
 	if frac >= 1.0:
 		enemy_walk_active = false
 		enemy_walk_frame = 0
@@ -7132,25 +7130,28 @@ func _build_dialogue_panel() -> void:
 	row.add_theme_constant_override("separation", 16)
 	vbox.add_child(row)
 	# Portrait in a thin bronze frame.
+	# Ronde Sprite Stack: FIGUR STACK BESAR (pengganti rencana portrait
+	# wajah flat) — figur stack utuh 20x40 tampil 60x120 px (skala 3x),
+	# seperti panel kiri ref 08; frame perunggu mengikuti aspek 20:40.
 	var portrait_frame := PanelContainer.new()
 	portrait_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
 	dialogue_portrait_frame = portrait_frame
 	row.add_child(portrait_frame)
 	dialogue_portrait = TextureRect.new()
-	dialogue_portrait.custom_minimum_size = Vector2(60, 84)
+	dialogue_portrait.custom_minimum_size = Vector2(60, SpriteStack.STACKED_H * 3)
 	dialogue_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	dialogue_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	dialogue_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	portrait_frame.add_child(dialogue_portrait)
 	dialogue_fallback = _make_label("?", 40, UITheme.INK, true)
-	dialogue_fallback.custom_minimum_size = Vector2(60, 84)
+	dialogue_fallback.custom_minimum_size = Vector2(60, SpriteStack.STACKED_H * 3)
 	row.add_child(dialogue_fallback)
 	# Long NPC lines scroll inside the panel instead of stretching it
 	# past the viewport (same drag-scroll handler as the screens).
 	dialogue_scroll = ScrollContainer.new()
 	dialogue_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	dialogue_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	dialogue_scroll.custom_minimum_size = Vector2(0, 84)
+	dialogue_scroll.custom_minimum_size = Vector2(0, SpriteStack.STACKED_H * 3)
 	UITheme.style_scrollbar(dialogue_scroll.get_v_scroll_bar())
 	row.add_child(dialogue_scroll)
 	dialogue_text = _make_label("", 16, UITheme.INK)
@@ -7213,7 +7214,8 @@ func _update_dialogue_panel() -> void:
 		portrait_path = str(GameDialogue.DIALOGUE[dialogue_npc].get("portrait", ""))
 	var tex: Texture2D = null
 	if portrait_path != "":
-		tex = BoardView.load_sprite(portrait_path, BoardView.CHAR_SIZE)
+		# Ronde Sprite Stack: portrait dialog = figur stack 20x40.
+		tex = SpriteStack.stack_texture(BoardView.load_sprite(portrait_path, BoardView.CHAR_SIZE))
 	if tex != null:
 		dialogue_portrait.texture = tex
 		dialogue_portrait.visible = true
@@ -7537,7 +7539,10 @@ func _build_dungeon_hud() -> void:
 	portrait_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
 	vitals_top.add_child(portrait_frame)
 	player_portrait = TextureRect.new()
-	player_portrait.custom_minimum_size = Vector2(44, 44)
+	# Ronde Sprite Stack: figur stack 20x40 tampil 26x52 px (skala 1.3x)
+	# — selebar mungkin tanpa mendorong bar bawah (152 px) meluber:
+	# vitals = 52 + 15 + 22 + 24 + 3x2 = 119 <= 136 px tersedia.
+	player_portrait.custom_minimum_size = Vector2(26, int(1.3 * SpriteStack.STACKED_H))
 	player_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	player_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	player_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -7896,7 +7901,8 @@ func _update_portrait() -> void:
 		path = "res://sprites/player/clown_idle.png"
 	elif seq <= 7:
 		path = "res://sprites/player/magician_idle.png"
-	player_portrait.texture = load(path) as Texture2D
+	# Ronde Sprite Stack: portrait HUD = figur stack 20x40.
+	player_portrait.texture = SpriteStack.stack_texture(load(path) as Texture2D)
 
 
 # --- Screen: Title ---------------------------------------------------------
@@ -8238,10 +8244,11 @@ func _build_village_board(parent: VBoxContainer) -> void:
 	# Token pemain (tidak menelan tap).
 	village_player_token = TextureRect.new()
 	village_player_token.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Game-feel: pivot di kaki (tengah-bawah, (20, 56)) supaya stretch
+	# Game-feel: pivot di kaki (tengah-bawah, (20, 80)) supaya stretch
 	# dash (scale.x) melebar dari kaki, bukan dari tengah badan.
-	village_player_token.pivot_offset = Vector2(20, 56)
-	village_player_token.custom_minimum_size = Vector2(40, 56)
+	# Ronde Sprite Stack: token 40x80 (figur stack 20x40, skala 2x).
+	village_player_token.pivot_offset = Vector2(20, SpriteStack.STACKED_H * 2)
+	village_player_token.custom_minimum_size = Vector2(40, SpriteStack.STACKED_H * 2)
 	village_player_token.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	village_player_token.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	village_player_token.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -8332,6 +8339,11 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		# Sprite mengisi tombol (kecuali 16 px bawah untuk nameplate) —
 		# bangunan 48 px tampil ~38 px (dulu 28 px), NPC 20x28 tampil
 		# ~27x38 px, NEAREST supaya tetap chunky pixel.
+		# Ronde Sprite Stack: NPC menampilkan figur stack 20x40 — ikon
+		# menjulur ke ATAS tombol (kepala menumpang baris di atas, NPC
+		# berdiri di depan bangunan; tap area tombol TIDAK berubah).
+		# Figur tampil ~30x60 px: selebar dulu, ~1,6x lebih tinggi, kaki
+		# tetap di tempat yang sama.
 		var icon := TextureRect.new()
 		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		icon.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -8342,7 +8354,10 @@ func _build_village_board(parent: VBoxContainer) -> void:
 		var tex: Texture2D = null
 		var ipath := str(d["icon"])
 		if ipath.begins_with("res://sprites/npc/"):
-			tex = BoardView.load_sprite(ipath, BoardView.CHAR_SIZE)
+			tex = SpriteStack.stack_texture(BoardView.load_sprite(ipath, BoardView.CHAR_SIZE))
+			# Ikon setinggi 1.5x stack (60 px) dalam tombol 54 px minus
+			# 16 px nameplate (38 px): julur ke atas = 60 - 38 = 22 px.
+			icon.offset_top = 38.0 - 1.5 * float(SpriteStack.STACKED_H)
 		elif ResourceLoader.exists(ipath):
 			tex = load(ipath) as Texture2D
 		if tex != null:
@@ -8410,7 +8425,10 @@ func _village_player_sprite(walking: bool) -> Texture2D:
 	elif seq <= 7:
 		base = "magician"
 	var suffix := "_walk_1" if walking else "_idle"
-	return BoardView.load_sprite("res://sprites/player/%s%s.png" % [base, suffix], BoardView.CHAR_SIZE)
+	# Ronde Sprite Stack: token desa menampilkan figur stack 20x40
+	# (bukan flat 20x28) — geometri token 40x80, pivot (20, 80).
+	return SpriteStack.stack_texture(
+		BoardView.load_sprite("res://sprites/player/%s%s.png" % [base, suffix], BoardView.CHAR_SIZE))
 
 
 # Pusat tile dalam koordinat papan.
@@ -8422,7 +8440,7 @@ func _village_snap_token() -> void:
 	if village_player_token == null:
 		return
 	var c := _village_tile_center(village_player_tile)
-	village_player_token.position = c - Vector2(20, 50)
+	village_player_token.position = c - Vector2(20, SpriteStack.STACKED_H * 2 - 6)
 	_village_place_light()
 
 
@@ -8444,7 +8462,7 @@ func _village_place_light() -> void:
 	if village_player_light == null or village_player_token == null:
 		return
 	# Tengah cahaya di kaki token (pusat token + (0, ~0) ke bawah).
-	var feet := village_player_token.position + Vector2(20, 50)
+	var feet := village_player_token.position + Vector2(20, SpriteStack.STACKED_H * 2 - 6)
 	village_player_light.position = feet - Vector2(32, 32)
 
 
@@ -8485,7 +8503,8 @@ func _village_begin_walk(dest_tile: Vector2i, oid: String) -> void:
 	if oid != "":
 		_village_set_target_glow(oid)
 	# Posisi sekarang (pusat token) sebagai awal — retarget mulus.
-	var cur := village_player_token.position + Vector2(20, 50)
+	# Token stack 40x80: kaki di posisi + (20, 74) (dulu 20x56 / (20, 50)).
+	var cur := village_player_token.position + Vector2(20, SpriteStack.STACKED_H * 2 - 6)
 	var to := _village_tile_center(dest_tile)
 	if cur.distance_to(to) < 1.0:
 		village_player_tile = dest_tile
@@ -8499,10 +8518,11 @@ func _village_begin_walk(dest_tile: Vector2i, oid: String) -> void:
 	# 3 tile 1.20 dtk, 7 tile dicap 2.00 dtk. DULU: dash 0.09 dtk/tile +
 	# jejak emas + freeze 180 ms + stretch — dihapus.
 	village_walk_dur = _walk_duration(dist_tiles)
+	village_walk_tiles = dist_tiles
 	village_walk_target = oid
 	village_walk_target_tile = dest_tile
 	village_walk_active = true
-	village_walk_anim_t = 0.0
+	village_walk_frame = 0
 	# "Recognize" tujuan: marker emas langsung terlihat di tile tujuan
 	# (frame yang sama dengan tap), lalu token berjalan ke sana.
 	_village_show_dest_marker(dest_tile)
@@ -8540,17 +8560,20 @@ func _village_update_walk(delta: float) -> void:
 	# jalan; tidak ada lagi ease-out dash / stretch / freeze.
 	var e := frac * frac * (3.0 - 2.0 * frac)
 	var pos: Vector2 = village_walk_from.lerp(village_walk_to, e)
-	village_player_token.position = pos - Vector2(20, 50)
+	village_player_token.position = pos - Vector2(20, SpriteStack.STACKED_H * 2 - 6)
 	_village_place_light()
-	# Animasi jalan 2-frame (idle <-> walk_1, step 0.11 dtk) HANYA saat
-	# berjalan — saat diam tekstur tetap idle (tidak ada swap idle).
-	village_walk_anim_t += delta * village_walk_speed_mult
-	if village_walk_anim_t >= 0.11:
-		village_walk_anim_t = 0.0
-		var walking := village_player_token.texture != _village_player_sprite(true)
-		village_player_token.texture = _village_player_sprite(walking)
+	# Ronde Sprite Stack: gait ikut JARAK (anti-selip) — jalan desa satu
+	# lerp multi-tile: jarak dalam tile = frac * jumlah tile; frame 1
+	# bila bagian fraksionalnya >= 0.5, else 0. Tekstur hanya ditukar
+	# saat frame berubah (bukan tiap frame).
+	var in_tile := fmod(frac * float(village_walk_tiles), 1.0)
+	var wframe := 1 if in_tile >= 0.5 else 0
+	if wframe != village_walk_frame:
+		village_walk_frame = wframe
+		village_player_token.texture = _village_player_sprite(wframe == 1)
 	if frac >= 1.0:
 		village_walk_active = false
+		village_walk_frame = 0
 		village_player_tile = village_walk_target_tile
 		village_player_token.texture = _village_player_sprite(false)
 		_village_snap_token()
@@ -8563,6 +8586,7 @@ func _village_update_walk(delta: float) -> void:
 func _village_cancel_walk() -> void:
 	village_walk_active = false
 	village_walk_target = ""
+	village_walk_frame = 0
 	_village_hide_dest_marker()
 	if village_player_token != null:
 		village_player_token.texture = _village_player_sprite(false)
@@ -8631,13 +8655,28 @@ func _show_anchor_talk(anchor_id: String) -> void:
 # GRID IKON + harga di bawah tiap ikon (bukan daftar teks) + kartu detail
 # item (ikon besar, nama, deskripsi, perbandingan vs EQUIPPED, Cost, tombol
 # Buy/Sell/Equip yang jelas). Mekanik/harga TIDAK berubah — hanya tampilan.
-# SATU scroll (layar): ScrollContainer dalam (shop_scroll) dihapus —
-# nested scroll membuat drag sentuh sulit (temuan Altar yang sama).
+# Ronde Sprite Stack (Klein 8 Des 06:18 WIB — "bertele-tele"): SATU LAYAR
+# tanpa scroll mencari tombol — header penjual dengan FIGUR STACK BESAR +
+# gold; grid ikon 5 kolom di kiri (scroll sendiri bila perlu); kartu
+# detail PINDAH ke kolom kanan (side panel, selalu terlihat, default =
+# senjata equipped) — ketuk slot -> panel kanan langsung menampilkan
+# detail + tombol Buy/Sell/Equip di tempat yang sama, tanpa scroll ke
+# bawah. Header seksi dipersingkat ("WEAPONS", "ITEMS"); info "ganti
+# senjata di desa" pindah ke kartu detail senjata.
 func _build_shop_screen() -> void:
 	var v := _new_screen("shop")
+	# Ronde Sprite Stack: toko BUTUH kolom lebar — grid 5 kolom (732 px)
+	# + panel detail kanan (380 px) = 1124 px, TIDAK MUAT di kolom
+	# standar 752 px (screen_style margin 264 px). Layar trading ref
+	# 05/09 memang selebar layar: margin toko 16 px (kolom 1248 px).
+	# Layar lain TIDAK berubah — hanya toko yang memakai kolom lebar.
+	var wide := UITheme.screen_style()
+	wide.content_margin_left = 16
+	wide.content_margin_right = 16
+	screens["shop"].add_theme_stylebox_override("panel", wide)
 	v.add_child(_make_title_label("SHOP", 32, UITheme.PARCHMENT, true))
 	v.add_child(UITheme.make_divider())
-	# Header pedagang: portrait + nama/gelar + gold.
+	# Header pedagang: FIGUR STACK BESAR + nama/gelar + gold (ref 09).
 	var thom_row := HBoxContainer.new()
 	thom_row.add_theme_constant_override("separation", 10)
 	v.add_child(thom_row)
@@ -8645,15 +8684,18 @@ func _build_shop_screen() -> void:
 	thom_frame.add_theme_stylebox_override("panel", UITheme.frame_style())
 	thom_row.add_child(thom_frame)
 	var thom_portrait := TextureRect.new()
-	thom_portrait.custom_minimum_size = Vector2(48, 48)
+	# Figur stack 20x40 tampil 50x100 px (skala 2.5x); frame perunggu
+	# mengikuti aspek 20:40.
+	thom_portrait.custom_minimum_size = Vector2(50, int(2.5 * SpriteStack.STACKED_H))
 	thom_portrait.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	thom_portrait.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	thom_portrait.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	thom_portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	thom_portrait.texture = BoardView.load_sprite("res://sprites/npc/thom.png", BoardView.CHAR_SIZE)
+	thom_portrait.texture = SpriteStack.stack_texture(BoardView.load_sprite("res://sprites/npc/thom.png", BoardView.CHAR_SIZE))
 	thom_frame.add_child(thom_portrait)
 	var thom_info := VBoxContainer.new()
 	thom_info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	thom_info.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	thom_info.add_theme_constant_override("separation", 2)
 	thom_row.add_child(thom_info)
 	thom_info.add_child(_make_label("Old Thom — Shopkeeper", 16, UITheme.PARCHMENT))
@@ -8663,11 +8705,28 @@ func _build_shop_screen() -> void:
 	# Label dibuat dengan teks kosong (min width ~0); tanpa min width
 	# tetap, "Gold: 50" terjepit di tepi kolom dan digit terakhir terpotong.
 	shop_gold.custom_minimum_size = Vector2(120, 0)
+	shop_gold.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	thom_row.add_child(shop_gold)
+	# Dua kolom: grid kiri (scroll sendiri) + kartu detail kanan (tetap).
+	var shop_main := HBoxContainer.new()
+	shop_main.add_theme_constant_override("separation", 12)
+	shop_main.custom_minimum_size = Vector2(0, 360)
+	shop_main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	v.add_child(shop_main)
+	var grid_scroll := ScrollContainer.new()
+	grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	grid_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	UITheme.style_scrollbar(grid_scroll.get_v_scroll_bar())
+	shop_main.add_child(grid_scroll)
 	shop_rows = VBoxContainer.new()
 	shop_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	shop_rows.add_theme_constant_override("separation", 8)
-	v.add_child(shop_rows)
+	grid_scroll.add_child(shop_rows)
+	shop_detail_card = UITheme.make_card()
+	shop_detail_card.custom_minimum_size = Vector2(380, 0)
+	shop_detail_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	shop_main.add_child(shop_detail_card)
 	shop_msg = _make_label("", 15, UITheme.GOLD, true)
 	v.add_child(shop_msg)
 	var back := _make_big_button("Back to Village")
@@ -9496,7 +9555,7 @@ func _refresh_shop() -> void:
 			or (shop_selected_kind == "item" and not GameData.ITEMS.has(shop_selected_id)):
 		shop_selected_kind = "weapon"
 		shop_selected_id = cur_w
-	shop_rows.add_child(_make_label("WEAPONS — permanent. Switch anytime in the village; owned weapons are kept.", 16, UITheme.GOLD, true))
+	shop_rows.add_child(_make_label("WEAPONS", 16, UITheme.GOLD, true))
 	var wgrid := GridContainer.new()
 	wgrid.columns = 5
 	wgrid.add_theme_constant_override("h_separation", 8)
@@ -9528,10 +9587,8 @@ func _refresh_shop() -> void:
 		igrid.add_child(_shop_slot("item", id, str(it.get("icon", "")), str(it["name"]),
 			"%d g · ×%d" % [int(it["buy"]), owned_n]))
 	# Kartu detail item yang dipilih (ref 05/07): ikon besar + nama +
-	# deskripsi + perbandingan vs EQUIPPED + harga + tombol aksi.
-	shop_rows.add_child(UITheme.make_divider())
-	shop_detail_card = UITheme.make_card()
-	shop_rows.add_child(shop_detail_card)
+	# deskripsi + perbandingan vs EQUIPPED + harga + tombol aksi — di
+	# kolom kanan (dibuat sekali di _build_shop_screen), selalu terlihat.
 	_rebuild_shop_detail()
 
 
@@ -9597,6 +9654,9 @@ func _rebuild_shop_detail() -> void:
 			v.add_child(_make_label("vs EQUIPPED %s: %d dmg · Rng %d" % [
 				str(cw["name"]), int(cw["dmg"]), int(cw["range"])], 14, UITheme.GOLD))
 		v.add_child(_make_label("Cost: %d gold · Sell: %d gold" % [int(wp["buy"]), int(wp["sell"])], 14, UITheme.GOLD))
+		# Ronde Sprite Stack: info "ganti senjata di desa" pindah ke sini
+		# (dulu di header seksi WEAPONS) — jangan hilangkan info gameplay.
+		v.add_child(_make_label("Permanent — switch anytime in the village; owned weapons are kept.", 13, UITheme.TEXT_MUTED))
 		var btns := HBoxContainer.new()
 		btns.add_theme_constant_override("separation", 8)
 		v.add_child(btns)

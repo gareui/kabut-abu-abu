@@ -777,6 +777,83 @@ baru). Rollback: tag `round-e` (`50941a5`).
   > viewport 688 px; scroll kembali ke atas tiap ganti layar) —
   bukan bagian dari bug ini.
 
+## Ronde Sprite Stack — Karakter 3D (8 Dec 2026, tag `round-spritestack`)
+
+Keputusan Klein 8 Des 06:26 WIB: karakter NAMPAK 3D via SPRITE STACK
+seperti reel loktar00 — BUKAN model Blender, BUKAN shading 2D. Desain
+karakter TETAP 1:1 ref 08 (wajah + outfit sama persis); yang berubah
+hanya cara render (flat -> stack). Dibangun NATIVE di Godot (GDScript)
+— repo/tool JS loktar00 TIDAK di-clone/di-install. Rollback: tag
+`fix-sp-regen` (`5bbaad2`).
+
+- **Sprite stack (`scripts/sprite_stack.gd`, baru):** `SpriteStack.
+  stack_texture(tex)` mengomposit 7 pita horizontal (pita j dari bawah,
+  j=0 kaki) menjadi satu ImageTexture RGBA8, NEAREST, dengan cache per
+  tekstur + `clear_cache()` yang dipanggil `BoardView.reload_sprites()`
+  (override custom baru ikut ke-stack; cache basi = bug). Robust: tex
+  null / `get_image()` gagal -> kembalikan tex asli (flat fallback,
+  jangan crash).
+- **Geometri + TUNING (bukti screenshot):** awal BAND_H=4 / STEP=4
+  (total 52) membuat figur jadi "barcode" — wajah terpotong 7 strip
+  dengan celah 12 px di layar, karakter TIDAK dikenali (gagal kriteria
+  lulus ronde). STEP diturunkan 4 -> 2 (tuning yang diizinkan bila stack
+  tak terbaca 3D): BAND_H=4, STEP=2, total 40 px (~1,43x lebih tinggi).
+  Pita 12 px / celah 6 px di skala 3x papan: figur solid, wajah dikenali,
+  lapisan terbaca sebagai 3D. Semua ukuran tampilan diturunkan dari
+  `SpriteStack.STACKED_H` (satu tempat tuning).
+- **Board (`board.gd` `_draw_character_sprite`):** semua token dungeon
+  (pemain, musuh, ghost, ilusi) otomatis ke-stack lewat fungsi ini —
+  rect kaki-anchor 60x120, kaki TETAP di tile yang sama, + bayangan
+  elips halus di bawah kaki. `flip_x`, `modulate` (ilusi alpha),
+  `bob_px`, `stretch` (squash hit / dash) tetap bekerja.
+- **Idle statis untuk SEMUA unit:** idle musuh dulu pakai jam global
+  (`walk_frame`) — token "kedip-kedip" padahal diam; kini frame 0 saat
+  diam (pemain sudah statis sejak Ronde UI).
+- **TextureRect karakter (`main.gd`):** portrait dialog = FIGUR STACK
+  BESAR 60x120 (pengganti rencana portrait wajah flat; frame perunggu
+  mengikuti aspek 20:40); portrait Thom di shop 50x100; portrait HUD
+  pemain 26x52; token desa 40x80 (pivot kaki (20, 80), posisi
+  `c - (20, 74)` supaya kaki tetap menapak); ikon NPC desa (Mara /
+  Thom / Dunn / Lena / Bram / Blacksmith) = figur stack ~30x60,
+  menjulur 22 px ke atas tombol (NPC berdiri di depan bangunan; tap
+  area TIDAK berubah).
+- **Shop disederhanakan (Klein: "bertele-tele", ref 09/05):** SATU LAYAR
+  tanpa scroll mencari tombol — header Thom figur besar + gold; grid
+  ikon 5 kolom di kiri (scroll sendiri bila perlu); kartu detail PINDAH
+  ke kolom kanan (side panel, selalu terlihat, default = senjata
+  equipped) — ketuk slot -> detail + Buy/Sell/Equip di tempat yang
+  sama. Header seksi dipersingkat ("WEAPONS", "ITEMS"); info "ganti
+  senjata di desa" pindah ke kartu detail senjata. Layar toko memakai
+  kolom LEBAR (margin 16 px, bukan 264 px) karena grid 5 kolom +
+  panel detail = 1124 px, tidak muat di kolom standar 752 px; layar
+  lain TIDAK berubah. Harga/mekanik/callback tombol SAMA.
+- **Jalan anti-selip (gait ikut JARAK, bukan waktu):** ketiga toggle
+  0.11 dtk diganti aturan jarak — frame 1 bila fraksi jarak dalam
+  segmen/setengah tile saat ini >= 0.5, else 0 (frac mentah, BUKAN
+  eased). Pemain + musuh per segmen; desa per tile (`frac * jumlah
+  tile`, fractional >= 0.5). Variabel `*_walk_anim_t` dihapus. Frame
+  HARUS 0 saat tiba/dibatalkan (dipertahankan). Musuh tanpa `_walk_1`
+  tetap dapat isyarat jarak lewat bob yang sudah ada.
+- **TIDAK berubah:** balance gameplay (damage, HP, harga, biaya),
+  format save, mekanik toko/forge/brew, durasi jalan (pemain
+  0,60–2,00 dtk, musuh 0,17 dtk/tile), idle = 1 frame statis.
+- **Verification:** check-only 0 error semua script (termasuk
+  `sprite_stack.gd` baru; `--import` sekali supaya `.gd.uid`
+  ter-generate); sweep penuh 40/40 PASS (39 + `--autotest-hit-pause` —
+  hit-pause FAIL 1x di sweep dengan "(2) no blind-miss log", lalu PASS
+  2x saat diulang; TERBUKTI flake RNG pre-existing: di base `5bbaad2`
+  gagal 2/4 run dengan pesan yang sama persis); screenshot Xvfb
+  1280x720 dibaca langsung (`screenshot-spritestack-*.png` di root
+  repo): desa (5 NPC stack terbaca + token pemain menapak di jalan),
+  village-walk (token tengah langkah, frame jalan, kolam cahaya di
+  kaki), sprites (8 tipe musuh + pemain Magician S7 berlapis, wajah
+  dikenali, HP bar terbaca), dialogue (figur Mara besar + teks utuh),
+  shop (satu layar: Thom besar, grid 5 kolom, panel detail kanan
+  lengkap + IN USE), dungeon-hud (portrait stack kecil + bar vital +
+  ability, tanpa terpotong), round-e enemy-walk (tikus tengah jalan
+  frac 0.47 + squid + slash). Layar desa terpotong di bawah (konten
+  768 px) TERBUKTI identik di base — pre-existing, bukan regresi.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"
@@ -1784,6 +1861,7 @@ $GODOT --headless --path . -- --autotest-round-b
 $GODOT --headless --path . -- --autotest-round-c
 $GODOT --headless --path . -- --autotest-round-d
 $GODOT --headless --path . -- --autotest-save-migration
+$GODOT --headless --path . -- --autotest-hit-pause
 # Screenshot (needs a display): xvfb-run $GODOT --path . -- --screenshot
 #                             xvfb-run $GODOT --path . -- --screenshot-village
 #                             xvfb-run $GODOT --path . -- --screenshot-village-walk

@@ -908,6 +908,74 @@ Rollback: tag `round-spritestack` (`18b3585`).
   baris terbaca penuh), papan utuh, hint utuh, USE BANDAGE (0) /
   USE SEDATIVE (0) / SETTINGS / TESTER utuh — tanpa scrollbar.
 
+## Fix Stack Padat + Charm (8 Dec 2026, tag `fix-stack-charm`)
+
+Playtest Klein 8 Des 08:14 WIB (screenshot HP): dua bug dari Ronde
+Sprite Stack. Rollback: tag `fix-village-bottom` (`43f9cff`).
+
+- **Bug 1 — stack terpotong-potong:** di layar desa, NPC
+  (Mara/Thom/Dunn/Lena/Bram/Blacksmith) + token pemain tampak seperti
+  tumpukan irisan tipis dengan CELAH GELAP di antaranya — terbaca
+  sebagai terpotong, bukan 3D. Penyebab: `STEP=2` meninggalkan celah
+  transparan 2 px antar pita; latar gelap terlihat lewat celah itu.
+- **Perbaikan (`scripts/sprite_stack.gd` saja, satu titik untuk SEMUA
+  jalur render stack — papan desa, token, ikon NPC, portrait HUD,
+  portrait dialog/toko):** teknik SLAB — tiap pita (kecuali yang
+  paling bawah) diekstrusi ke bawah sejauh `STEP`, mengisi celah
+  dengan warna tepi bawah pita itu sendiri, per kolom, hanya di mana
+  piksel tepi tidak transparan (siluet tetap benar). Stack jadi PADAT
+  tanpa celah gelap, tapi tetap berlapis dan menjulang: tiap pita
+  bergeser naik 2 px terhadap pita di bawahnya sehingga garis luar
+  bertangga (efek voxel). Geometri TIDAK berubah (`BAND_H=4`,
+  `STEP=2`, `STACKED_H=40`) — semua rect/pivot pemakai tetap berlaku;
+  desain karakter tetap 1:1 ref 08, tanpa kembali ke flat 2D.
+- **Bug 2 — charm tidak bisa dipakai di dungeon:** charm sudah aktif,
+  tapi diarahkan ke musuh tidak terjadi apa-apa; hanya cancel yang
+  jalan. Akar masalah (dua lapis, keduanya di `scripts/main.gd`):
+  (a) `_on_charm_button` menerima id PENUH (`"charm_slumber"`,
+  kunci `GameData.CHARMS` + yang disimpan di save) lalu menambahkan
+  prefix lagi — `targeting = "charm_charm_slumber"` — yang tidak
+  cocok dengan satu pun cabang `match` di `_handle_targeting_click`,
+  jadi ketukan ke musuh jatuh tanpa cabang; cancel jalan karena ia
+  membandingkan key yang sama. (b) Tiga tempat memakai
+  `targeting.trim_prefix("charm_")` sebagai kunci `CHARMS` —
+  `"slumber"` bukan kunci (`CHARMS` memakai id penuh) — jadi kalaupun
+  (a) diperbaiki, lookup mengembalikan null dan eksekusi gagal.
+  Autotest lama tidak menangkap ini karena memanggil `_execute_charm`
+  langsung, melewati jalur klik.
+- **Perbaikan charm:** `targeting` kini id penuh di semua tempat —
+  `_on_charm_button` (`key := charm_id`), `_handle_targeting_click`
+  (`GameData.CHARMS[targeting]` + `_execute_charm(targeting, ce)`),
+  `targeting_enemy_valid` (`CHARMS.get(targeting, {})`), dan status
+  armed di `_update_charm_buttons` (`targeting == cid`). Bonus
+  sejalur: `board.gd::_draw_targeting` kini menggambar cincin merah
+  untuk charm bertarget musuh + tile biru untuk Teleport (sebelumnya
+  charm tanpa highlight apa pun), lewat wrapper publik baru
+  `teleport_targets()`. TIDAK berubah: balance gameplay (damage, HP,
+  harga, biaya), format save, branch `status-revision-unreleased`.
+- **Autotest (11) diperkuat:** seksi (11b) baru di
+  `--autotest-round-b` menguji JALUR KLIK ASLI — tombol charm
+  meng-arm targeting, `targeting_enemy_valid` benar saat armed,
+  ketuk musuh memicu efek + charm hangus + targeting bersih + giliran
+  tetap jalan (Slumber tidur 2, Flaring Sun 8 dmg + burning 2,
+  Foulness skip_next 1, Teleport pindah), cancel mempertahankan
+  charm, Requiem lewat tombol langsung terpakai (Madness −5). Tes ini
+  memilih musuh yang tersisa dengan benar: kedua Brigand di dungeon
+  uji sudah mati sebelum blok ini, jadi Wraith yang tersisa diungkap
+  dulu (`revealed_until = turn + 99`, status uji saja).
+- **Verification:** check-only 0 error semua 11 script; sweep penuh
+  39/40 PASS di sekali jalan — `autotest-manual-leave` sempat FAIL
+  1x (pemain mati HP setelah clear, RNG) lalu PASS saat sweep
+  diulang; `autotest-hit-pause` FAIL 1x ("seed did not force the
+  miss") lalu PASS 3/3 saat diulang — keduanya flake yang sudah
+  dikenal (README ronde sebelumnya mencatat pola yang sama) dan di
+  luar jalur yang disentuh ronde ini; `autotest-round-b` PASS
+  termasuk seksi (11b) baru. Screenshot Xvfb 1280x720 dibaca
+  langsung: desa — Mara/Thom/Dunn/Lena/Bram/Blacksmith + token pemain
+  PADAT tanpa celah gelap, tetap dikenali 1:1 ref 08; dungeon —
+  Brigand + pemain padat, Wraith tetap tersembunyi (cold spot);
+  dialog — portrait Mara 80x160 padat, wajah + outfit utuh.
+
 ## Phase 4 changes
 
 - **The full story (§1)** — 7 quests in 3 acts, shown as one "Story"

@@ -838,6 +838,15 @@ func _draw_targeting() -> void:
 			if game.targeting_enemy_valid(e):
 				# Ref 01: target serang = cincin MERAH (was emas).
 				draw_arc(_tile_center(e["pos"]), game.TILE * 0.39, 0, TAU, 32, Color(0.9, 0.25, 0.2), 2.5)
+	elif tid == "charm_slumber" or tid == "charm_flaring_sun" or tid == "charm_foulness":
+		# FIX CHARM: charm bertarget musuh juga butuh cincin merah —
+		# tanpa ini pemain tidak tahu musuh mana yang valid.
+		for e in game.enemies:
+			if game.targeting_enemy_valid(e):
+				draw_arc(_tile_center(e["pos"]), game.TILE * 0.39, 0, TAU, 32, Color(0.9, 0.25, 0.2), 2.5)
+	elif tid == "charm_teleport":
+		for t in game.teleport_targets():
+			draw_rect(_tile_rect(t), Color(0.6, 0.75, 1.0), false, 2.0)
 	elif tid == "flaming_jump":
 		for t in game.flaming_jump_targets():
 			draw_rect(_tile_rect(t), Color(0.95, 0.6, 0.2), false, 2.0)

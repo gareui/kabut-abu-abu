@@ -3192,7 +3192,13 @@ func _on_charm_button(charm_id: String) -> void:
 	if _combat_input_blocked():
 		return
 	_close_move_preview()
-	var key := "charm_" + charm_id
+	# FIX CHARM 8 Des 2026: charm_id SUDAH id penuh ("charm_slumber",
+	# kunci GameData.CHARMS + yang disimpan di save). "charm_" + id
+	# memberi "charm_charm_slumber" — tidak cocok dengan satu pun
+	# cabang match di _handle_targeting_click, jadi ketukan ke musuh
+	# tidak terjadi apa-apa (hanya cancel yang jalan, karena cancel
+	# membandingkan key yang sama). targeting = id penuh.
+	var key := charm_id
 	if targeting == key:
 		targeting = ""
 		_log("Cancelled.")
@@ -3287,12 +3293,14 @@ func _handle_targeting_click(t: Vector2i) -> void:
 			if ce == null:
 				_log("Choose an enemy as the target.")
 				return
-			var cdef: Dictionary = GameData.CHARMS[str(targeting.trim_prefix("charm_"))]
+			# FIX CHARM: targeting adalah id penuh ("charm_slumber") —
+			# jangan trim_prefix lagi ("slumber" bukan kunci CHARMS).
+			var cdef: Dictionary = GameData.CHARMS[targeting]
 			var crange := int(cdef["range"])
 			if chebyshev(player["pos"], t) > crange:
 				_log("Out of range (max %d tiles)." % crange)
 				return
-			_execute_charm(str(targeting.trim_prefix("charm_")), ce)
+			_execute_charm(targeting, ce)
 		"charm_teleport":
 			if _teleport_targets().has(t):
 				_execute_charm("charm_teleport", t)
@@ -3385,7 +3393,8 @@ func targeting_enemy_valid(e: Dictionary) -> bool:
 	if targeting == "thorn_snare":
 		return chebyshev(player["pos"], e["pos"]) <= int(GameData.ABILITIES["thorn_snare"]["range"])
 	if targeting.begins_with("charm_"):
-		var cdef: Dictionary = GameData.CHARMS.get(str(targeting.trim_prefix("charm_")), {})
+		# FIX CHARM: targeting adalah id penuh — jangan trim_prefix.
+		var cdef: Dictionary = GameData.CHARMS.get(targeting, {})
 		if not cdef.is_empty():
 			return chebyshev(player["pos"], e["pos"]) <= int(cdef.get("range", 0))
 	return false
@@ -3403,6 +3412,10 @@ func flame_tiles_in_range() -> Array[Vector2i]:
 
 func illusion_targets() -> Array[Vector2i]:
 	return _illusion_targets()
+
+
+func teleport_targets() -> Array[Vector2i]:
+	return _teleport_targets()
 
 
 # --- Ability execution ------------------------------------------------------
@@ -7882,7 +7895,8 @@ func _update_charm_buttons() -> void:
 		if lab != null:
 			var left := _charm_min_remaining(cid)
 			lab.text = "x%d · %d left" % [n, left]
-		var armed: bool = targeting == "charm_" + cid
+		# FIX CHARM: targeting adalah id penuh (cid sudah "charm_...").
+		var armed: bool = targeting == cid
 		if bool(b.get_meta("armed", false)) != armed:
 			b.set_meta("armed", armed)
 			UITheme.apply_icon_button(b, armed)
@@ -13477,6 +13491,102 @@ func _autotest_round_b() -> void:
 		fails.append("(11) Foulness vs boss dmg_debuff=%s (expected 1)" % str(boss11.get("dmg_debuff")))
 	if int(boss11.get("skip_next", 0)) != 0:
 		fails.append("(11) Foulness vs boss set skip_next (bosses only take −1 dmg)")
+	# (11b) FIX CHARM 8 Des 2026: jalur KLIK asli (bukan _execute_charm
+	# langsung) — inilah yang rusak di playtest Klein: _on_charm_button
+	# menggandakan prefix ("charm_charm_slumber") sehingga ketukan ke
+	# musuh tidak cocok dengan cabang match mana pun di
+	# _handle_targeting_click (efek tidak terjadi, hanya cancel yang
+	# jalan). Uji keempat charm bertarget + cancel + charm instan
+	# lewat tombol, termasuk targeting_enemy_valid (jalur highlight
+	# cincin merah di board.gd).
+	# CATATAN: kedua Brigand di dungeon ini sudah mati (serangan 5 +
+	# Shriek 3 + Flaring Sun 8) — musuh yang tersisa hanya Wraith,
+	# yang tersembunyi tanpa Spirit Vision. Ungkap semuanya untuk
+	# tes klik ini (hanya status uji; bukan perubahan gameplay).
+	for e in enemies:
+		e["revealed_until"] = turn + 99
+	save_state.add_gold(100)
+	save_state.add_item("night_vanilla", 1)
+	save_state.add_item("star_crystal", 1)
+	save_state.add_item("poison_hemlock", 1)
+	save_state.add_item("droplet_gem_powder", 1)
+	save_state.add_item("dragon_blood_grass", 1)
+	_craft_charm("charm_slumber")
+	_craft_charm("charm_flaring_sun")
+	_craft_charm("charm_foulness")
+	_craft_charm("charm_teleport")
+	_craft_charm("charm_requiem")
+	# Slumber lewat klik: tombol -> arm, ketuk musuh -> tidur + hangus.
+	var foe11d = enemies[0]
+	var spot11d := _find_free_tile_near(3)
+	if spot11d.x >= 0:
+		foe11d["pos"] = spot11d
+	var n11d := _charm_count("charm_slumber")
+	_on_charm_button("charm_slumber")
+	if targeting != "charm_slumber":
+		fails.append("(11) Slumber button did not arm targeting (targeting='%s')" % targeting)
+	if not targeting_enemy_valid(foe11d):
+		fails.append("(11) Slumber target not valid while armed (board highlight path)")
+	_handle_board_tap(foe11d["pos"])
+	if int(foe11d.get("sleep", -1)) != 2:
+		fails.append("(11) Slumber via click sleep=%s (expected 2)" % str(foe11d.get("sleep")))
+	if _charm_count("charm_slumber") != n11d - 1:
+		fails.append("(11) Slumber via click not consumed (still %d)" % _charm_count("charm_slumber"))
+	if targeting != "":
+		fails.append("(11) targeting not cleared after Slumber click (='%s')" % targeting)
+	if phase != "player":
+		fails.append("(11) Slumber click ended the turn (phase=%s)" % phase)
+	# Cancel: arm Flaring Sun lalu tekan tombolnya lagi — batal, charm utuh.
+	_on_charm_button("charm_flaring_sun")
+	if targeting != "charm_flaring_sun":
+		fails.append("(11) Flaring Sun button did not arm targeting (targeting='%s')" % targeting)
+	var n11e := _charm_count("charm_flaring_sun")
+	_on_charm_button("charm_flaring_sun")
+	if targeting != "":
+		fails.append("(11) charm cancel did not clear targeting (='%s')" % targeting)
+	if _charm_count("charm_flaring_sun") != n11e:
+		fails.append("(11) cancelled charm was consumed")
+	# Flaring Sun lewat klik: 8 dmg + burning 2.
+	var foe11e = enemies[0]
+	var spot11e := _find_free_tile_near(3)
+	if spot11e.x >= 0:
+		foe11e["pos"] = spot11e
+	var hp11e := int(foe11e["hp"])
+	_on_charm_button("charm_flaring_sun")
+	_handle_board_tap(foe11e["pos"])
+	if int(foe11e["hp"]) != hp11e - 8:
+		fails.append("(11) Flaring Sun via click dealt %d dmg (expected 8)" % [hp11e - int(foe11e["hp"]), hp11e, int(foe11e["hp"])])
+	if int(foe11e.get("burning", -1)) != 2:
+		fails.append("(11) Flaring Sun via click burning=%s (expected 2)" % str(foe11e.get("burning")))
+	# Foulness lewat klik: skip_next 1.
+	var foe11f = enemies[0]
+	var spot11f := _find_free_tile_near(2)
+	if spot11f.x >= 0:
+		foe11f["pos"] = spot11f
+	_on_charm_button("charm_foulness")
+	_handle_board_tap(foe11f["pos"])
+	if int(foe11f.get("skip_next", -1)) != 1:
+		fails.append("(11) Foulness via click skip_next=%s (expected 1)" % str(foe11f.get("skip_next")))
+	# Teleport lewat klik: pindah ke tile kosong.
+	var tp11 := _teleport_targets()
+	if tp11.is_empty():
+		fails.append("(11) no teleport targets for the click test")
+	else:
+		var dest11b: Vector2i = tp11[0]
+		_on_charm_button("charm_teleport")
+		if targeting != "charm_teleport":
+			fails.append("(11) Teleport button did not arm targeting (targeting='%s')" % targeting)
+		_handle_board_tap(dest11b)
+		if player["pos"] != dest11b:
+			fails.append("(11) Teleport via click did not move (pos=%s, expected %s)" % [str(player["pos"]), str(dest11b)])
+	# Requiem lewat tombol (tanpa target): langsung dipakai + hangus.
+	player["madness"] = 20
+	var n11f := _charm_count("charm_requiem")
+	_on_charm_button("charm_requiem")
+	if int(player.get("madness", -1)) != 15:
+		fails.append("(11) Requiem via button Madness=%s (expected 15)" % str(player.get("madness")))
+	if _charm_count("charm_requiem") != n11f - 1:
+		fails.append("(11) Requiem via button not consumed")
 	# Kedaluwarsa: charm dibuat di expeditions 0 -> habis setelah 3
 	# keberangkatan (sisa 2 -> 1 -> 0/hilang).
 	save_state.new_game()
@@ -13529,7 +13639,7 @@ func _autotest_round_b() -> void:
 			fails.append("(12) expeditions=%s after round-trip (expected 3)" % str(reloaded.data.get("expeditions")))
 
 	if fails.is_empty():
-		print("AUTOTEST autotest-round-b: PASS - brew S8/S7 both paths (canon mains + supplements, popup choice, per-path missing messages); Forge seal (Mata Kristal x2, unique G3 registrations) + equip + purify back to characteristic (gold 25/10, registration never reused); Magician choice popup (Revolver Maut G2, weapon swap + ammo round-trip; Topeng acting -25%%); G2 locked for humans, G3 allowed; Benih Panen Thorn Snare (3 dmg + root); Revolver Maut first attack +4, Fobia Darah -1 dmg, Fobia Gelap -1 move; 6 charms crafted (69 gold), Slumber 2 turns + free action + wake on damage, Requiem passive 3 + Madness -5, Shriek 3 dmg radius 2, Teleport radius 4, Flaring Sun 8 dmg + burning 2, Foulness skip/boss -1 dmg; charm expires after 3 expeditions; save round-trip keeps artifacts/charms/phobias/expeditions.")
+		print("AUTOTEST autotest-round-b: PASS - brew S8/S7 both paths (canon mains + supplements, popup choice, per-path missing messages); Forge seal (Mata Kristal x2, unique G3 registrations) + equip + purify back to characteristic (gold 25/10, registration never reused); Magician choice popup (Revolver Maut G2, weapon swap + ammo round-trip; Topeng acting -25%%); G2 locked for humans, G3 allowed; Benih Panen Thorn Snare (3 dmg + root); Revolver Maut first attack +4, Fobia Darah -1 dmg, Fobia Gelap -1 move; 6 charms crafted (69 gold), Slumber 2 turns + free action + wake on damage, Requiem passive 3 + Madness -5, Shriek 3 dmg radius 2, Teleport radius 4, Flaring Sun 8 dmg + burning 2, Foulness skip/boss -1 dmg; charm CLICK path (button arms targeting, tap enemy fires effect + consumes, cancel keeps charm, Teleport moves, Requiem via button); charm expires after 3 expeditions; save round-trip keeps artifacts/charms/phobias/expeditions.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-round-b: FAIL - " + "; ".join(fails))

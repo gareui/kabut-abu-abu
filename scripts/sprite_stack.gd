@@ -18,6 +18,18 @@
 #   tetap solid dan dikenali: pita 12 px / celah 6 px di skala 3x papan.
 #   Pita HARUS digeser tepat: shift > tinggi pita = celah lebar
 #   (barcode); shift 0 = flat, bukan stack.
+#
+# FIX STACK PADAT 8 Des 2026 (playtest Klein 08:14 WIB): celah 2 px
+# antar pita — transparan, latar gelap terlihat di antaranya — terbaca
+# sebagai figur TERPOTONG-POTONG, bukan 3D. Perbaikan: teknik SLAB —
+# tiap pita (kecuali yang paling bawah) DIEKSTRUSI ke bawah sejauh
+# STEP, mengisi celah dengan warna tepi bawah pita itu sendiri (per
+# kolom, hanya di mana piksel tepi tidak transparan, supaya siluet
+# tetap benar). Stack jadi PADAT tanpa celah gelap, tapi tetap berlapis
+# dan menjulang: tiap pita bergeser naik 2 px terhadap pita di bawahnya
+# sehingga garis luar bertangga (efek voxel) dan wajah tetap 1:1 ref 08.
+# Geometri (BAND_H / STEP / STACKED_H) TIDAK berubah — semua rect dan
+# pivot pemakai (board.gd, main.gd) tetap berlaku.
 class_name SpriteStack
 
 const BAND_H := 4
@@ -57,6 +69,10 @@ static func stack_texture(tex: Texture2D) -> Texture2D:
 	# [stacked_h-(j+1)*BAND_H-j*STEP, stacked_h-j*(BAND_H+STEP)) —
 	# urutan bawah-ke-atas (tidak ada tumpang tindih antar pita, jadi
 	# urutan tidak memengaruhi hasil, tapi eksplisit lebih aman).
+	# SLAB (fix stack padat): celah STEP di bawah tiap pita (j>0) diisi
+	# dengan ekstrusi baris tepi bawah pita itu — per kolom, hanya di
+	# mana piksel tepi tidak transparan. Celah terisi penuh warna tepi,
+	# jadi stack padat tanpa garis gelap antar irisan.
 	for j in range(bands):
 		var src_y := h - (j + 1) * BAND_H
 		var band_h := BAND_H
@@ -69,6 +85,14 @@ static func stack_texture(tex: Texture2D) -> Texture2D:
 			continue
 		var dst_y := stacked_h - j * (BAND_H + STEP) - band_h
 		out.blit_rect(src, Rect2i(0, src_y, w, band_h), Vector2i(0, dst_y))
+		if j > 0 and STEP > 0:
+			var edge_y := src_y + band_h - 1
+			for x in range(w):
+				var c := src.get_pixel(x, edge_y)
+				if c.a <= 0.0:
+					continue
+				for dy in range(STEP):
+					out.set_pixel(x, dst_y + band_h + dy, c)
 	var stacked := ImageTexture.create_from_image(out)
 	_cache[key] = stacked
 	return stacked

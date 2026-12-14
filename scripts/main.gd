@@ -760,7 +760,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -867,7 +867,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17"]:
 			autotest_mode = clean
 
 
@@ -8541,17 +8541,74 @@ func _autotest_world_hub() -> void:
 	world_view._arrive("contracts")
 	if str(save_state.data.get("active_contract","")) != "": fails.append("turn-in did not clear contract")
 	if int(save_state.data.get("gold",0)) <= gold_before: fails.append("turn-in reward not paid")
-	# Seamless dungeon: entrance -> interior rooms -> exit same mouth
-	if world_view._bfs(Vector2i(74,51), Vector2i(79,51)).is_empty(): fails.append("dungeon entrance not walkable")
-	if world_view._bfs(Vector2i(79,51), Vector2i(92,46)).is_empty(): fails.append("dungeon inner chamber unreachable")
-	if world_view._bfs(Vector2i(92,46), Vector2i(74,51)).is_empty(): fails.append("dungeon exit unreachable")
-	if not world_view.blocked.has(Vector2i(82,46)): fails.append("dungeon interior wall missing")
-	world_view.player_tile = Vector2i(74,51); world_view.in_dungeon = false
-	world_view._step(Vector2i(76,51))
-	if not world_view.in_dungeon: fails.append("entering dungeon not detected")
-	world_view._step(Vector2i(74,51))
-	if world_view.in_dungeon: fails.append("leaving dungeon not detected")
-	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""
+	# Phase 17: dungeon is its OWN interior space. Entrance in the
+	# open world (Fog Cave mouth / cellar hatch), separate rooms
+	# inside, exit returns to the same entrance spot.
+	save_state.data.erase("dungeon_fog_cave")
+	save_state.data["active_contract"] = "stone_guardian_elite"
+	world_view.last_contract = "stone_guardian_elite"
+	if world_view._quest_target_tile() != Vector2i(75,51): fails.append("phase17 quest marker outside not at dungeon entrance: %s" % str(world_view._quest_target_tile()))
+	if world_view._bfs(Vector2i(32,24), Vector2i(74,51)).is_empty(): fails.append("phase17 cave entrance unreachable in overworld")
+	world_view.player_tile = Vector2i(74,51); world_view.combat = false; world_view.menu = ""
+	var ow_enemies17: int = world_view.enemies.size()
+	world_view._arrive("cave")
+	if not world_view.in_dungeon: fails.append("phase17 entering dungeon failed")
+	if world_view.map_w != 44 or world_view.map_h != 30: fails.append("phase17 dungeon is not a separate interior space")
+	if world_view.player_tile != Vector2i(4,15): fails.append("phase17 dungeon spawn not in entrance hall")
+	if world_view.dungeon_rooms.size() < 8: fails.append("phase17 dungeon rooms missing")
+	if world_view._quest_target_tile() != Vector2i(38,21): fails.append("phase17 quest marker inside not at Guardian: %s" % str(world_view._quest_target_tile()))
+	# Closed door blocks the way east; opening it (tap) unblocks.
+	if not world_view._bfs(Vector2i(4,15), Vector2i(16,15)).is_empty(): fails.append("phase17 closed door does not block")
+	world_view.player_tile = Vector2i(10,14)
+	world_view._open_door(Vector2i(11,14))
+	if world_view._bfs(Vector2i(4,15), Vector2i(16,15)).is_empty(): fails.append("phase17 opened door still blocks")
+	# Rooms reachable once doors open: shrine, storage, barracks,
+	# secret cache, flooded room, boss chamber.
+	for dt17 in [Vector2i(15,8), Vector2i(15,22), Vector2i(23,14), Vector2i(26,11), Vector2i(33,6), Vector2i(26,21), Vector2i(32,20), Vector2i(23,24)]:
+		world_view._open_door(dt17)
+	for goal17 in [Vector2i(16,5), Vector2i(16,25), Vector2i(28,7), Vector2i(37,5), Vector2i(27,24), Vector2i(37,21), Vector2i(5,15)]:
+		if world_view._bfs(Vector2i(4,15), goal17).is_empty(): fails.append("phase17 dungeon room unreachable %s" % str(goal17))
+	if world_view._enemy_at(Vector2i(38,21)).is_empty(): fails.append("phase17 Stone Guardian boss missing")
+	if world_view._enemy_at(Vector2i(29,6)).is_empty(): fails.append("phase17 Beyonder Rogue Seer missing in barracks")
+	# Spike trap springs once and wounds.
+	save_state.data["hp"] = 40; save_state.data["max_hp"] = 60
+	world_view._step(Vector2i(22,14))
+	if int(save_state.data["hp"]) != 37: fails.append("phase17 spike trap did not bite hp=%d" % int(save_state.data["hp"]))
+	if not bool(world_view.dungeon_traps[Vector2i(22,14)]): fails.append("phase17 trap not marked sprung")
+	# Shrine blessing once.
+	world_view._arrive("dungeon_shrine")
+	if int(save_state.data["hp"]) != 43: fails.append("phase17 shrine heal failed hp=%d" % int(save_state.data["hp"]))
+	world_view._arrive("dungeon_shrine")
+	if int(save_state.data["hp"]) != 43: fails.append("phase17 shrine reusable")
+	# Combat + loot inside: kill the storage brigand, loot its corpse.
+	var dbrig = world_view._enemy_at(Vector2i(17,24))
+	world_view.player_tile = Vector2i(16,24)
+	dbrig["hp"] = 1
+	world_view._attack(dbrig, 5, "weapon")
+	if not world_view._enemy_at(Vector2i(17,24)).is_empty(): fails.append("phase17 dungeon combat kill failed")
+	var corpse17 := false
+	for c17 in world_view.corpses:
+		if c17["tile"] == Vector2i(17,24): corpse17 = true
+	if not corpse17: fails.append("phase17 dungeon corpse loot missing")
+	# Exit returns to the SAME overworld entrance; world restored.
+	world_view._arrive("dungeon_exit_cave")
+	if world_view.in_dungeon: fails.append("phase17 exit dungeon failed")
+	if world_view.player_tile != Vector2i(74,51): fails.append("phase17 exit not at cave mouth: %s" % str(world_view.player_tile))
+	if world_view.map_w != 96: fails.append("phase17 overworld not restored")
+	if world_view.enemies.size() != ow_enemies17: fails.append("phase17 overworld foes not restored")
+	# Persistence: re-enter via cellar hatch — dead brigand stays dead,
+	# opened doors stay open, sprung trap stays sprung.
+	world_view.player_tile = Vector2i(82,11)
+	world_view._arrive("cellar")
+	if not world_view.in_dungeon or world_view.player_tile != Vector2i(14,25): fails.append("phase17 cellar entrance failed")
+	if not world_view._enemy_at(Vector2i(17,24)).is_empty(): fails.append("phase17 dungeon state not persisted (brigand back)")
+	if not bool((world_view.dungeon_doors[Vector2i(11,14)] as Dictionary)["open"]): fails.append("phase17 opened door not persisted")
+	if not bool(world_view.dungeon_traps[Vector2i(22,14)]): fails.append("phase17 sprung trap not persisted")
+	world_view._arrive("dungeon_exit_cellar")
+	if world_view.player_tile != Vector2i(82,11): fails.append("phase17 cellar exit not at hatch")
+	save_state.data["active_contract"] = ""
+	world_view.last_contract = ""
+	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""; world_view.combat = false
 
 	# Phase 15 + SELF-QA PLAYTHROUGH: living world, varied contracts,
 	# sell/reputation, wounds, rest, madness/acting, Beyonder foes.
@@ -8780,7 +8837,7 @@ func _autotest_world_hub() -> void:
 		world_view._menu_action("close")
 		if world_view.menu != "": fails.append("phase16 world menu not closing " + m16)
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase16 brew exit/characteristic brew/board+NPC quest/no pre-Beyonder skills; phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers, seamless Fog Cave dungeon; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase16 brew exit/characteristic brew/board+NPC quest/no pre-Beyonder skills; phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase17 dungeon own interior space (entrances in open world, rooms/doors/traps/chests/shrine/secret/boss, persisted state, quest marker entrance->objective, exit same spot); phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -12053,6 +12110,35 @@ func _print_village_rects(tag: String) -> void:
 
 
 func _take_screenshot() -> void:
+	if autotest_mode == "screenshot-phase17":
+		# Phase 17 evidence: dungeon entrance in open world, interior
+		# rooms, Guardian boss chamber with loot.
+		save_state.new_game()
+		save_state.data.erase("dungeon_fog_cave")
+		show_screen("village")
+		world_view.size = Vector2(1280, 720)
+		world_view.player_tile = Vector2i(70, 50)
+		world_view._center_cam(); world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase17-entrance.png")
+		world_view.player_tile = Vector2i(74, 51)
+		world_view._arrive("cave")
+		world_view._open_door(Vector2i(11,14))
+		world_view.player_tile = Vector2i(16, 15)
+		world_view._center_cam(); world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase17-interior.png")
+		for dt17 in [Vector2i(23,14), Vector2i(32,20)]:
+			world_view._open_door(dt17)
+		world_view.player_tile = Vector2i(36, 21)
+		world_view._update_combat()
+		world_view.target_enemy_tile = Vector2i(38, 21)
+		world_view._center_cam(); world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase17-boss.png")
+		print("SCREENSHOT saved: phase17 x3")
+		get_tree().quit(0)
+		return
 	if autotest_mode == "screenshot-phase16":
 		# Phase 16 evidence: pathway locked pre-potion, brew success,
 		# quest accepted from NPC with marker.
@@ -12236,7 +12322,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("sedative", 1)
@@ -12320,10 +12406,11 @@ func _take_screenshot() -> void:
 			save_state.add_item("splint", 1); save_state.add_item("healing_herb", 1)
 			world_view.menu = "inventory"; world_view.char_tab = "inventory"
 		elif autotest_mode == "screenshot-world-dungeon":
-			world_view.player_tile = Vector2i(79, 51)
-			world_view.in_dungeon = true
+			world_view.player_tile = Vector2i(74, 51)
+			world_view._arrive("cave")
+			world_view.player_tile = Vector2i(16, 15)
+			world_view._open_door(Vector2i(11,14))
 			world_view.place_banner = "Fog Cave — Dungeon"; world_view.banner_t = 3.0
-			world_view._log("You enter the Fog Cave dungeon.")
 		world_view._center_cam()
 		world_view.queue_redraw()
 	elif autotest_mode == "screenshot-village":

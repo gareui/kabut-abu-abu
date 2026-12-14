@@ -1,5 +1,5 @@
 extends Control
-## Stoneshard replica phase 6 — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
+## Stoneshard replica phase 7 — smooth camera/movement (phase 6: icons/slots/tabs). — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
 ## Seamless open world + Stoneshard menus (phase 3).
 ## One continuous map: Tingen village, fields, forest, ruined house, bandit
 ## camp, and a cave interior region inside the same scene (no dungeon-run
@@ -16,6 +16,8 @@ const MH := 64
 
 var player_tile := Vector2i(32, 24)
 var cam := Vector2.ZERO
+var player_vis := Vector2.ZERO # smoothed visual center (px); logic stays on player_tile
+var anim_t := 0.0
 var hover_tile := Vector2i(-1, -1)
 var demo_hover := Vector2i(-1, -1)
 var path: Array = []
@@ -316,7 +318,7 @@ func _build_map() -> void:
 	_spawn_enemy("Stone Guardian", Vector2i(90,53), 26+bonus, 5, Color(0.42,0.42,0.40), 40, "gargoyle_eyes")
 
 func _spawn_enemy(nm: String, t: Vector2i, hp: int, dmg: int, col: Color, gold: int, item: String) -> void:
-	enemies.append({"tile": t, "home": t, "hp": hp, "max_hp": hp, "dmg": dmg,
+	enemies.append({"tile": t, "vis": _tile_center(t), "home": t, "hp": hp, "max_hp": hp, "dmg": dmg,
 		"name": nm, "col": col, "gold": gold, "item": item, "spotted": false})
 
 func _on_road(t: Vector2i) -> bool:
@@ -329,15 +331,49 @@ func _on_road(t: Vector2i) -> bool:
 	if t.x == 81 and t.y >= 13 and t.y <= 23: return true # path to ruin
 	return false
 
+func _tile_center(t: Vector2i) -> Vector2:
+	return Vector2(t) * TILE + Vector2(TILE, TILE) * 0.5
+
+func _step_interval() -> float:
+	return maxf(0.09, 0.16 - 0.008 * maxi(0, _attr("agility") - 10))
+
+func _cam_target() -> Vector2:
+	var c := player_vis - size * 0.5
+	c.x = clampf(c.x, 0, maxf(0.0, MW*TILE - size.x))
+	c.y = clampf(c.y, 0, maxf(0.0, MH*TILE - size.y))
+	return c
+
+func _cam_px() -> Vector2:
+	# Whole-pixel camera for drawing: NEAREST pixel art stays crisp
+	# (no subpixel shimmer) while motion still advances every frame.
+	return cam.round()
+
+# Instant snap: only for entry / respawn / teleport, never per step.
 func _center_cam() -> void:
-	cam = Vector2(player_tile) * TILE + Vector2(TILE,TILE)*0.5 - size * 0.5
-	cam.x = clampf(cam.x, 0, MW*TILE - size.x)
-	cam.y = clampf(cam.y, 0, MH*TILE - size.y)
+	player_vis = _tile_center(player_tile)
+	cam = _cam_target()
+
+func _smooth_motion(delta: float) -> void:
+	# Visuals glide tile-to-tile at constant speed (one tile per step
+	# interval); turn logic on tiles is unchanged. Camera follows the
+	# gliding player with frame-rate-independent exponential damping,
+	# so direction changes ease instead of snapping 48px per step.
+	var speed := TILE / _step_interval()
+	player_vis = player_vis.move_toward(_tile_center(player_tile), speed * delta)
+	for e in enemies:
+		if not e.has("vis"): e["vis"] = _tile_center(e["tile"])
+		e["vis"] = (e["vis"] as Vector2).move_toward(_tile_center(e["tile"]), speed * delta)
+	var target := _cam_target()
+	if cam.distance_to(target) > TILE * 4.0:
+		cam = target # teleport/respawn-scale jump: don't pan across map
+	else:
+		cam = cam.lerp(target, 1.0 - exp(-10.0 * delta))
 
 func _process(delta: float) -> void:
 	if not visible: return
 	if banner_t > 0: banner_t -= delta
 	if combat_banner_t > 0: combat_banner_t -= delta
+	anim_t += delta
 	if lunge_t > 0:
 		lunge_t -= delta
 		if lunge_t <= 0: player_lunge = Vector2.ZERO
@@ -349,8 +385,9 @@ func _process(delta: float) -> void:
 	if menu == "" and not path.is_empty():
 		step_timer -= delta
 		if step_timer <= 0.0:
-			step_timer = maxf(0.09, 0.16 - 0.008 * maxi(0, _attr("agility") - 10))
+			step_timer = _step_interval()
 			_step(path.pop_front())
+	_smooth_motion(delta)
 	queue_redraw()
 
 func _tick_turn() -> void:
@@ -384,7 +421,6 @@ func _step(t: Vector2i) -> void:
 		clock_min -= 24*60; day += 1
 		_log("Morning breaks over Tingen.")
 	_enemy_turn()
-	_center_cam()
 	if path.is_empty():
 		dest_tile = Vector2i(-1,-1)
 		if pending_action != "":
@@ -537,7 +573,7 @@ func _bfs(from: Vector2i, to: Vector2i) -> Array:
 	return out
 
 func _screen_to_tile(p: Vector2) -> Vector2i:
-	var w := p + cam
+	var w := p + _cam_px()
 	return Vector2i(int(floor(w.x / TILE)), int(floor(w.y / TILE)))
 
 func _poi_at(t: Vector2i) -> Dictionary:
@@ -911,7 +947,7 @@ func _is_day() -> bool:
 	return clock_min >= 6*60 and clock_min < 19*60
 
 func _tile_rect(t: Vector2i) -> Rect2:
-	return Rect2(Vector2(t)*TILE - cam, Vector2(TILE,TILE))
+	return Rect2(Vector2(t)*TILE - _cam_px(), Vector2(TILE,TILE))
 
 func _draw() -> void:
 	var font := ThemeDB.fallback_font
@@ -939,7 +975,7 @@ func _draw() -> void:
 				draw_texture_rect(tex["rock"], Rect2(r.position+Vector2(8,24), Vector2(32,24)), false, mod)
 	# Houses: pixel-art shingle roofs, timber walls, doors, windows
 	for hrect in houses:
-		var r := Rect2(Vector2(hrect.position)*TILE - cam, Vector2(hrect.size)*TILE)
+		var r := Rect2(Vector2(hrect.position)*TILE - _cam_px(), Vector2(hrect.size)*TILE)
 		if not r.intersects(Rect2(Vector2.ZERO,size)): continue
 		var mod := Color(0.66,0.56,0.82) if night else Color.WHITE
 		for hx in range(hrect.size.x):
@@ -963,7 +999,7 @@ func _draw() -> void:
 				else:
 					draw_texture_rect(tex["rock_wall"], r, false)
 	for ruin in ruins:
-		var r := Rect2(Vector2(ruin.position)*TILE - cam, Vector2(ruin.size)*TILE)
+		var r := Rect2(Vector2(ruin.position)*TILE - _cam_px(), Vector2(ruin.size)*TILE)
 		if r.intersects(Rect2(Vector2.ZERO,size)):
 			draw_rect(r, Color(0,0,0,0), false, 1)
 			for t in blocked.keys():
@@ -982,7 +1018,7 @@ func _draw() -> void:
 	for poi in pois:
 		var r: Rect2i = poi["rect"]
 		if r.size.x <= 1: continue
-		var sr := Rect2(Vector2(r.position)*TILE - cam, Vector2(r.size)*TILE)
+		var sr := Rect2(Vector2(r.position)*TILE - _cam_px(), Vector2(r.size)*TILE)
 		if not sr.intersects(Rect2(Vector2.ZERO,size)): continue
 		var lbl := str(poi["label"])
 		var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
@@ -995,7 +1031,7 @@ func _draw() -> void:
 	var hpoi := _poi_at(hover_tile)
 	if menu == "" and not hpoi.is_empty():
 		var hr: Rect2i = hpoi["rect"]
-		draw_rect(Rect2(Vector2(hr.position)*TILE-cam, Vector2(hr.size)*TILE).grow(2), Color(1.0,0.85,0.35,0.9), false, 3)
+		draw_rect(Rect2(Vector2(hr.position)*TILE-_cam_px(), Vector2(hr.size)*TILE).grow(2), Color(1.0,0.85,0.35,0.9), false, 3)
 		var hint := "Tap: %s" % str(hpoi["label"])
 		var hw := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
 		draw_rect(Rect2(Vector2((size.x-hw)/2-10, 56), Vector2(hw+20,28)), Color(0.05,0.05,0.08,0.9))
@@ -1032,21 +1068,27 @@ func _draw() -> void:
 		_draw_sprite_fig(_tile_rect(n["tile"]).get_center(), tex.get("npc_"+str(n["id"])), str(n["name"]))
 	for e in enemies:
 		var et: Vector2i = e["tile"]
+		var evis: Vector2 = e.get("vis", _tile_center(et))
+		var esc := evis - _cam_px()
 		if str(e["name"]) == "Wraith" and not spirit_vision and absi(et.x-player_tile.x)+absi(et.y-player_tile.y) > 2:
-			var cc := _tile_rect(et).get_center()
+			var cc := esc
 			draw_string(font, cc+Vector2(-8,6), "❄", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.75,0.85,1.0))
 			continue
 		var ekey := "enemy_" + str(e["name"]).to_lower().replace(" ","_")
 		if ekey == "enemy_fog_wolf": ekey = "enemy_wolf"
-		_draw_sprite_fig(_tile_rect(et).get_center(), tex.get(ekey), str(e["name"]))
-		var br := Rect2(_tile_rect(et).position+Vector2(4,-34), Vector2(40,6))
+		var ebob := -absf(sin(anim_t * 14.0)) * 2.0 if evis.distance_to(_tile_center(et)) > 1.0 else 0.0
+		_draw_sprite_fig(esc + Vector2(0, ebob), tex.get(ekey), str(e["name"]))
+		var br := Rect2(esc+Vector2(-20,-34), Vector2(40,6))
 		draw_rect(br, Color(0.15,0.05,0.05))
 		draw_rect(Rect2(br.position, Vector2(40.0*clampf(float(e["hp"])/float(e["max_hp"]),0,1),6)), Color(0.80,0.16,0.16))
 		if float(e.get("flash",0.0)) > 0:
-			draw_circle(_tile_rect(et).get_center()+Vector2(0,-8), 26, Color(1.0,0.30,0.25,0.45))
-	_draw_sprite_fig(_tile_rect(player_tile).get_center() + player_lunge, tex.get("player"), "")
+			draw_circle(esc+Vector2(0,-8), 26, Color(1.0,0.30,0.25,0.45))
+	var psc := player_vis - _cam_px()
+	var pbob := -absf(sin(anim_t * 14.0)) * 2.0 if player_vis.distance_to(_tile_center(player_tile)) > 1.0 else 0.0
+	var lunge_k := sin(clampf(lunge_t / 0.22, 0.0, 1.0) * PI) if lunge_t > 0.0 else 0.0
+	_draw_sprite_fig(psc + Vector2(0, pbob) + player_lunge * lunge_k, tex.get("player"), "")
 	if figurine_ward or transfer_ward:
-		var pc := _tile_rect(player_tile).get_center()
+		var pc := psc
 		draw_arc(pc, 30, 0, TAU, 32, Color(1.0,0.85,0.40,0.9), 3)
 		draw_string(font, pc+Vector2(-24,-52), "WARDED", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.88,0.55))
 	for f in floaters:
@@ -1067,7 +1109,8 @@ func _draw() -> void:
 	if menu != "":
 		_draw_menu(font)
 
-func _draw_sprite_fig(c: Vector2, texture: Texture2D, label: String) -> void:
+func _draw_sprite_fig(c0: Vector2, texture: Texture2D, label: String) -> void:
+	var c := c0.round() # whole pixels: crisp NEAREST, still per-frame motion
 	draw_circle(c+Vector2(0,18), 15, Color(0,0,0,0.35))
 	if texture != null:
 		draw_texture_rect(texture, Rect2(c+Vector2(-20,-38), Vector2(40,56)), false)

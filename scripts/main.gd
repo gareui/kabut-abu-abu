@@ -8240,8 +8240,24 @@ func _autotest_world_hub() -> void:
 	world_view.menu = "journal"; world_view.journal_tab = "map"
 	if world_view.journal_tab != "map": fails.append("journal map tab failed")
 	world_view.menu = ""
+	# Phase 7: smooth camera/movement — visuals glide, never snap a tile
+	world_view.player_tile = Vector2i(32, 24)
+	world_view._center_cam()
+	var vis0: Vector2 = world_view.player_vis
+	var cam0: Vector2 = world_view.cam
+	world_view.player_tile = Vector2i(33, 24) # one logic step east
+	world_view._smooth_motion(1.0 / 60.0)
+	var dvis: float = world_view.player_vis.distance_to(vis0)
+	var dcam: float = world_view.cam.distance_to(cam0)
+	if dvis <= 0.0 or dvis >= world_view.TILE: fails.append("player vis snap/no-move d=%f" % dvis)
+	if dcam <= 0.0 or dcam >= world_view.TILE: fails.append("camera snap/no-move d=%f" % dcam)
+	for i in range(60): world_view._smooth_motion(1.0 / 60.0)
+	if world_view.player_vis.distance_to(world_view._tile_center(Vector2i(33, 24))) > 1.0:
+		fails.append("player vis did not converge to tile")
+	if world_view.cam.distance_to(world_view._cam_target()) > 1.0:
+		fails.append("camera did not converge to target")
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))

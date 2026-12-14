@@ -8388,8 +8388,20 @@ func _autotest_world_hub() -> void:
 	save_state.data["inventory"].erase("sedative")
 	world_view._tap(Vector2(1140, 653))
 	if not str(world_view.log_lines[-1]).begins_with("CALM:"): fails.append("CALM no-item feedback missing: " + str(world_view.log_lines[-1]))
+	# Phase 12: icon-only utility buttons (Stoneshard HUD), name flash on tap
+	for uid3 in ["bag","book","skill","heal","calm","title"]:
+		if world_view.tex.get("ui_"+uid3) == null: fails.append("ui icon missing " + uid3)
+	world_view.menu = ""; world_view.path = []
+	world_view._tap(Vector2(120, 653)) # journal icon (left column, middle)
+	if world_view.menu != "journal": fails.append("journal icon tap menu=%s" % world_view.menu)
+	if world_view.utility_label != "Journal": fails.append("icon name flash missing: " + world_view.utility_label)
+	world_view.menu = ""
+	world_view._tap(Vector2(120, 699)) # skills icon (left column, bottom)
+	if world_view.menu != "skilltree": fails.append("skill icon tap menu=%s" % world_view.menu)
+	world_view.menu = ""; world_view.path = []
+	if world_view.player_tile != Vector2i(32, 24): fails.append("icon tap moved character")
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))

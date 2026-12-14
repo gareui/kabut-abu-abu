@@ -80,6 +80,8 @@ var selected_job := "marksman_1"
 var press_on_ui := false
 var utility_flash := "" # last utility button tapped (pressed feedback)
 var utility_flash_t := 0.0
+var utility_label := "" # brief name flash on tap (icon-only buttons, phase 12)
+var utility_label_t := 0.0
 var player_facing := 1.0
 var combat_dest_tile := Vector2i(-1,-1) # last combat step tile, marker persists
 var target_enemy_tile := Vector2i(-1,-1) # tapped enemy, marker persists in combat
@@ -164,6 +166,8 @@ func _ready() -> void:
 		var ipath := "res://sprites/icons/item_%s.png" % str(iid)
 		if ResourceLoader.exists(ipath): tex["item_"+str(iid)] = load(ipath)
 	tex["item_gold"] = load("res://sprites/icons/item_gold.png")
+	for uid2 in ["bag","book","skill","heal","calm","title"]:
+		tex["ui_"+uid2] = load("res://sprites/icons/ui_%s.png" % uid2)
 	for wid in GameData.WEAPONS.keys():
 		var wicon := str((GameData.WEAPONS[wid] as Dictionary).get("icon",""))
 		if wicon != "" and ResourceLoader.exists(wicon): tex["weapon_"+str(wid)] = load(wicon)
@@ -493,6 +497,7 @@ func _process(delta: float) -> void:
 	if banner_t > 0 and not combat: banner_t -= delta
 	if combat_banner_t > 0: combat_banner_t -= delta
 	if utility_flash_t > 0: utility_flash_t -= delta
+	if utility_label_t > 0: utility_label_t -= delta
 	anim_t += delta
 	if lunge_t > 0:
 		lunge_t -= delta
@@ -1169,6 +1174,8 @@ func _tap(pos: Vector2) -> void:
 	var u := _utility_at(pos)
 	if u != "":
 		utility_flash = u; utility_flash_t = 0.35 # pressed feedback
+		utility_label = {"inventory":"Bag","journal":"Journal","skilltree":"Skills","bandage":"Heal (bandage)","sedative":"Calm (sedative)","title":"Title"}.get(u, u)
+		utility_label_t = 1.2 # name flash so icon-only stays understandable
 	if u == "inventory": menu = "inventory"; return
 	if u == "journal": menu = "journal"; return
 	if u == "skilltree": menu = "skilltree"; return
@@ -2083,32 +2090,46 @@ func _draw_hud(font: Font) -> void:
 	draw_string(font, ppos+Vector2(2,2), plain, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0,0,0,0.85))
 	draw_string(font, ppos, plain, HORIZONTAL_ALIGNMENT_LEFT, -1, 19,
 		Color(1.0,0.55,0.45) if (hunger >= 70 or thirst >= 70 or fatigue >= 85) else Color(0.97,0.90,0.72))
-	# Real buttons only: BAG/BOOK/SKILL (left), HEAL/CALM/TITLE
-	# (right) — raised bevel + gold trim so they read as tappable.
-	var ulabels := ["BAG","BOOK","SKILL","HEAL","CALM","TITLE"]
+	# Icon-only buttons like Stoneshard HUD (phase 12, Klein): bag /
+	# journal / skills left, heal / calm / title right. No text labels;
+	# HEAL/CALM keep a small xN count badge; tap flashes the name
+	# briefly above the frame so icons stay understandable.
+	var uicons := ["bag","book","skill","heal","calm","title"]
 	var uids := ["inventory","journal","skilltree","bandage","sedative","title"]
 	var uidx := 0
 	for sx in [fx-96, fx+fw+24]:
 		for i in range(3):
 			var r := Rect2(sx, fy+2+i*46, 72, 42)
 			var uid: String = uids[uidx]
-			var label: String = ulabels[uidx]
 			var usable := true
+			var badge := ""
 			if uid == "bandage":
-				label = "HEAL x%d" % _item_count("bandage")
+				badge = "x%d" % _item_count("bandage")
 				usable = _item_count("bandage") > 0 and int(d.get("hp",0)) < int(d.get("max_hp",20))
 			elif uid == "sedative":
-				label = "CALM x%d" % _item_count("sedative")
+				badge = "x%d" % _item_count("sedative")
 				usable = _item_count("sedative") > 0 and int(d.get("madness",0)) > 0
 			var flashed := utility_flash == uid and utility_flash_t > 0.0
 			draw_rect(r.grow(2), Color(0,0,0,0.45))
 			_panel(r, Color(0.42,0.34,0.16,0.98) if flashed else (Color(0.17,0.14,0.20,0.98) if usable else Color(0.10,0.09,0.11,0.92)))
+			var itex2: Texture2D = tex.get("ui_"+str(uicons[uidx]))
+			if itex2 != null:
+				draw_texture_rect(itex2, Rect2(r.position+Vector2(16,1), Vector2(40,40)), false,
+					Color.WHITE if (usable or flashed) else Color(0.42,0.42,0.42))
 			if usable or flashed:
 				draw_rect(Rect2(r.position+Vector2(2,2), Vector2(r.size.x-4, r.size.y/2-2)), Color(1,1,1,0.09))
 			draw_rect(r, Color(1.0,0.90,0.45) if flashed else (GOLD if usable else Color(0.45,0.40,0.30,0.8)), false, 3 if flashed else 2)
-			var uw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-			draw_string(font, r.position+Vector2((72-uw)/2,27), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.97,0.93,0.80) if usable or flashed else Color(0.55,0.52,0.48))
+			if badge != "":
+				var bw3 := font.get_string_size(badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+				var bpos := r.position+Vector2(72-bw3-4, 38)
+				draw_string(font, bpos+Vector2(1,1), badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0,0,0,0.9))
+				draw_string(font, bpos, badge, HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+					Color(0.97,0.93,0.80) if usable or flashed else Color(0.55,0.52,0.48))
 			uidx += 1
+	if utility_label_t > 0 and utility_label != "":
+		var lw := font.get_string_size(utility_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		draw_rect(Rect2(Vector2((size.x-lw)/2-14, fy-58), Vector2(lw+28,36)), Color(0.05,0.05,0.08,0.94))
+		draw_string(font, Vector2((size.x-lw)/2, fy-33), utility_label, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.90,0.60))
 
 func _bar(font: Font, r: Rect2, v: int, mx: int, col: Color, label: String = "") -> void:
 	draw_rect(r, Color(0.10,0.05,0.05))

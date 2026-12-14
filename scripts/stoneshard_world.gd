@@ -1,5 +1,9 @@
 extends Control
-## Stoneshard replica phase 14 — NPC chat varies (context + memory, no
+## Stoneshard replica phase 15 — living world (NPC wander/schedules,
+## chickens, enemy respawn), varied contracts (hunt/clear/deliver/fetch),
+## shop SELL + reputation prices, body-part wounds/bleeding/treatment,
+## inn sleep + campfire rest, LOTM madness whispers/distortion, acting
+## digestion in-world, Beyonder enemy abilities. Phase 14 — NPC chat varies (context + memory, no
 ## repeats), quest progress realtime with world/map markers, seamless
 ## Fog Cave dungeon interior. Phase 13 — menu lists scroll (touch drag + mouse
 ## wheel, visible scrollbar, clipped inside panel; Klein's shop list
@@ -100,6 +104,10 @@ var menu_scroll := {} # key -> offset px
 var scroll_views: Array = [] # {key,rect,max,axis,content}
 var scroll_maxes := {} # key -> max offset (from last draw)
 var clip_rect := Rect2() # empty = no clipping
+var chickens: Array = [] # {tile,vis,home} ambient farm animals (phase 15)
+var respawn_queue: Array = [] # {name,tile,hp,dmg,col,gold,item,turns}
+var shop_tab := "buy" # buy | sell (phase 15)
+var whisper_idx := 0
 var press_scroll_key := ""
 var press_scroll_axis := "y"
 var drag_last_pos := Vector2.ZERO
@@ -154,7 +162,8 @@ const JOB_TREES := [
 		{"id":"survival_3","name":"Second Wind","desc":"Resting/eating restores more; +10 morale."}]},
 ]
 
-const SHOP_ITEMS := ["food","bandage","sedative","paper","torch","bullet","arrow","purified_water","night_vanilla"]
+const SHOP_ITEMS := ["food","bandage","splint","healing_herb","sedative","paper","torch","bullet","arrow","purified_water","night_vanilla"]
+const WHISPERS := ["...Raka... do not answer...", "The fog is counting your steps.", "A voice recites a Sequence that does not exist.", "Someone behind you is breathing in your rhythm.", "The moon has too many eyes tonight.", "Do not look at the door that was not there."]
 const NPC_LINES := {
 	"mara": ["The fog took another one last night, Raka. Their characteristic was gone — harvested, like the others.",
 		"You look like you slept in your coat again. Sit a moment; the fog can wait one breath.",
@@ -218,6 +227,8 @@ func _ready() -> void:
 	tex["enemy_rogue_seer"] = load("res://sprites/enemy/rogue_seer_idle.png")
 	tex["enemy_stone_guardian"] = load("res://sprites/enemy/stone_guardian_idle.png")
 	tex["enemy_wolf"] = load("res://sprites/enemy/dark_panther_idle.png")
+	tex["enemy_lavos_squid"] = load("res://sprites/enemy/wraith_idle.png")
+	tex["enemy_harvest_priest"] = load("res://sprites/enemy/rogue_seer_idle.png")
 	_build_map()
 	_center_cam()
 
@@ -411,18 +422,66 @@ func _contract_name() -> String:
 func _quest_ready() -> bool:
 	return _contract_id() != "" and bool(_data().get("contract_ready", false))
 
+func _contract_kind() -> String:
+	# Phase 15: contracts are no longer all "kill 2 foes". The kind is
+	# derived from the contract itself: hunt one named foe, clear an
+	# area (2 foes), deliver goods to a place, or fetch a specific item.
+	var cid := _contract_id()
+	if cid == "deliver_goods": return "deliver"
+	if cid in ["investigate_empty_house", "search_drowned_chapel"]: return "fetch"
+	if cid.begins_with("hunt_") or cid in ["face_the_harvester", "stone_guardian_elite"]: return "hunt"
+	return "clear"
+
+func _quest_total() -> int:
+	return 2 if _contract_kind() == "clear" else 1
+
+func _quest_target_name() -> String:
+	var cid := _contract_id()
+	if "wraith" in cid: return "Wraith"
+	if "guardian" in cid or "elite" in cid: return "Stone Guardian"
+	if "lavos" in cid: return "Lavos Squid"
+	if "harvester" in cid: return "Harvest Priest"
+	if "mistwood" in cid: return "Fog Wolf"
+	return "Rogue Seer" # clown / magician / rogue seer: wild Beyonder
+
+func _quest_target_label() -> String:
+	var cid := _contract_id()
+	if "clown" in cid: return "Wounded Clown (wild Beyonder)"
+	if "magician" in cid: return "Dying Magician (wild Beyonder)"
+	return _quest_target_name()
+
+func _fetch_item() -> String:
+	return "characteristic_seer" if _contract_id() == "investigate_empty_house" else "gargoyle_eyes"
+
 func _quest_progress() -> int:
-	return clampi(int(_data().get("contract_kills_world", contract_kills)), 0, 2)
+	var kind := _contract_kind()
+	if kind == "fetch":
+		var base := int(_data().get("contract_fetch_base", 0))
+		return clampi(_item_count(_fetch_item()) - base, 0, 1)
+	if kind == "deliver":
+		return 1 if _quest_ready() else 0
+	return clampi(int(_data().get("contract_kills_world", contract_kills)), 0, _quest_total())
+
+func _check_quest_item() -> void:
+	# Fetch contracts complete the moment the item is in the bag
+	# (counted from accept time, so an old item does not auto-complete).
+	if _contract_id() == "" or _quest_ready(): return
+	if _contract_kind() == "fetch" and _quest_progress() >= 1:
+		_data()["contract_ready"] = true
+		_log("Quest item secured — return to the Contract Board (gold marker).")
+		place_banner = "Quest Complete — Turn In"; banner_t = 3.0
 
 func _quest_objective() -> Dictionary:
 	if _contract_id() == "": return {}
 	if _quest_ready():
 		return {"tile": Vector2i(35,25), "place": "Contract Board"}
 	var cid := _contract_id()
+	if _contract_kind() == "deliver":
+		return {"tile": Vector2i(68,34), "place": "Bandit Camp road"}
+	if _contract_kind() == "fetch":
+		return {"tile": Vector2i(81,11), "place": "Ruined House"} if cid == "investigate_empty_house" else {"tile": Vector2i(90,53), "place": "Fog Cave - Stone Guardian"}
 	if cid.contains("sewer") or cid.contains("rat") or cid.contains("wraith") or cid.contains("magician") or cid.contains("clown"):
 		return {"tile": Vector2i(86,52), "place": "Fog Cave"}
-	if cid.contains("deliver"):
-		return {"tile": Vector2i(66,32), "place": "Bandit Camp road"}
 	if cid.contains("ruin") or cid.contains("house"):
 		return {"tile": Vector2i(81,11), "place": "Ruined House"}
 	return {"tile": Vector2i(66,32), "place": "Bandit Camp"}
@@ -431,8 +490,10 @@ func _quest_target_tile() -> Vector2i:
 	var obj := _quest_objective()
 	if obj.is_empty(): return Vector2i(-1,-1)
 	if _quest_ready(): return obj["tile"]
+	if _contract_kind() in ["deliver", "fetch"]: return obj["tile"]
 	var best := Vector2i(-1,-1); var bd := 9999
 	for e in enemies:
+		if _contract_kind() == "hunt" and str(e["name"]) != _quest_target_name(): continue
 		var dd := absi(e["tile"].x - obj["tile"].x) + absi(e["tile"].y - obj["tile"].y)
 		if dd < bd: bd = dd; best = e["tile"]
 	return best if best.x >= 0 else obj["tile"]
@@ -442,7 +503,14 @@ func _quest_text() -> String:
 	if _quest_ready():
 		return "Contract ready: return to the Contract Board!"
 	var obj := _quest_objective()
-	return "%s — slay foes %d/2 at %s" % [_contract_name(), _quest_progress(), str(obj.get("place",""))]
+	match _contract_kind():
+		"hunt": return "%s — hunt the %s at %s (%d/1)" % [_contract_name(), _quest_target_label(), str(obj.get("place","")), _quest_progress()]
+		"deliver": return "%s — deliver the crate to %s" % [_contract_name(), str(obj.get("place",""))]
+		"fetch":
+			var iname := _fetch_item()
+			if GameData.ITEMS.has(iname): iname = str((GameData.ITEMS[iname] as Dictionary)["name"])
+			return "%s — fetch: %s (%d/1)" % [_contract_name(), iname, _quest_progress()]
+		_: return "%s — clear foes %d/2 at %s" % [_contract_name(), _quest_progress(), str(obj.get("place",""))]
 
 func _check_contract_change() -> void:
 	var cid := _contract_id()
@@ -457,7 +525,10 @@ func _check_contract_change() -> void:
 			var d := _data()
 			if not bool(d.get("contract_ready", false)):
 				d["contract_kills_world"] = 0; contract_kills = 0
+				d["contract_fetch_base"] = _item_count(_fetch_item())
 			_log("Quest accepted: %s — follow the gold marker." % _contract_name())
+			_log(_quest_text())
+			if _contract_kind() == "deliver": _log("The crate is strapped to your back. Do not drop it in the fog.")
 			place_banner = "Quest Accepted"; banner_t = 2.5
 
 func _npc_line(id: String) -> String:
@@ -472,7 +543,7 @@ func _npc_line(id: String) -> String:
 	if _quest_ready():
 		ctx.append("Word travels fast — the board is waiting on you, Raka. Go claim what you earned.")
 	elif _contract_id() != "":
-		ctx.append("Still on %s? %d of 2 done. The gold marker will point you true." % [_contract_name(), _quest_progress()])
+		ctx.append("Still on %s? %d of %d done. The gold marker will point you true." % [_contract_name(), _quest_progress(), _quest_total()])
 	if not _is_day():
 		ctx.append("Out after dark again? The fog is bolder at night. Walk where the lamps can see you.")
 	if n == 0 and not pool.is_empty():
@@ -488,6 +559,238 @@ func _npc_line(id: String) -> String:
 	counts[id] = n + 1; lasts[id] = pick
 	d["npc_talk_count"] = counts; d["npc_last_line"] = lasts
 	return pick
+
+# --- Phase 15: reputation, wounds, acting, respawn, world life, rest ---
+func _rep() -> Dictionary:
+	var d := _data()
+	if not d.has("reputation"):
+		var done_n := (d.get("contracts_done", []) as Array).size()
+		d["reputation"] = {"nighthawks": done_n * 5, "tingen": done_n * 5, "church": 0}
+	return d["reputation"]
+
+func _rep_value(id: String) -> int:
+	return int(_rep().get(id, 0))
+
+func _rep_rank(v: int) -> String:
+	if v >= 60: return "Honoured"
+	if v >= 35: return "Trusted"
+	if v >= 15: return "Friendly"
+	if v >= 5: return "Known"
+	if v <= -20: return "Hostile"
+	return "Neutral"
+
+func _buy_price(base: int) -> int:
+	# Tingen reputation: up to -15% buy prices.
+	var disc := clampf(float(_rep_value("tingen")) * 0.003, 0.0, 0.15)
+	return maxi(1, int(round(float(base) * (1.0 - disc))))
+
+func _sell_price(base: int) -> int:
+	# Reputation: up to +15% sell prices.
+	var bonus := clampf(float(_rep_value("tingen")) * 0.003, 0.0, 0.15)
+	return maxi(0, int(round(float(base) * (1.0 + bonus))))
+
+func _wounds() -> Dictionary:
+	var d := _data()
+	if not d.has("wounds"):
+		d["wounds"] = {"head": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+			"torso": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+			"arm": {"level": 0, "bleeding": false, "infected": false, "seq": 0},
+			"leg": {"level": 0, "bleeding": false, "infected": false, "seq": 0}}
+	return d["wounds"]
+
+func _pain() -> int:
+	var p := 0
+	for part in _wounds().keys():
+		p += int((_wounds()[part] as Dictionary).get("level", 0))
+	return p
+
+func _bleeding_parts() -> Array:
+	var out: Array = []
+	for part in _wounds().keys():
+		if bool((_wounds()[part] as Dictionary).get("bleeding", false)): out.append(str(part))
+	return out
+
+func _wound_text() -> String:
+	var bits: Array = []
+	for part in ["head", "torso", "arm", "leg"]:
+		var w: Dictionary = _wounds().get(part, {})
+		var lv := int(w.get("level", 0))
+		if lv > 0 or bool(w.get("bleeding", false)):
+			bits.append("%s wound Lv%d%s" % [part.capitalize(), lv, " BLEEDING" if bool(w.get("bleeding", false)) else ""])
+	return "No wounds" if bits.is_empty() else ", ".join(bits)
+
+func _inflict_wound(dmg: int, source: String) -> void:
+	# Body-part wounds (Stoneshard): strong hits wound a part and may
+	# open bleeding. Leg = slower, arm Lv2 = weaker, head = dimmer
+	# vision, bleeding drains HP until bandaged.
+	if dmg < 3 or rng.randf() > 0.42: return
+	var roll := rng.randf()
+	var part := "torso" if roll < 0.40 else ("leg" if roll < 0.65 else ("arm" if roll < 0.90 else "head"))
+	var w: Dictionary = _wounds()[part]
+	w["level"] = mini(2, int(w.get("level", 0)) + 1)
+	var bleed_chance := 0.45 if dmg >= 4 else 0.20
+	if source == "Brigand": bleed_chance += 0.15 # dirty blades
+	if rng.randf() < bleed_chance: w["bleeding"] = true
+	_wounds()[part] = w
+	_log("Wound! Your %s is hurt (Lv%d)%s — bandage/splint/herb or rest." % [part, int(w["level"]), " and BLEEDING" if bool(w["bleeding"]) else ""])
+	_floater(player_tile, "WOUND", Color(1.0, 0.45, 0.35))
+
+func _treat_wounds(kind: String) -> String:
+	# Returns what was treated ("" = nothing to treat).
+	var parts := _bleeding_parts()
+	if kind == "bandage" and not parts.is_empty():
+		for part in parts:
+			var w: Dictionary = _wounds()[part]; w["bleeding"] = false; _wounds()[part] = w
+		return "bleeding stopped (%s)" % ", ".join(parts)
+	var worst := ""; var worst_lv := 0
+	for part in ["leg", "arm", "torso", "head"]:
+		if kind == "splint" and part not in ["leg", "arm"]: continue
+		var lv := int((_wounds()[part] as Dictionary).get("level", 0))
+		if lv > worst_lv: worst_lv = lv; worst = part
+	if worst != "":
+		var w2: Dictionary = _wounds()[worst]
+		w2["level"] = worst_lv - 1
+		if kind == "healing_herb": w2["infected"] = false
+		_wounds()[worst] = w2
+		return "%s wound eased to Lv%d" % [worst, worst_lv - 1]
+	return ""
+
+func _acting(amount: int, why: String) -> void:
+	# LOTM acting method: behaving as your Sequence digests the potion.
+	var d := _data()
+	if d.is_empty() or int(d.get("sequence", 10)) > 9: return
+	var before := int(d.get("digestion", 0))
+	if before >= 100: return
+	d["digestion"] = mini(100, before + amount)
+	_log("Acting: %s. Digestion %d%% -> %d%%." % [why, before, int(d["digestion"])])
+
+func _madness() -> int:
+	return int(_data().get("madness", 0))
+
+func _schedule_respawn(e: Dictionary) -> void:
+	# The wilds refill: a slain foe's kin return to its haunt later.
+	respawn_queue.append({"name": str(e["name"]), "tile": e.get("home", e["tile"]),
+		"hp": int(e["max_hp"]), "dmg": int(e["dmg"]), "col": e["col"],
+		"gold": int(e["gold"]), "item": str(e["item"]), "turns": 140})
+
+func _tick_respawn(steps: int = 1) -> void:
+	for r in respawn_queue.duplicate():
+		r["turns"] = int(r["turns"]) - steps
+		if int(r["turns"]) > 0: continue
+		var t: Vector2i = r["tile"]
+		var dist := absi(t.x - player_tile.x) + absi(t.y - player_tile.y)
+		if dist <= 8 or not _enemy_at(t).is_empty():
+			r["turns"] = 20 # never pop in on top of the player
+			continue
+		respawn_queue.erase(r)
+		_spawn_enemy(str(r["name"]), t, int(r["hp"]), int(r["dmg"]), r["col"], int(r["gold"]), str(r["item"]))
+		_log("The fog stirs — something has returned to %s." % ("the cave" if cave_floor.has(t) else "the wilds"))
+
+func _on_enemy_killed(e: Dictionary) -> void:
+	# Shared kill bookkeeping: respawn, quest progress by kind, acting.
+	_schedule_respawn(e)
+	if str(e["name"]) == "Rogue Seer":
+		_acting(15, "you faced a wild Beyonder")
+	var d := _data()
+	if str(d.get("active_contract", "")) == "" or bool(d.get("contract_ready", false)): return
+	var kind := _contract_kind()
+	if kind == "hunt" and str(e["name"]) != _quest_target_name():
+		_log("Quest: that was not the %s you hunt." % _quest_target_name())
+		return
+	if kind in ["deliver", "fetch"]: return
+	contract_kills = _quest_progress() + 1
+	d["contract_kills_world"] = contract_kills
+	if contract_kills >= _quest_total():
+		d["contract_ready"] = true
+		_log("Quest objective complete %d/%d — return to the Contract Board (gold marker)." % [contract_kills, _quest_total()])
+		place_banner = "Quest Complete — Turn In"; banner_t = 3.0
+	else:
+		_log("Quest progress: %d/%d." % [contract_kills, _quest_total()])
+
+func _tick_world_life() -> void:
+	# NPCs stroll around their post by day and return home at night;
+	# chickens peck around the village/fields and scatter from you.
+	# Only far from the player / out of combat, so taps stay reliable.
+	if combat or menu != "": return
+	if steps_taken % 9 == 0:
+		for n in npcs:
+			var t: Vector2i = n["tile"]
+			if absi(t.x - player_tile.x) + absi(t.y - player_tile.y) <= 7: continue
+			var home: Vector2i = n.get("home", t)
+			var dest: Vector2i = home if not _is_day() else t + [Vector2i(1,0), Vector2i(-1,0), Vector2i(0,1), Vector2i(0,-1)][rng.randi_range(0, 3)]
+			if dest == t: continue
+			if absi(dest.x - home.x) + absi(dest.y - home.y) > 3: continue
+			if blocked.has(dest) and dest != home: continue
+			if dest == player_tile or not _enemy_at(dest).is_empty(): continue
+			blocked.erase(t); blocked[dest] = true
+			n["tile"] = dest
+			for poi in pois:
+				if str(poi["id"]) == str(n["id"]): poi["rect"] = Rect2i(dest, Vector2i(1, 1))
+	if steps_taken % 4 == 0:
+		for c in chickens:
+			var t2: Vector2i = c["tile"]
+			var pd := absi(t2.x - player_tile.x) + absi(t2.y - player_tile.y)
+			var dir: Vector2i = [Vector2i(1,0), Vector2i(-1,0), Vector2i(0,1), Vector2i(0,-1)][rng.randi_range(0, 3)]
+			if pd <= 2: # scatter away from Raka
+				dir = Vector2i(signi(t2.x - player_tile.x), signi(t2.y - player_tile.y))
+				if dir == Vector2i.ZERO: dir = Vector2i(1, 0)
+			var dest2 := t2 + dir
+			if blocked.has(dest2) or dest2 == player_tile: continue
+			if absi(dest2.x - (c["home"] as Vector2i).x) + absi(dest2.y - (c["home"] as Vector2i).y) > 6: continue
+			c["tile"] = dest2
+
+func _advance_clock(minutes: int) -> void:
+	clock_min += minutes
+	while clock_min >= 24 * 60:
+		clock_min -= 24 * 60; day += 1
+	_tick_respawn(minutes / 2)
+
+func _sleep_at_inn() -> void:
+	var d := _data()
+	if combat:
+		_log("You cannot sleep in combat!"); return
+	var cost := 8
+	if game == null or game.get("save_state") == null or not game.save_state.add_gold(-cost):
+		_log("Inn bed costs %d gold — you cannot afford it." % cost); return
+	menu = ""
+	var to_morning := (7 * 60 - clock_min + 24 * 60) % (24 * 60)
+	if to_morning < 240: to_morning += 24 * 60 # a real night's sleep
+	_advance_clock(to_morning)
+	for part in _wounds().keys():
+		var w: Dictionary = _wounds()[part]
+		w["bleeding"] = false
+		if not bool(w.get("infected", false)): w["level"] = maxi(0, int(w.get("level", 0)) - 1)
+		_wounds()[part] = w
+	d["hp"] = int(d.get("max_hp", 20)); d["sp"] = int(d.get("max_sp", 10))
+	d["madness"] = maxi(0, _madness() - 8)
+	fatigue = 0; hunger = mini(100, hunger + 25); thirst = mini(100, thirst + 30)
+	morale = mini(100, morale + 10)
+	for n in npcs: # everyone is home in the morning
+		blocked.erase(n["tile"]); n["tile"] = n.get("home", n["tile"]); blocked[n["tile"]] = true
+		for poi in pois:
+			if str(poi["id"]) == str(n["id"]): poi["rect"] = Rect2i(n["tile"], Vector2i(1, 1))
+	place_banner = "Day %d — Tingen" % day; banner_t = 3.0
+	_log("You sleep at the Inn (-%d gold). HP/SP full, wounds eased, Madness -8. You wake hungry on Day %d." % [cost, day])
+	if game != null and game.get("save_state") != null: game.save_state.save()
+
+func _rest_campfire() -> void:
+	var d := _data()
+	if combat:
+		_log("You cannot rest in combat!"); return
+	menu = ""
+	_advance_clock(240)
+	var heal := maxi(2, int(d.get("max_hp", 20)) * 2 / 5)
+	d["hp"] = mini(int(d.get("max_hp", 20)), int(d.get("hp", 20)) + heal)
+	d["sp"] = mini(int(d.get("max_sp", 10)), int(d.get("sp", 10)) + 4)
+	fatigue = maxi(0, fatigue - 55); hunger = mini(100, hunger + 15); thirst = mini(100, thirst + 18)
+	if _is_day():
+		d["madness"] = maxi(0, _madness() - 3)
+		_log("You rest by the campfire 4 hours. +%d HP, fatigue eases, mind steadies." % heal)
+	else:
+		d["madness"] = mini(100, _madness() + 5)
+		_log("You rest by the campfire 4 hours. +%d HP — but the night fog whispers. Madness +5." % heal)
+	if game != null and game.get("save_state") != null: game.save_state.save()
+
 
 func _data() -> Dictionary:
 	if game != null and game.get("save_state") != null:
@@ -557,7 +860,7 @@ func _build_map() -> void:
 	var names := [["Mara","mara",Vector2i(30,23)],["Dunn","dunn",Vector2i(34,22)],["Thom","thom",Vector2i(28,26)],
 		["Lena","lena",Vector2i(39,24)],["Bram","bram",Vector2i(43,27)],["Blacksmith","blacksmith",Vector2i(22,25)]]
 	for n in names:
-		npcs.append({"tile": n[2], "name": n[0], "id": n[1]})
+		npcs.append({"tile": n[2], "home": n[2], "vis": _tile_center(n[2]), "name": n[0], "id": n[1]})
 		blocked[n[2]] = true
 		pois.append({"id": n[1], "label": n[0], "rect": Rect2i(n[2], Vector2i(1,1))})
 	var funcs := [["inn","Inn",0],["shop","Shop",1],["brew","Brew",2],["forge","Forge",3],
@@ -569,6 +872,10 @@ func _build_map() -> void:
 	pois.append({"id": "ruin", "label": "Ruined House", "rect": Rect2i(81,13,1,1)})
 	pois.append({"id": "cave", "label": "Fog Cave", "rect": Rect2i(75,51,1,2)})
 	pois.append({"id": "camp", "label": "Bandit Camp", "rect": Rect2i(66,32,2,2)})
+	pois.append({"id": "campfire", "label": "Campfire (rest)", "rect": Rect2i(68,33,1,1)})
+	chickens.clear(); respawn_queue.clear()
+	for ct in [Vector2i(29,25), Vector2i(37,25), Vector2i(41,26), Vector2i(58,18), Vector2i(63,20), Vector2i(27,21)]:
+		chickens.append({"tile": ct, "home": ct, "vis": _tile_center(ct)})
 	# Roaming enemies in the seamless world (scaled by sequence loosely)
 	var seq := int(_data().get("sequence", 9))
 	var bonus := maxi(0, 9 - seq) * 4
@@ -579,12 +886,14 @@ func _build_map() -> void:
 	_spawn_enemy("Wraith", Vector2i(86,50), 16+bonus, 4, Color(0.55,0.65,0.75), 20, "sedative")
 	_spawn_enemy("Stone Guardian", Vector2i(90,53), 26+bonus, 5, Color(0.42,0.42,0.40), 40, "gargoyle_eyes")
 	_spawn_enemy("Fog Wolf", Vector2i(85,46), 10+bonus, 2, Color(0.35,0.35,0.42), 0, "food")
+	_spawn_enemy("Lavos Squid", Vector2i(80,57), 16+bonus, 4, Color(0.30,0.45,0.55), 18, "lavos_blood")
+	_spawn_enemy("Harvest Priest", Vector2i(92,57), 30+bonus, 5, Color(0.45,0.30,0.15), 60, "characteristic_harvest_priest")
 	corpses.append({"tile": Vector2i(92,46), "name": "Old Cache", "gold": 35, "item": "sedative"})
 	corpses.append({"tile": Vector2i(79,57), "name": "Lost Pack", "gold": 12, "item": "bandage"})
 
 func _spawn_enemy(nm: String, t: Vector2i, hp: int, dmg: int, col: Color, gold: int, item: String) -> void:
 	enemies.append({"tile": t, "vis": _tile_center(t), "home": t, "hp": hp, "max_hp": hp, "dmg": dmg,
-		"name": nm, "col": col, "gold": gold, "item": item, "spotted": false})
+		"name": nm, "col": col, "gold": gold, "item": item, "spotted": false, "ability_cd": 0})
 
 func _on_road(t: Vector2i) -> bool:
 	if t.y in [23,24] and t.x >= 4 and t.x < 76: return true
@@ -602,6 +911,8 @@ func _tile_center(t: Vector2i) -> Vector2:
 func _step_interval() -> float:
 	var base := maxf(0.09, 0.16 - 0.008 * maxi(0, _attr("agility") - 10))
 	if fatigue >= 85: base *= 1.5 # exhaustion slows movement
+	if int((_wounds().get("leg", {}) as Dictionary).get("level", 0)) >= 1: base *= 1.35 # leg wound limp
+	if _pain() >= 4: base *= 1.15 # pain
 	return base
 
 func _cam_target() -> Vector2:
@@ -633,6 +944,12 @@ func _smooth_motion(delta: float) -> void:
 	for e in enemies:
 		if not e.has("vis"): e["vis"] = _tile_center(e["tile"])
 		e["vis"] = (e["vis"] as Vector2).move_toward(_tile_center(e["tile"]), speed * delta)
+	for n in npcs:
+		if not n.has("vis"): n["vis"] = _tile_center(n["tile"])
+		n["vis"] = (n["vis"] as Vector2).move_toward(_tile_center(n["tile"]), speed * 0.55 * delta)
+	for c in chickens:
+		if not c.has("vis"): c["vis"] = _tile_center(c["tile"])
+		c["vis"] = (c["vis"] as Vector2).move_toward(_tile_center(c["tile"]), speed * 0.8 * delta)
 	var target := _cam_target()
 	if cam.distance_to(target) > TILE * 4.0:
 		cam = target # teleport/respawn-scale jump: don't pan across map
@@ -681,6 +998,7 @@ func _tick_turn() -> void:
 				enemies.erase(fe); kills += 1
 				corpses.append({"tile": ft, "name": fe["name"], "gold": fe["gold"], "item": fe["item"]})
 				_log("%s burns to death. Tap the corpse to loot." % str(fe["name"]))
+				_on_enemy_killed(fe)
 		if int(fire_tiles[ft]) <= 0: fire_tiles.erase(ft)
 
 func _step(t: Vector2i) -> void:
@@ -723,6 +1041,28 @@ func _step(t: Vector2i) -> void:
 	if clock_min >= 24*60:
 		clock_min -= 24*60; day += 1
 		_log("Morning breaks over Tingen.")
+	# Phase 15: bleeding drains, madness whispers, deliver/fetch checks,
+	# NPCs/chickens live, slain foes eventually return to their haunts.
+	if steps_taken % 10 == 0 and not _bleeding_parts().is_empty():
+		var bd := _data()
+		if not bd.is_empty():
+			bd["hp"] = maxi(1, int(bd.get("hp", 20)) - _bleeding_parts().size())
+			_log("You are BLEEDING (%s) — bandage it! (-%d HP)" % [", ".join(_bleeding_parts()), _bleeding_parts().size()])
+	if _madness() >= 30 and steps_taken % (18 if _madness() < 50 else 9) == 0:
+		_log("Whisper: " + WHISPERS[whisper_idx % WHISPERS.size()]); whisper_idx += 1
+	if _madness() >= 90 and steps_taken % 25 == 0:
+		var md := _data()
+		if not md.is_empty(): md["sp"] = maxi(0, int(md.get("sp", 10)) - 1)
+		_log("Your spirituality frays at the edge of losing control. (-1 SP, take a sedative!)")
+	if _contract_kind() == "deliver" and _contract_id() != "" and not _quest_ready():
+		var obj := _quest_objective()
+		if absi(player_tile.x - (obj["tile"] as Vector2i).x) + absi(player_tile.y - (obj["tile"] as Vector2i).y) <= 1:
+			_data()["contract_ready"] = true
+			_log("Crate delivered! Return to the Contract Board (gold marker).")
+			place_banner = "Quest Complete — Turn In"; banner_t = 3.0
+	_check_quest_item()
+	_tick_world_life()
+	_tick_respawn()
 	_enemy_turn()
 	if path.is_empty():
 		dest_tile = Vector2i(-1,-1)
@@ -733,6 +1073,7 @@ func _step(t: Vector2i) -> void:
 func _arrive(id: String) -> void:
 	if id == "contracts" and _quest_ready():
 		var d := _data()
+		var done_cid := _contract_id()
 		var reward := 60
 		if GameData.CONTRACTS.has(_contract_id()):
 			reward = int((GameData.CONTRACTS[_contract_id()] as Dictionary).get("reward_gold", 60))
@@ -743,11 +1084,26 @@ func _arrive(id: String) -> void:
 		d["active_contract"] = ""; d["contract_ready"] = false
 		d["contract_kills_world"] = 0; contract_kills = 0
 		d["job_sp_earned"] = int(d.get("job_sp_earned", 0)) + 1
+		var reward_items: Dictionary = {}
+		if GameData.CONTRACTS.has(done_cid):
+			reward_items = (GameData.CONTRACTS[done_cid] as Dictionary).get("reward_items", {})
+		for iid in reward_items.keys():
+			if game != null and game.get("save_state") != null:
+				game.save_state.add_item(str(iid), int(reward_items[iid]))
+		var rep := _rep()
+		rep["nighthawks"] = int(rep.get("nighthawks", 0)) + 5
+		rep["tingen"] = int(rep.get("tingen", 0)) + 5
+		d["reputation"] = rep
 		last_contract = ""
-		_log("Contract turned in! +%d gold, +1 SP." % reward)
+		_log("Contract turned in! +%d gold, +1 SP, reputation +5 (Nighthawks/Tingen)." % reward)
+		_acting(10, "you worked as a Beyonder for hire")
 		place_banner = "Contract Complete"; banner_t = 3.0
 	elif id == "shop":
-		menu = "shop"; menu_scroll["shop"] = 0.0; _log("You enter the shop.")
+		menu = "shop"; shop_tab = "buy"; menu_scroll["shop"] = 0.0; _log("You enter the shop. Buy or Sell (reputation moves prices).")
+	elif id == "inn":
+		menu = "inn"; _log("The Inn: a bed, a locked door, no fog inside.")
+	elif id == "campfire":
+		menu = "campfire"; _log("A campfire. Resting here is free — and exposed.")
 	elif id in ["mara","dunn","thom","lena","bram","blacksmith"]:
 		_open_dialog(id)
 	elif id in ["ruin","cave","camp"]:
@@ -795,8 +1151,29 @@ func _enemy_turn() -> void:
 				if nd2 < ibd: ibd = nd2; ibest = n2
 			e["tile"] = ibest
 			continue
+		# Phase 15 Beyonder/beast abilities (not just melee):
+		if int(e.get("ability_cd", 0)) > 0: e["ability_cd"] = int(e["ability_cd"]) - 1
+		if str(e["name"]) == "Rogue Seer" and dist >= 2 and dist <= 4 and int(e.get("ability_cd", 0)) <= 0:
+			e["ability_cd"] = 3
+			var pdmg := 3
+			if not d.is_empty(): d["hp"] = maxi(0, int(d.get("hp", 20)) - pdmg)
+			_floater(player_tile, "-%d" % pdmg, Color(0.85, 0.65, 1.0))
+			_log("Rogue Seer throws a Paper Dagger at you for %d!" % pdmg)
+			_inflict_wound(pdmg, "Rogue Seer")
+			continue
+		if str(e["name"]) == "Fog Wolf" and dist == 2 and int(e.get("ability_cd", 0)) <= 0:
+			e["ability_cd"] = 2
+			var wdmg := int(e["dmg"]) + 1
+			if not d.is_empty(): d["hp"] = maxi(0, int(d.get("hp", 20)) - wdmg)
+			_floater(player_tile, "-%d" % wdmg, Color(1.0, 0.35, 0.30))
+			_log("Fog Wolf lunges and bites you for %d!" % wdmg)
+			_inflict_wound(wdmg, "Fog Wolf")
+			continue
 		if dist <= 1:
 			var dmg := int(e["dmg"])
+			if str(e["name"]) == "Stone Guardian" and int(e.get("ability_cd", 0)) <= 0:
+				e["ability_cd"] = 3; dmg += 2
+				_log("Stone Guardian SLAMS the ground!")
 			if _job_has("swords_2"): dmg = maxi(1, dmg - 1) # Swords: Parry
 			if figurine_ward:
 				figurine_ward = false
@@ -819,6 +1196,10 @@ func _enemy_turn() -> void:
 					_center_cam()
 			_floater(player_tile, "-%d" % dmg, Color(1.0,0.35,0.30))
 			_log("%s hits you for %d." % [str(e["name"]), dmg])
+			if str(e["name"]) == "Wraith" and not d.is_empty():
+				d["madness"] = mini(100, int(d.get("madness", 0)) + 2)
+				_log("The Wraith's chill gnaws your mind. Madness +2.")
+			_inflict_wound(dmg, str(e["name"]))
 			continue
 		var best := et; var bd := dist
 		for dir in [Vector2i(1,0),Vector2i(-1,0),Vector2i(0,1),Vector2i(0,-1)]:
@@ -847,16 +1228,7 @@ func _attack(e: Dictionary, dmg: int, how: String) -> void:
 		corpses.append({"tile": e["tile"], "name": e["name"], "gold": e["gold"], "item": e["item"]})
 		_log("%s dies. Tap the corpse to loot." % str(e["name"]))
 		morale = mini(100, morale + 3)
-		var d := _data()
-		if str(d.get("active_contract","")) != "" and not bool(d.get("contract_ready", false)):
-			contract_kills = _quest_progress() + 1
-			d["contract_kills_world"] = contract_kills
-			if contract_kills >= 2:
-				d["contract_ready"] = true
-				_log("Quest objective complete 2/2 — return to the Contract Board (gold marker).")
-				place_banner = "Quest Complete — Turn In"; banner_t = 3.0
-			else:
-				_log("Quest progress: %d/2 foes slain." % contract_kills)
+		_on_enemy_killed(e)
 	_enemy_turn()
 	_update_combat()
 
@@ -880,6 +1252,7 @@ func _weapon_dmg() -> int:
 	var d := _data()
 	var w := str(d.get("weapon",""))
 	var bonus := maxi(0, (_attr("strength") - 10) / 3) # AP: +1 dmg per 3 STR
+	if int((_wounds().get("arm", {}) as Dictionary).get("level", 0)) >= 2: bonus -= 1 # severe arm wound
 	if w == "": return 2 + bonus # bare fists when unequipped
 	var base := 5
 	if GameData.WEAPONS.has(w):
@@ -929,6 +1302,7 @@ func _bfs(from: Vector2i, to: Vector2i) -> Array:
 				Vector2i(1,1),Vector2i(1,-1),Vector2i(-1,1),Vector2i(-1,-1)]:
 			var n: Vector2i = cur + dir
 			if prev.has(n) or blocked.has(n): continue
+			if not _enemy_at(n).is_empty(): continue # foes are attacked, not walked onto
 			if n.x < 0 or n.y < 0 or n.x >= MW or n.y >= MH: continue
 			prev[n] = cur; q.append(n)
 	if not prev.has(to): return []
@@ -1055,6 +1429,7 @@ func _use_skill_index(i: int) -> void:
 				_log("Divination: the fog is quiet. No danger near.")
 			else:
 				_log("Divination: %s lurks %d tiles away (HP %d)." % [str(near["name"]), bd, int(near["hp"])])
+			_acting(10, "a Seer divines before danger")
 			_tick_turn(); _enemy_turn()
 		"paper_weapons":
 			var hit := 0
@@ -1124,8 +1499,19 @@ func _use_selected_item() -> void:
 			thirst = maxi(0, thirst - int(50 * bonus))
 			_log("You drink clean water.")
 		"bandage":
+			var treated := _treat_wounds("bandage")
 			d["hp"] = mini(int(d.get("max_hp",20)), int(d.get("hp",20)) + int(6 * bonus))
-			_log("Bandaged. HP restored.")
+			_log("Bandaged. HP restored%s." % ((" — " + treated) if treated != "" else ""))
+		"splint":
+			var treated2 := _treat_wounds("splint")
+			if treated2 == "":
+				_log("Splint: no arm/leg wound to set — kept."); return
+			_log("Splint applied: %s." % treated2)
+		"healing_herb":
+			var treated3 := _treat_wounds("healing_herb")
+			d["hp"] = mini(int(d.get("max_hp",20)), int(d.get("hp",20)) + 3)
+			d["madness"] = maxi(0, int(d.get("madness",0)) - 3)
+			_log("Healing herb chewed: +3 HP, Madness -3%s." % ((" — " + treated3) if treated3 != "" else ""))
 		"sedative":
 			d["madness"] = maxi(0, int(d.get("madness",0)) - 10)
 			_log("Sedative taken. Your mind steadies.")
@@ -1155,11 +1541,12 @@ func _quick_item(iid: String) -> void:
 	if iid == "bandage":
 		if int(inv.get(iid, 0)) <= 0:
 			_log("HEAL: no bandage in your bag. Buy one at the Shop."); return
-		if int(d.get("hp", 0)) >= int(d.get("max_hp", 20)):
-			_log("HEAL: HP already full — bandage kept."); return
+		if int(d.get("hp", 0)) >= int(d.get("max_hp", 20)) and _bleeding_parts().is_empty() and _pain() == 0:
+			_log("HEAL: HP full and no wounds — bandage kept."); return
+		var treated := _treat_wounds("bandage")
 		var healed: int = mini(int(d.get("max_hp", 20)) - int(d.get("hp", 0)), int(6 * bonus))
 		d["hp"] = int(d.get("hp", 0)) + healed
-		_log("HEAL: bandage used, +%d HP (%d left)." % [healed, int(inv[iid]) - 1])
+		_log("HEAL: bandage used, +%d HP%s (%d left)." % [healed, (", " + treated) if treated != "" else "", int(inv[iid]) - 1])
 	elif iid == "sedative":
 		if int(inv.get(iid, 0)) <= 0:
 			_log("CALM: no sedative in your bag. Buy one at the Shop."); return
@@ -1274,11 +1661,44 @@ func _menu_action(id: String) -> void:
 		menu = ""
 	elif id.begins_with("tab_"):
 		journal_tab = id.trim_prefix("tab_")
+	elif id.begins_with("shop_tab_"):
+		shop_tab = id.trim_prefix("shop_tab_"); menu_scroll["shop"] = 0.0
+	elif id == "inn_sleep":
+		_sleep_at_inn()
+	elif id == "inn_meal":
+		if game != null and game.get("save_state") != null and game.save_state.add_gold(-5):
+			hunger = 0; thirst = maxi(0, thirst - 40); morale = mini(100, morale + 5)
+			d["hp"] = mini(int(d.get("max_hp",20)), int(d.get("hp",20)) + 3)
+			_log("Hot meal at the Inn (-5 gold): hunger gone, +3 HP, morale up.")
+		else:
+			_log("Inn meal costs 5 gold — you cannot afford it.")
+	elif id == "camp_rest":
+		_rest_campfire()
+	elif id.begins_with("sell_item_"):
+		var sitem := id.trim_prefix("sell_item_")
+		var sinv: Dictionary = d.get("inventory", {})
+		if int(sinv.get(sitem, 0)) > 0 and GameData.ITEMS.has(sitem):
+			var sprice := _sell_price(int((GameData.ITEMS[sitem] as Dictionary).get("sell", 0)))
+			sinv[sitem] = int(sinv[sitem]) - 1
+			if int(sinv[sitem]) <= 0: sinv.erase(sitem)
+			d["inventory"] = sinv
+			if game != null and game.get("save_state") != null: game.save_state.add_gold(sprice)
+			_log("Sold %s for %d gold." % [str((GameData.ITEMS[sitem] as Dictionary)["name"]), sprice])
+	elif id.begins_with("sell_weapon_"):
+		var swid := id.trim_prefix("sell_weapon_")
+		var sowned: Array = d.get("weapons_owned", [])
+		if str(d.get("weapon", "")) == swid:
+			_log("Unequip that weapon before selling it.")
+		elif sowned.has(swid) and GameData.WEAPONS.has(swid):
+			var swprice := _sell_price(int((GameData.WEAPONS[swid] as Dictionary).get("sell", 0)))
+			sowned.erase(swid); d["weapons_owned"] = sowned
+			if game != null and game.get("save_state") != null: game.save_state.add_gold(swprice)
+			_log("Sold %s for %d gold." % [str((GameData.WEAPONS[swid] as Dictionary)["name"]), swprice])
 	elif id.begins_with("buy_") and id != "buy_weapon_busur_pemburu":
 		# (buy_weapon_busur_pemburu has its own branch below — the generic
 		# buy_ prefix must not swallow it; phase 13 autotest caught this.)
 		var item := id.trim_prefix("buy_")
-		var price := int((GameData.ITEMS[item] as Dictionary).get("buy", 0))
+		var price := _buy_price(int((GameData.ITEMS[item] as Dictionary).get("buy", 0)))
 		if game != null and game.get("save_state") != null and game.save_state.add_gold(-price):
 			game.save_state.add_item(item, 1)
 			_log("Bought %s for %d gold." % [str((GameData.ITEMS[item] as Dictionary)["name"]), price])
@@ -1291,6 +1711,7 @@ func _menu_action(id: String) -> void:
 				game.save_state.add_item(str(loot_ref["item"]), 1)
 		_log("Looted %s: %d gold." % [str(loot_ref.get("name","")), int(loot_ref.get("gold",0))])
 		corpses.erase(loot_ref); loot_ref = {}; menu = ""
+		_check_quest_item()
 	elif id == "dialog_talk":
 		var nid := str(dialog_npc.get("id",""))
 		menu = ""
@@ -1326,11 +1747,11 @@ func _menu_action(id: String) -> void:
 		var owned_b: Array = d.get("weapons_owned", [])
 		if owned_b.has("busur_pemburu"):
 			_log("You already own a Hunting Bow.")
-		elif game != null and game.get("save_state") != null and game.save_state.add_gold(-50):
+		elif game != null and game.get("save_state") != null and game.save_state.add_gold(-_buy_price(50)):
 			owned_b.append("busur_pemburu"); d["weapons_owned"] = owned_b
-			_log("Bought Hunting Bow for 50 gold — equip it in BAG, arrows sold here.")
+			_log("Bought Hunting Bow for %d gold — equip it in BAG, arrows sold here." % _buy_price(50))
 		else:
-			_log("Not enough gold (Hunting Bow: 50).")
+			_log("Not enough gold (Hunting Bow: %d)." % _buy_price(50))
 	elif id.begins_with("skill_tab_"):
 		skill_tab = id.trim_prefix("skill_tab_")
 	elif id.begins_with("job_sel_"):
@@ -1418,7 +1839,7 @@ func _menu_action(id: String) -> void:
 
 func _hud_rects() -> Array:
 	var fx := _hud_fx(); var fy := _hud_fy()
-	return [Rect2(8,6,520,64),
+	return [Rect2(8,6,520,64), Rect2(8,size.y-304,768,34),
 		Rect2(8,size.y-268,400,112), Rect2(fx-112,fy-16,_hud_fw()+224,152),
 		Rect2(size.x-330, size.y-206, 322, 34)] # plain status text zone (not a button)
 
@@ -1621,6 +2042,9 @@ func _draw() -> void:
 	var night := not _is_day()
 	var in_cave := cave_floor.has(player_tile)
 	var radius := (7.0 if in_cave else (9.0 if night else 13.0)) + 0.4 * maxi(0, _attr("perception") - 10) + (1.0 if _job_has("survival_2") else 0.0)
+	if int((_wounds().get("head", {}) as Dictionary).get("level", 0)) >= 1: radius -= 1.0 # head wound
+	if _madness() >= 70: radius -= 2.0 # madness closes the world in
+	elif _madness() >= 50: radius -= 1.0
 	var x0 := maxi(0, int(cam.x/TILE)-1); var x1 := mini(MW-1, int((cam.x+size.x)/TILE)+1)
 	var y0 := maxi(0, int(cam.y/TILE)-1); var y1 := mini(MH-1, int((cam.y+size.y)/TILE)+1)
 	for x in range(x0, x1+1):
@@ -1698,6 +2122,10 @@ func _draw() -> void:
 	draw_texture_rect(tex["tent"], Rect2(camp_r.position+Vector2(-12,-8), Vector2(120,90)), false)
 	draw_texture_rect(tex["fire"], Rect2(camp_r.position+Vector2(96,34), Vector2(40,40)), false)
 	draw_string(font, camp_r.position+Vector2(-6,68), "Bandit Camp", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.96,0.85,0.70))
+	var cf_r := _tile_rect(Vector2i(68,33))
+	draw_circle(cf_r.get_center(), 30, Color(1.0,0.62,0.22,0.20))
+	draw_texture_rect(tex["fire"], Rect2(cf_r.position+Vector2(4,2), Vector2(40,40)), false)
+	draw_string(font, cf_r.position+Vector2(-14,62), "Campfire: rest", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.85,0.60))
 	var cave_r := _tile_rect(Vector2i(75,51))
 	draw_circle(cave_r.get_center()+Vector2(0,24), 30, Color(0.03,0.03,0.05))
 	draw_string(font, cave_r.position+Vector2(-44,-10), "Fog Cave", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.85,0.88,0.95))
@@ -1747,8 +2175,29 @@ func _draw() -> void:
 		draw_string(font, cc+Vector2(-24,-14), "LOOT", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1.0,0.88,0.55))
 	# Dotted path + markers are drawn AFTER the vision darkness
 	# (phase 10 fix) — see _draw_markers.
+	for c in chickens:
+		var cc2: Vector2 = c.get("vis", _tile_center(c["tile"])) - _cam_px()
+		if cc2.x < -40 or cc2.y < -40 or cc2.x > size.x + 40 or cc2.y > size.y + 40: continue
+		var bob := sin(anim_t * 6.0 + float((c["home"] as Vector2i).x)) * 2.0
+		_ellipse_shadow(cc2 + Vector2(2, 12), 13, 5)
+		draw_circle(cc2 + Vector2(0, bob), 11, Color(0.94, 0.92, 0.86)) # body
+		draw_circle(cc2 + Vector2(9, -8 + bob), 6, Color(0.97, 0.95, 0.90)) # head
+		draw_circle(cc2 + Vector2(9, -14 + bob), 3.5, Color(0.85, 0.20, 0.16)) # comb
+		draw_colored_polygon(PackedVector2Array([cc2 + Vector2(14, -8 + bob), cc2 + Vector2(20, -6 + bob), cc2 + Vector2(14, -4 + bob)]), Color(0.95, 0.65, 0.20))
+		draw_colored_polygon(PackedVector2Array([cc2 + Vector2(-10, -2 + bob), cc2 + Vector2(-18, -10 + bob), cc2 + Vector2(-8, 4 + bob)]), Color(0.82, 0.80, 0.74))
+		draw_line(cc2 + Vector2(-3, 10), cc2 + Vector2(-3, 16), Color(0.95, 0.65, 0.20), 2)
+		draw_line(cc2 + Vector2(4, 10), cc2 + Vector2(4, 16), Color(0.95, 0.65, 0.20), 2)
+	if _madness() >= 50:
+		# Hallucination: a figure that is not there (no enemy, no loot).
+		var hdir: Vector2i = [Vector2i(4, -2), Vector2i(-5, 1), Vector2i(3, 3), Vector2i(-4, -3)][(steps_taken / 12) % 4]
+		var ht: Vector2i = player_tile + hdir
+		if not blocked.has(ht):
+			var hc := _tile_rect(ht).get_center()
+			draw_texture_rect(tex["player"], Rect2(hc + Vector2(-24, -66), Vector2(48, 72)), false, Color(0.65, 0.45, 0.85, 0.38))
+			draw_string(font, hc + Vector2(-8, -74), "?", HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.85, 0.65, 1.0, 0.8))
 	for n in npcs:
-		_draw_sprite_fig(_tile_rect(n["tile"]).get_center(), tex.get("npc_"+str(n["id"])), str(n["name"]))
+		var nvis: Vector2 = n.get("vis", _tile_center(n["tile"]))
+		_draw_sprite_fig(nvis - _cam_px(), tex.get("npc_"+str(n["id"])), str(n["name"]))
 	for e in enemies:
 		var et: Vector2i = e["tile"]
 		var evis: Vector2 = e.get("vis", _tile_center(et))
@@ -1789,6 +2238,10 @@ func _draw() -> void:
 				draw_rect(_tile_rect(Vector2i(x,y)), Color(0,0,0,0.45))
 	if night and not in_cave:
 		draw_rect(Rect2(Vector2.ZERO,size), Color(0.35,0.12,0.45,0.16))
+	if _madness() >= 50:
+		var pulse := 0.10 + 0.06 * sin(anim_t * 2.4) + (0.08 if _madness() >= 70 else 0.0)
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.42, 0.10, 0.55, pulse))
+		draw_rect(Rect2(Vector2.ZERO, size), Color(0.55, 0.15, 0.70, 0.55), false, 10)
 	_draw_markers(font)
 	_draw_hud(font)
 	if menu != "":
@@ -2086,6 +2539,12 @@ func _draw_menu(font: Font) -> void:
 			draw_string(font, Vector2(ix, lp.position.y+98), "%s Pathway" % str(d.get("pathway","Seer")), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.90,0.86,0.74))
 			draw_string(font, Vector2(ix, lp.position.y+124), "Sequence %s · Pathway Lv %d" % [str(d.get("sequence",9)), _pathway_level()], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.58))
 			draw_string(font, Vector2(ix, lp.position.y+150), "Digestion %d%% · AP %d · SP %d" % [int(d.get("digestion",0)), _ap_available(), _job_sp_available()], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.86,0.84,0.76))
+			var dig_r := Rect2(ix, lp.position.y+158, 195, 12)
+			draw_rect(dig_r, Color(0.12,0.10,0.16))
+			draw_rect(Rect2(dig_r.position, Vector2(dig_r.size.x * clampf(float(d.get("digestion",0))/100.0, 0, 1), 12)), Color(0.62,0.42,0.95))
+			draw_rect(dig_r, GOLD_LO, false, 1.5)
+			var act_hint: String = str({9: "Acting (Seer): divine, work contracts, face Beyonders.", 8: "Acting (Clown): smile through danger, never flee.", 7: "Acting (Magician): prepare, perform, vanish."}.get(int(d.get("sequence",9)), "Drink the Seer potion to begin acting."))
+			draw_string(font, Vector2(lp.position.x+16, lp.position.y+188), _fit_text(font, act_hint, 410, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.82,0.78,0.92))
 			# Attributes (Stoneshard CHARACTER list)
 			var attr_names := [["STR","strength"],["AGI","agility"],["PER","perception"],["VIT","vitality"],["WIL","willpower"]]
 			var ay2 := lp.position.y + 72
@@ -2100,7 +2559,11 @@ func _draw_menu(font: Font) -> void:
 			var slot_names := ["Head","Torso","R.Hand","L.Hand","Legs"]
 			for si in range(5):
 				var sr := Rect2(lp.position+Vector2(16+si*84, 196), Vector2(76,76))
-				_panel(sr)
+				var slot_part: String = {"Head":"head","Torso":"torso","R.Hand":"arm","Legs":"leg"}.get(slot_names[si], "")
+				var slot_w: Dictionary = _wounds().get(slot_part, {}) if slot_part != "" else {}
+				_panel(sr, Color(0.30,0.12,0.10) if int(slot_w.get("level",0)) > 0 else Color(0.10,0.09,0.12))
+				if int(slot_w.get("level",0)) > 0:
+					draw_string(font, sr.position+Vector2(6,70), "Lv%d%s" % [int(slot_w["level"]), " BLEED" if bool(slot_w.get("bleeding",false)) else ""], HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0,0.55,0.45))
 				var lw := font.get_string_size(slot_names[si], HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 				draw_string(font, sr.position+Vector2((76-lw)/2,16), slot_names[si], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.90,0.86,0.72))
 				if slot_names[si] == "R.Hand" and wid_now != "":
@@ -2124,7 +2587,9 @@ func _draw_menu(font: Font) -> void:
 			if thirst >= 70: maladies.append("Thirsty")
 			if fatigue >= 85: maladies.append("Exhausted")
 			if int(d.get("madness",0)) >= 50: maladies.append("Unstable mind")
-			draw_string(font, Vector2(lp.position.x+16,hy), "MALADIES: " + ("No symptoms" if maladies.is_empty() else ", ".join(maladies)), HORIZONTAL_ALIGNMENT_LEFT, -1, 16,
+			if _pain() > 0: maladies.append(_wound_text() + " (Pain %d)" % _pain())
+			elif not _bleeding_parts().is_empty(): maladies.append("Bleeding: " + ", ".join(_bleeding_parts()))
+			draw_string(font, Vector2(lp.position.x+16,hy), _fit_text(font, "MALADIES: " + ("No symptoms" if maladies.is_empty() else ", ".join(maladies)), 408, 16), HORIZONTAL_ALIGNMENT_LEFT, -1, 16,
 				Color(0.82,0.86,0.74) if maladies.is_empty() else Color(1.0,0.62,0.50))
 			# INVENTORY grid 6x4, player-arranged (tap item, tap cell)
 			var gx := rp.position.x + 16; var gy := rp.position.y + 48
@@ -2157,7 +2622,7 @@ func _draw_menu(font: Font) -> void:
 					sdesc = str((GameData.ITEMS[sid] as Dictionary)["desc"])
 				draw_string(font, Vector2(gx,dy2), _fit_text(font, snm, 400, 16), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0,0.90,0.62))
 				draw_string(font, Vector2(gx,dy2+22), _fit_text(font, sdesc, 430, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.84,0.82,0.74))
-				if sid in ["food","purified_water","bandage","sedative"]:
+				if sid in ["food","purified_water","bandage","sedative","splint","healing_herb"]:
 					_btn(font, Rect2(gx+460, dy2-16, 150, 44), "Use / Eat", "inv_use", 17)
 			# Weapons: tap to equip (icon + damage), unequip = fists.
 			# Phase 13: the row scrolls sideways (drag / wheel) so every
@@ -2189,7 +2654,7 @@ func _draw_menu(font: Font) -> void:
 		var cy := jview.position.y + 32 - joff
 		if journal_tab == "quests":
 			var ac := str(d.get("active_contract",""))
-			var qlines := [[_quest_text(),20,44],["Active contract: " + (ac if ac != "" else "none — take one at the Contract Board, hunt in the wilds."),18,38],["Progress: %d/2 foes · Objective: %s" % [_quest_progress(), str(_quest_objective().get("place","—"))] if ac != "" else "Gold marker appears when a quest is active.",18,38],["Contracts done: %d" % (d.get("contracts_done",[]) as Array).size(),18,38]]
+			var qlines := [[_quest_text(),20,44],["Active contract: " + (ac if ac != "" else "none — take one at the Contract Board, hunt in the wilds."),18,38],["Progress: %d/%d (%s) · Objective: %s" % [_quest_progress(), _quest_total(), _contract_kind(), str(_quest_objective().get("place","—"))] if ac != "" else "Gold marker appears when a quest is active.",18,38],["Contracts done: %d" % (d.get("contracts_done",[]) as Array).size(),18,38]]
 			for ql in qlines:
 				if cy > jview.position.y - 10 and cy < jview.position.y + jview.size.y + 30:
 					draw_string(font, Vector2(r.position.x+36,cy), str(ql[0]), HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, int(ql[1]), Color(0.94,0.91,0.82))
@@ -2219,13 +2684,18 @@ func _draw_menu(font: Font) -> void:
 				draw_string(font, qp+Vector2(-26,-20), "QUEST", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1.0,0.88,0.45))
 			draw_string(font, mr.position+Vector2(12,24), "Tingen · Fields · Ruined House · Bandit Camp · Fog Cave   (white dot = you)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95,0.92,0.82))
 		elif journal_tab == "reputation":
-			var reps := ["Nighthawks — Trusted", "Tingen Village — Friendly", "Church of the Evernight — Neutral", "Harvesters — Hostile"]
+			var reps := ["Nighthawks — %s (%d)" % [_rep_rank(_rep_value("nighthawks")), _rep_value("nighthawks")],
+				"Tingen Village — %s (%d) · shop prices %s" % [_rep_rank(_rep_value("tingen")), _rep_value("tingen"), ("-%d%% buy / +%d%% sell" % [int(clampf(float(_rep_value("tingen"))*0.3,0,15)), int(clampf(float(_rep_value("tingen"))*0.3,0,15))]) if _rep_value("tingen") > 0 else "standard"],
+				"Church of the Evernight — %s (%d)" % [_rep_rank(_rep_value("church")), _rep_value("church")],
+				"Harvesters — Hostile",
+				"Reputation grows +5 per contract turned in."]
 			for s in reps:
 				if cy > jview.position.y - 10 and cy < jview.position.y + jview.size.y + 30:
 					draw_string(font, Vector2(r.position.x+36,cy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.93,0.90,0.80))
 				cy += 42
 		else:
-			var sts := ["Steps taken: %d" % steps_taken, "Enemies slain: %d" % kills,
+			var sts := ["Day %d · %02d:%02d" % [day, clock_min/60, clock_min%60], "Steps taken: %d" % steps_taken, "Enemies slain: %d" % kills,
+				"Digestion: %d%% · Pain: %d · %s" % [int(d.get("digestion",0)), _pain(), _wound_text()],
 				"Gold: %d" % int(d.get("gold",0)), "Sequence: %s" % str(d.get("sequence",9)),
 				"Madness: %d" % int(d.get("madness",0)), "Expeditions: %d" % int(d.get("expeditions",0))]
 			for s in sts:
@@ -2353,41 +2823,94 @@ func _draw_menu(font: Font) -> void:
 		_btn(font, Rect2(r.position+Vector2(190,14), Vector2(300,46)), ("▶ " if skill_tab == "pathway" else "") + "Pathway · Lv %d" % _pathway_level(), "skill_tab_pathway", 18)
 		_btn(font, Rect2(r.position+Vector2(506,14), Vector2(340,46)), ("▶ " if skill_tab == "jobs" else "") + "Job Skills · SP %d" % _job_sp_available(), "skill_tab_jobs", 18)
 	elif menu == "shop":
-		# Phase 13: the list scrolls inside the panel (drag / wheel);
-		# Hunting Bow at the bottom is reachable, rows clip at the frame.
-		var sview := Rect2(r.position+Vector2(24,76), Vector2(r.size.x-48, r.size.y-100))
-		var scontent := (SHOP_ITEMS.size() + 1) * 62.0
-		var soff := _scroll_begin("shop", sview, scontent)
-		var sy := sview.position.y - soff
-		for item in SHOP_ITEMS:
-			var it: Dictionary = GameData.ITEMS[item]
-			var row := Rect2(r.position.x+36, sy, r.size.x-420, 52)
-			if row.intersects(sview):
-				_panel(row)
-				var sitex: Texture2D = _item_icon(str(item))
-				if sitex != null:
-					draw_texture_rect(sitex, Rect2(row.position+Vector2(8,8), Vector2(36,36)), false)
-				draw_string(font, row.position+Vector2(54,24), str(it["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
-				draw_string(font, row.position+Vector2(54,44), _fit_text(font, str(it["desc"]), row.size.x-190, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
-				draw_string(font, row.position+Vector2(row.size.x-90,33), "%d g" % int(it["buy"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
-			_btn(font, Rect2(row.position+Vector2(row.size.x+16,4), Vector2(110,44)), "Buy", "buy_"+item)
-			sy += 62
-		var brow := Rect2(r.position.x+36, sy, r.size.x-420, 52)
-		if brow.intersects(sview):
-			_panel(brow)
-			var btex: Texture2D = tex.get("weapon_busur_pemburu")
-			if btex != null:
-				draw_texture_rect(btex, Rect2(brow.position+Vector2(8,8), Vector2(36,36)), false)
-			var bow_owned: bool = (d.get("weapons_owned", []) as Array).has("busur_pemburu")
-			draw_string(font, brow.position+Vector2(54,24), "Hunting Bow" + (" (owned)" if bow_owned else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
-			draw_string(font, brow.position+Vector2(54,44), "5 damage, range 5, 1 arrow per shot. Silent.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
-			draw_string(font, brow.position+Vector2(brow.size.x-90,33), "50 g", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
-		_btn(font, Rect2(brow.position+Vector2(brow.size.x+16,4), Vector2(110,44)), "Buy", "buy_weapon_busur_pemburu")
-		_scroll_end("shop", sview, scontent, r, "y", 62.0)
+		# Phase 13 scroll + Phase 15 BUY/SELL tabs, reputation prices.
+		var sview := Rect2(r.position+Vector2(24,128), Vector2(r.size.x-48, r.size.y-152))
+		if shop_tab == "sell":
+			var sell_rows: Array = []
+			var sinv2: Dictionary = d.get("inventory", {})
+			for iid2 in sinv2.keys():
+				if GameData.ITEMS.has(str(iid2)) and int((GameData.ITEMS[str(iid2)] as Dictionary).get("sell",0)) > 0:
+					sell_rows.append(["item", str(iid2)])
+			for wid2 in d.get("weapons_owned", []):
+				if GameData.WEAPONS.has(str(wid2)) and int((GameData.WEAPONS[str(wid2)] as Dictionary).get("sell",0)) > 0:
+					sell_rows.append(["weapon", str(wid2)])
+			var sell_content := maxf(62.0, sell_rows.size() * 62.0)
+			var sell_off := _scroll_begin("shop", sview, sell_content)
+			var sell_y := sview.position.y - sell_off
+			if sell_rows.is_empty():
+				draw_string(font, Vector2(r.position.x+36, sell_y+36), "Nothing to sell. Loot corpses and clear contracts first.", HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.90,0.87,0.76))
+			for row2 in sell_rows:
+				var srow := Rect2(r.position.x+36, sell_y, r.size.x-420, 52)
+				var is_w: bool = row2[0] == "weapon"
+				var sdata: Dictionary = GameData.WEAPONS[row2[1]] if is_w else GameData.ITEMS[row2[1]]
+				var sprice2 := _sell_price(int(sdata.get("sell",0)))
+				if srow.intersects(sview):
+					_panel(srow)
+					var stex: Texture2D = tex.get("weapon_"+str(row2[1])) if is_w else _item_icon(str(row2[1]))
+					if stex != null: draw_texture_rect(stex, Rect2(srow.position+Vector2(8,8), Vector2(36,36)), false)
+					var cnt_txt := "" if is_w else "  x%d" % int(sinv2.get(row2[1],0))
+					var eq_txt := " (equipped — unequip to sell)" if is_w and str(d.get("weapon","")) == str(row2[1]) else ""
+					draw_string(font, srow.position+Vector2(54,24), str(sdata["name"]) + cnt_txt + eq_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
+					draw_string(font, srow.position+Vector2(54,44), _fit_text(font, str(sdata.get("desc","")), srow.size.x-190, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
+					draw_string(font, srow.position+Vector2(srow.size.x-90,33), "%d g" % sprice2, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
+				_btn(font, Rect2(srow.position+Vector2(srow.size.x+16,4), Vector2(110,44)), "Sell", ("sell_weapon_" if is_w else "sell_item_") + str(row2[1]))
+				sell_y += 62
+			_scroll_end("shop", sview, sell_content, r, "y", 62.0)
+		else:
+			var scontent := (SHOP_ITEMS.size() + 1) * 62.0
+			var soff := _scroll_begin("shop", sview, scontent)
+			var sy := sview.position.y - soff
+			for item in SHOP_ITEMS:
+				var it: Dictionary = GameData.ITEMS[item]
+				var row := Rect2(r.position.x+36, sy, r.size.x-420, 52)
+				if row.intersects(sview):
+					_panel(row)
+					var sitex: Texture2D = _item_icon(str(item))
+					if sitex != null:
+						draw_texture_rect(sitex, Rect2(row.position+Vector2(8,8), Vector2(36,36)), false)
+					draw_string(font, row.position+Vector2(54,24), str(it["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
+					draw_string(font, row.position+Vector2(54,44), _fit_text(font, str(it["desc"]), row.size.x-190, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
+					draw_string(font, row.position+Vector2(row.size.x-90,33), "%d g" % _buy_price(int(it["buy"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
+				_btn(font, Rect2(row.position+Vector2(row.size.x+16,4), Vector2(110,44)), "Buy", "buy_"+item)
+				sy += 62
+			var brow := Rect2(r.position.x+36, sy, r.size.x-420, 52)
+			if brow.intersects(sview):
+				_panel(brow)
+				var btex: Texture2D = tex.get("weapon_busur_pemburu")
+				if btex != null:
+					draw_texture_rect(btex, Rect2(brow.position+Vector2(8,8), Vector2(36,36)), false)
+				var bow_owned: bool = (d.get("weapons_owned", []) as Array).has("busur_pemburu")
+				draw_string(font, brow.position+Vector2(54,24), "Hunting Bow" + (" (owned)" if bow_owned else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
+				draw_string(font, brow.position+Vector2(54,44), "5 damage, range 5, 1 arrow per shot. Silent.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
+				draw_string(font, brow.position+Vector2(brow.size.x-90,33), "%d g" % _buy_price(50), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
+			_btn(font, Rect2(brow.position+Vector2(brow.size.x+16,4), Vector2(110,44)), "Buy", "buy_weapon_busur_pemburu")
+			_scroll_end("shop", sview, scontent, r, "y", 62.0)
 		draw_string(font, r.position+Vector2(28,48), "SHOP", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
-		draw_string(font, r.position+Vector2(170,48), "Gold %d" % int(d.get("gold",0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.88,0.55))
+		draw_string(font, r.position+Vector2(170,48), "Gold %d · Tingen %s (%d)" % [int(d.get("gold",0)), _rep_rank(_rep_value("tingen")), _rep_value("tingen")], HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.88,0.55))
+		_btn(font, Rect2(r.position+Vector2(28,62), Vector2(220,48)), ("▶ " if shop_tab == "buy" else "") + "BUY", "shop_tab_buy", 20)
+		_btn(font, Rect2(r.position+Vector2(262,62), Vector2(220,48)), ("▶ " if shop_tab == "sell" else "") + "SELL your loot", "shop_tab_sell", 20)
 		if float(scroll_maxes.get("shop", 0.0)) > 0.0:
-			draw_string(font, r.position+Vector2(300,48), "▼ drag / wheel to scroll", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.85,0.80,0.64))
+			draw_string(font, r.position+Vector2(500,92), "▼ drag / wheel to scroll", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.85,0.80,0.64))
+	elif menu in ["inn", "campfire"]:
+		var is_inn := menu == "inn"
+		draw_string(font, r.position+Vector2(28,52), "THE INN — Tingen" if is_inn else "CAMPFIRE — Bandit Camp road", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.62))
+		var lines := [
+			"Day %d · %02d:%02d · HP %d/%d · Spirituality %d/%d · Madness %d" % [day, clock_min/60, clock_min%60, int(d.get("hp",20)), int(d.get("max_hp",20)), int(d.get("sp",10)), int(d.get("max_sp",10)), _madness()],
+			"Hunger %d%% · Thirst %d%% · Fatigue %d%% · %s" % [hunger, thirst, fatigue, _wound_text()],
+			"",
+			"Sleep until morning (8 gold): HP/SP full, wounds ease 1 level," if is_inn else "Rest 4 hours (free): heal 40% HP, +4 Spirituality, fatigue -55.",
+			"bleeding stops, Madness -8, fatigue gone — you wake hungry." if is_inn else "By day the mind steadies (-3 Madness); by night the fog whispers (+5).",
+			"Enemies return to their haunts while you rest. The world does not wait."]
+		var ly2 := r.position.y + 110
+		for ln in lines:
+			draw_string(font, Vector2(r.position.x+36, ly2), ln, HORIZONTAL_ALIGNMENT_LEFT, r.size.x-72, 20, Color(0.94,0.91,0.82))
+			ly2 += 36
+		_btn(font, Rect2(r.position+Vector2(36, ly2+16), Vector2(360,58)), "Sleep until morning · 8g" if is_inn else "Rest 4 hours", "inn_sleep" if is_inn else "camp_rest", 21)
+		if is_inn:
+			_btn(font, Rect2(r.position+Vector2(420, ly2+16), Vector2(300,58)), "Hot meal · 5g (hunger gone)", "inn_meal", 20)
+			_btn(font, Rect2(r.position+Vector2(744, ly2+16), Vector2(200,58)), "Not yet", "close", 21)
+		else:
+			_btn(font, Rect2(r.position+Vector2(420, ly2+16), Vector2(220,58)), "Not yet", "close", 21)
 	elif menu == "loot":
 		draw_string(font, r.position+Vector2(28,48), "LOOT — %s" % str(loot_ref.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
 		var gx := r.position.x + 60; var gy := r.position.y + 110
@@ -2419,6 +2942,22 @@ func _portrait(font: Font, r: Rect2, nm: String, col: Color) -> void:
 	var w := font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	draw_string(font, r.position+Vector2((r.size.x-w)/2, r.size.y-6), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.95,0.92,0.82))
 
+func _hint_text() -> String:
+	# First-5-minutes guidance (Klein standard): always one clear next
+	# step in big text, no external instructions needed.
+	var d := _data()
+	if combat: return "Tap an enemy to attack - tap a tile to step. HEAL button (right) uses a bandage."
+	if not _bleeding_parts().is_empty(): return "You are BLEEDING - tap HEAL (bandage) now, or rest at the Inn."
+	if int(d.get("hp", 20)) <= maxi(4, int(d.get("max_hp", 20)) / 4): return "HP low! HEAL with a bandage, eat, or sleep at the Inn (tap the Inn house)."
+	if str(d.get("weapon", "")) == "": return "Start: tap BAG (bottom-left), tap a weapon to equip it. Then take a contract."
+	if _contract_id() == "": return "Tap the Contract Board (village centre) and take a contract. Gold marker guides you."
+	if _quest_ready(): return "Quest done - follow the gold marker back to the Contract Board for your reward."
+	if hunger >= 70: return "Hungry - eat Bread from BAG, or buy food at the Shop."
+	if thirst >= 70: return "Thirsty - drink Purified Water from BAG, or buy it at the Shop."
+	if fatigue >= 85: return "Exhausted - sleep at the Inn or rest at a campfire."
+	if _madness() >= 50: return "Madness high - CALM button (sedative), sleep, or visit Lena/Bram."
+	return "Follow the gold marker. Tap a building/person to walk there; tap ground to walk."
+
 func _draw_hud(font: Font) -> void:
 	# Clean Stoneshard HUD, BIG for phone: quest top-left, one clear
 	# status chip top-center, last 3 log lines, bars + slots bottom.
@@ -2432,6 +2971,11 @@ func _draw_hud(font: Font) -> void:
 	_panel(Rect2(8,6,520,64), Color(0.07,0.06,0.09,0.92))
 	draw_string(font, Vector2(20,34), "QUEST", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1.0,0.88,0.58))
 	draw_string(font, Vector2(20,60), _fit_text(font, _quest_text(), 478, 20), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.97,0.94,0.84))
+	# Onboarding / next-step hint chip (big, plain, always visible)
+	var guide := _hint_text()
+	var hint_w := minf(760.0, font.get_string_size(guide, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x + 28.0)
+	_panel(Rect2(8, size.y - 304, hint_w, 34), Color(0.07,0.06,0.09,0.88))
+	draw_string(font, Vector2(20, size.y - 281), _fit_text(font, guide, hint_w - 24, 17), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.92,0.95,0.82))
 	# Phase 10 (Klein): Sequence/pathway status is NOT on the top
 	# interface anymore — it lives in the CHARACTER panel (BAG).
 	# Gold + survival warnings are plain text bottom-right (below),
@@ -2504,11 +3048,14 @@ func _draw_hud(font: Font) -> void:
 	if hunger >= 70: plain += "   ·   HUNGRY"
 	if thirst >= 70: plain += "   ·   THIRSTY"
 	if fatigue >= 85: plain += "   ·   TIRED"
+	if not _bleeding_parts().is_empty(): plain += "   ·   BLEEDING!"
+	elif _pain() > 0: plain += "   ·   PAIN %d" % _pain()
+	if _madness() >= 50: plain += "   ·   MADNESS %d" % _madness()
 	var pw := font.get_string_size(plain, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
 	var ppos := Vector2(size.x-14-pw, size.y-182)
 	draw_string(font, ppos+Vector2(2,2), plain, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0,0,0,0.85))
 	draw_string(font, ppos, plain, HORIZONTAL_ALIGNMENT_LEFT, -1, 19,
-		Color(1.0,0.55,0.45) if (hunger >= 70 or thirst >= 70 or fatigue >= 85) else Color(0.97,0.90,0.72))
+		Color(1.0,0.55,0.45) if (hunger >= 70 or thirst >= 70 or fatigue >= 85 or not _bleeding_parts().is_empty() or _madness() >= 50) else Color(0.97,0.90,0.72))
 	# Icon-only buttons like Stoneshard HUD (phase 12, Klein): bag /
 	# journal / skills left, heal / calm / title right. No text labels;
 	# HEAL/CALM keep a small xN count badge; tap flashes the name
@@ -2524,7 +3071,7 @@ func _draw_hud(font: Font) -> void:
 			var badge := ""
 			if uid == "bandage":
 				badge = "x%d" % _item_count("bandage")
-				usable = _item_count("bandage") > 0 and int(d.get("hp",0)) < int(d.get("max_hp",20))
+				usable = _item_count("bandage") > 0 and (int(d.get("hp",0)) < int(d.get("max_hp",20)) or not _bleeding_parts().is_empty() or _pain() > 0)
 			elif uid == "sedative":
 				badge = "x%d" % _item_count("sedative")
 				usable = _item_count("sedative") > 0 and int(d.get("madness",0)) > 0

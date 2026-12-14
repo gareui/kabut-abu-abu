@@ -759,7 +759,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -866,7 +866,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds"]:
 			autotest_mode = clean
 
 
@@ -8174,6 +8174,7 @@ func _autotest_world_hub() -> void:
 			world_view.menu = "loot"
 			world_view._menu_action("loot_take")
 			if world_view.menu != "": fails.append("loot take did not close")
+	save_state.data["wounds"] = {"head":{"level":0,"bleeding":false,"infected":false,"seq":0},"torso":{"level":0,"bleeding":false,"infected":false,"seq":0},"arm":{"level":0,"bleeding":false,"infected":false,"seq":0},"leg":{"level":0,"bleeding":false,"infected":false,"seq":0}}
 	# Phase 6: empty customizable slots, item icons, AP/SP tabs, inv move
 	world_view._ensure_skill_state()
 	for eqv in world_view._equipped():
@@ -8370,6 +8371,7 @@ func _autotest_world_hub() -> void:
 	if world_view._weapon_dmg() != 6: fails.append("bow+bows_1 dmg=%d" % world_view._weapon_dmg())
 	if world_view._weapon_range() != 6: fails.append("bow+bows_2 range=%d" % world_view._weapon_range())
 	if world_view._item_icon("arrow") == null: fails.append("arrow icon missing")
+	save_state.data["wounds"] = {"head":{"level":0,"bleeding":false,"infected":false,"seq":0},"torso":{"level":0,"bleeding":false,"infected":false,"seq":0},"arm":{"level":0,"bleeding":false,"infected":false,"seq":0},"leg":{"level":0,"bleeding":false,"infected":false,"seq":0}}
 	# Phase 11: HEAL/CALM bottom-right are real pressable quick-use buttons
 	world_view.menu = ""; world_view.combat = false; world_view.path = []
 	world_view.player_tile = Vector2i(32, 24); world_view._center_cam()
@@ -8539,8 +8541,187 @@ func _autotest_world_hub() -> void:
 	world_view._step(Vector2i(74,51))
 	if world_view.in_dungeon: fails.append("leaving dungeon not detected")
 	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""
+
+	# Phase 15 + SELF-QA PLAYTHROUGH: living world, varied contracts,
+	# sell/reputation, wounds, rest, madness/acting, Beyonder foes.
+	# Simulated loop: village -> contract -> travel marker -> combat ->
+	# loot -> turn in -> shop sell/buy -> inn sleep -> dungeon.
+	save_state.data["wounds"] = {"head":{"level":0,"bleeding":false,"infected":false,"seq":0},"torso":{"level":0,"bleeding":false,"infected":false,"seq":0},"arm":{"level":0,"bleeding":false,"infected":false,"seq":0},"leg":{"level":0,"bleeding":false,"infected":false,"seq":0}}
+	save_state.data["sequence"] = 9; save_state.data["digestion"] = 0
+	save_state.data["madness"] = 0; save_state.data["gold"] = 120
+	save_state.data["max_hp"] = 60; save_state.data["hp"] = 60
+	save_state.data["max_sp"] = 14; save_state.data["sp"] = 14
+	save_state.data["reputation"] = {"nighthawks": 0, "tingen": 0, "church": 0}
+	world_view.menu = ""; world_view.combat = false; world_view.path = []
+	world_view.player_tile = Vector2i(32, 24); world_view.clock_min = 9 * 60
+	if world_view.chickens.size() < 5: fails.append("phase15 chickens missing")
+	var chicken0: Vector2i = world_view.chickens[0]["tile"]
+	for i in range(12): world_view._step(Vector2i(32, 24))
+	var chicken_moved := false
+	for c15 in world_view.chickens:
+		if c15["tile"] != c15["home"]: chicken_moved = true
+	if not chicken_moved and world_view.chickens[0]["tile"] == chicken0: fails.append("phase15 chickens never move")
+	# Contract kinds
+	for pair15 in [["clear_ruins","clear"],["hunt_wraith","hunt"],["deliver_goods","deliver"],["investigate_empty_house","fetch"]]:
+		save_state.data["active_contract"] = pair15[0]
+		if world_view._contract_kind() != pair15[1]: fails.append("contract kind %s != %s" % [pair15[0], pair15[1]])
+	# Playthrough: clear contract, travel by marker path to camp, fight, loot
+	save_state.data["active_contract"] = "clear_ruins"
+	save_state.data["contract_ready"] = false; save_state.data["contract_kills_world"] = 0
+	world_view.last_contract = ""; world_view._check_contract_change()
+	if world_view._quest_target_tile().x < 0: fails.append("playthrough marker missing")
+	world_view.player_tile = Vector2i(32, 24)
+	var travel: Array = world_view._bfs(Vector2i(32, 24), Vector2i(63, 30))
+	if travel.is_empty(): fails.append("playthrough village->camp path empty")
+	var tguard := 0
+	for tstep in travel:
+		world_view._step(tstep); tguard += 1
+		if tguard > 90: break
+	if world_view.player_tile != Vector2i(63, 30): fails.append("playthrough did not arrive camp %s" % str(world_view.player_tile))
+	for kill_i in range(2):
+		var foe = world_view._enemy_at(Vector2i(64, 30)) if kill_i == 0 else world_view._enemy_at(Vector2i(69, 35))
+		if foe.is_empty():
+			world_view._spawn_enemy("Brigand", Vector2i(64,30) if kill_i == 0 else Vector2i(69,35), 30, 3, Color.RED, 12, "bandage")
+			foe = world_view._enemy_at(Vector2i(64, 30)) if kill_i == 0 else world_view._enemy_at(Vector2i(69, 35))
+		world_view.player_tile = Vector2i(63, 30) if kill_i == 0 else Vector2i(68, 35)
+		foe["hp"] = 1
+		world_view._attack(foe, 5, "weapon")
+	if not world_view._quest_ready(): fails.append("playthrough clear contract not ready")
+	if world_view.respawn_queue.is_empty(): fails.append("phase15 respawn not scheduled")
+	var corpses_before: int = world_view.corpses.size()
+	if corpses_before == 0: fails.append("playthrough no corpse to loot")
+	else:
+		world_view.loot_ref = world_view.corpses[-1]; world_view.menu = "loot"
+		world_view._menu_action("loot_take")
+	var gold_pt := int(save_state.data["gold"])
+	world_view._arrive("contracts")
+	if int(save_state.data["gold"]) <= gold_pt: fails.append("playthrough turn-in paid nothing")
+	if world_view._rep_value("tingen") != 5: fails.append("phase15 reputation not +5 (%d)" % world_view._rep_value("tingen"))
+	if int(save_state.data.get("digestion", 0)) <= 0: fails.append("phase15 acting digestion did not rise")
+	if world_view._buy_price(100) >= 100 and world_view._rep_value("tingen") >= 20: fails.append("phase15 rep buy discount broken")
+	save_state.data["reputation"] = {"nighthawks": 50, "tingen": 50, "church": 0}
+	if world_view._buy_price(100) != 85: fails.append("phase15 buy price rep50=%d" % world_view._buy_price(100))
+	if world_view._sell_price(100) != 115: fails.append("phase15 sell price rep50=%d" % world_view._sell_price(100))
+	# Shop sell + buy
+	save_state.add_item("gargoyle_eyes", 1)
+	var gold_sell := int(save_state.data["gold"])
+	world_view.menu = "shop"; world_view.shop_tab = "sell"
+	world_view._menu_action("sell_item_gargoyle_eyes")
+	if int(save_state.data["gold"]) <= gold_sell: fails.append("phase15 sell paid nothing")
+	if world_view._item_count("gargoyle_eyes") != 0: fails.append("phase15 sold item still in bag")
+	world_view.shop_tab = "buy"
+	var band_before: int = world_view._item_count("bandage")
+	world_view._menu_action("buy_splint")
+	if world_view._item_count("splint") < 1: fails.append("phase15 splint buy failed")
+	world_view._menu_action("buy_bandage")
+	if world_view._item_count("bandage") != band_before + 1: fails.append("phase15 bandage buy failed")
+	world_view.menu = ""
+	# Hunt contract: only the named foe counts
+	save_state.data["active_contract"] = "hunt_wraith"
+	save_state.data["contract_ready"] = false; save_state.data["contract_kills_world"] = 0
+	world_view.last_contract = ""; world_view._check_contract_change()
+	if world_view._quest_total() != 1: fails.append("hunt total != 1")
+	var wraith15 = world_view._enemy_at(Vector2i(86, 50))
+	if wraith15.is_empty():
+		world_view._spawn_enemy("Wraith", Vector2i(86,50), 16, 4, Color.CYAN, 20, "sedative")
+		wraith15 = world_view._enemy_at(Vector2i(86, 50))
+	world_view.player_tile = Vector2i(85, 50); wraith15["hp"] = 1
+	world_view._attack(wraith15, 5, "weapon")
+	if not world_view._quest_ready(): fails.append("hunt wraith not ready after kill")
+	world_view._arrive("contracts")
+	# Deliver contract: reaching the road completes it
+	save_state.data["active_contract"] = "deliver_goods"
+	save_state.data["contract_ready"] = false
+	world_view.last_contract = ""; world_view._check_contract_change()
+	world_view.player_tile = Vector2i(68, 35)
+	world_view._step(Vector2i(68, 34))
+	if not world_view._quest_ready(): fails.append("deliver contract not ready at destination")
+	world_view._arrive("contracts")
+	# Fetch contract: item obtained after accept completes it
+	save_state.data["inventory"].erase("characteristic_seer")
+	save_state.data["active_contract"] = "investigate_empty_house"
+	save_state.data["contract_ready"] = false
+	world_view.last_contract = ""; world_view._check_contract_change()
+	if world_view._quest_ready(): fails.append("fetch ready before item obtained")
+	save_state.add_item("characteristic_seer", 1)
+	world_view._check_quest_item()
+	if not world_view._quest_ready(): fails.append("fetch not ready after item obtained")
+	world_view._arrive("contracts")
+	# Wounds + treatment
+	save_state.data["wounds"] = {"head":{"level":0,"bleeding":false,"infected":false,"seq":0},"torso":{"level":0,"bleeding":false,"infected":false,"seq":0},"arm":{"level":0,"bleeding":false,"infected":false,"seq":0},"leg":{"level":0,"bleeding":false,"infected":false,"seq":0}}
+	var w15: Dictionary = world_view._wounds()
+	w15["leg"] = {"level": 1, "bleeding": true, "infected": false, "seq": 1}
+	save_state.data["wounds"] = w15
+	if world_view._pain() != 1 or world_view._bleeding_parts().size() != 1: fails.append("phase15 wound state wrong pain=%d bleed=%s wounds=%s" % [world_view._pain(), str(world_view._bleeding_parts()), str(world_view._wounds())])
+	save_state.data["hp"] = 30
+	world_view._quick_item("bandage")
+	if not world_view._bleeding_parts().is_empty(): fails.append("phase15 bandage did not stop bleeding")
+	save_state.add_item("splint", 1)
+	var order15: Array = world_view._inv_order()
+	world_view.inv_selected = order15.find("splint")
+	world_view._use_selected_item()
+	if int((world_view._wounds()["leg"] as Dictionary)["level"]) != 0: fails.append("phase15 splint did not ease leg wound")
+	# Beyonder enemy ability: Rogue Seer paper dagger at range
+	var rogue15 = world_view._enemy_at(Vector2i(81, 10))
+	if rogue15.is_empty():
+		world_view._spawn_enemy("Rogue Seer", Vector2i(81,10), 18, 4, Color.PURPLE, 35, "characteristic_seer")
+		rogue15 = world_view._enemy_at(Vector2i(81, 10))
+	rogue15["ability_cd"] = 0
+	world_view.player_tile = Vector2i(81, 13)
+	save_state.data["hp"] = 50
+	world_view._enemy_turn()
+	if int(save_state.data["hp"]) >= 50: fails.append("phase15 rogue seer paper dagger did not hit")
+	# Madness whispers + acting divination
+	save_state.data["madness"] = 55
+	world_view.steps_taken = 17
+	world_view.player_tile = Vector2i(32, 24)
+	world_view._step(Vector2i(32, 24))
+	var whisper_seen := false
+	for ll in world_view.log_lines:
+		if str(ll).begins_with("Whisper:"): whisper_seen = true
+	if not whisper_seen: fails.append("phase15 madness whisper missing")
+	save_state.data["madness"] = 20
+	var dig_before := int(save_state.data.get("digestion", 0))
+	save_state.data["sp"] = 14
+	world_view.cooldowns.clear()
+	world_view.selected_skill = "divination"
+	world_view._use_skill_index(world_view._skill_index("divination"))
+	if int(save_state.data.get("digestion", 0)) <= dig_before and dig_before < 100: fails.append("phase15 divination acting missing")
+	# Inn sleep: day advances, full restore, cost paid
+	world_view.combat = false; world_view.menu = "inn"
+	world_view.clock_min = 21 * 60
+	var day_before: int = world_view.day
+	save_state.data["hp"] = 10; save_state.data["madness"] = 30
+	var gold_inn := int(save_state.data["gold"])
+	world_view._menu_action("inn_sleep")
+	if world_view.day != day_before + 1: fails.append("phase15 inn sleep day %d -> %d" % [day_before, world_view.day])
+	if int(save_state.data["hp"]) != int(save_state.data["max_hp"]): fails.append("phase15 inn sleep did not full heal")
+	if int(save_state.data["gold"]) != gold_inn - 8: fails.append("phase15 inn cost wrong")
+	if world_view.clock_min != 7 * 60: fails.append("phase15 inn wake time %d" % world_view.clock_min)
+	# Campfire rest
+	world_view.menu = "campfire"; world_view.clock_min = 10 * 60
+	save_state.data["hp"] = 20; world_view.fatigue = 80
+	world_view._menu_action("camp_rest")
+	if int(save_state.data["hp"]) <= 20 or world_view.fatigue >= 80: fails.append("phase15 campfire rest no effect")
+	if world_view.clock_min != 14 * 60: fails.append("phase15 campfire clock %d" % world_view.clock_min)
+	# Respawn actually returns (far from player)
+	world_view.player_tile = Vector2i(32, 24)
+	world_view.respawn_queue.append({"name":"Brigand","tile":Vector2i(60,38),"hp":14,"dmg":3,"col":Color.RED,"gold":9,"item":"food","turns":1})
+	var enemies_before: int = world_view.enemies.size()
+	world_view._tick_respawn()
+	if world_view.enemies.size() != enemies_before + 1: fails.append("phase15 respawn did not return foe")
+	# NPC wander keeps POI in sync
+	world_view.clock_min = 10 * 60; world_view.combat = false; world_view.menu = ""
+	world_view.player_tile = Vector2i(10, 40)
+	for i in range(40):
+		world_view.steps_taken += 1
+		world_view._tick_world_life()
+	for n15 in world_view.npcs:
+		var poi15: Dictionary = world_view._poi_at(n15["tile"])
+		if poi15.is_empty() or str(poi15["id"]) != str(n15["id"]): fails.append("phase15 NPC POI desync " + str(n15["id"]))
+	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers, seamless Fog Cave dungeon; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers, seamless Fog Cave dungeon; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11942,7 +12123,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("sedative", 1)
@@ -12006,6 +12187,25 @@ func _take_screenshot() -> void:
 			world_view.last_contract = "clear_ruins"
 			world_view.player_tile = Vector2i(32, 24)
 			world_view.menu = ""
+		elif autotest_mode == "screenshot-world-life":
+			world_view.player_tile = Vector2i(34, 24)
+			save_state.data["madness"] = 55
+			world_view._log("Whisper: The fog is counting your steps.")
+			world_view._log("Chicken is spotted.")
+		elif autotest_mode == "screenshot-world-inn":
+			world_view.player_tile = Vector2i(26, 21)
+			world_view.clock_min = 21 * 60
+			save_state.data["hp"] = 9
+			world_view.menu = "inn"
+		elif autotest_mode == "screenshot-world-sell":
+			save_state.add_item("gargoyle_eyes", 1)
+			save_state.add_item("characteristic_seer", 1)
+			save_state.data["reputation"] = {"nighthawks": 25, "tingen": 25, "church": 0}
+			world_view.menu = "shop"; world_view.shop_tab = "sell"
+		elif autotest_mode == "screenshot-world-wounds":
+			save_state.data["wounds"] = {"head":{"level":0,"bleeding":false,"infected":false,"seq":0},"torso":{"level":1,"bleeding":true,"infected":false,"seq":1},"arm":{"level":2,"bleeding":false,"infected":false,"seq":2},"leg":{"level":1,"bleeding":false,"infected":false,"seq":3}}
+			save_state.add_item("splint", 1); save_state.add_item("healing_herb", 1)
+			world_view.menu = "inventory"; world_view.char_tab = "inventory"
 		elif autotest_mode == "screenshot-world-dungeon":
 			world_view.player_tile = Vector2i(79, 51)
 			world_view.in_dungeon = true

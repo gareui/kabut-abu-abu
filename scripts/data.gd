@@ -31,6 +31,10 @@ const ITEMS := {
 		"buy": 15, "sell": 7},
 	"bandage": {"name": "Bandage", "desc": "Dresses wounds. (Wound system: Phase 3)",
 		"buy": 8, "sell": 4},
+	"splint": {"name": "Splint", "desc": "Sets an arm/leg wound (lowers its level). Stoneshard-style treatment.",
+		"buy": 12, "sell": 6},
+	"healing_herb": {"name": "Healing Herb", "desc": "Chewed herb: +3 HP, Madness -3, eases a wound.",
+		"buy": 10, "sell": 5},
 	# --- Alat (toko) ---
 	"paper": {"name": "Paper", "desc": "Needed for Paper Dagger (Clown S8): 1 paper per throw.",
 		"buy": 3, "sell": 1},

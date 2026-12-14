@@ -759,7 +759,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -866,7 +866,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop"]:
 			autotest_mode = clean
 
 
@@ -8151,6 +8151,25 @@ func _autotest_world_hub() -> void:
 			world_view.menu = "loot"
 			world_view._menu_action("loot_take")
 			if world_view.menu != "": fails.append("loot take did not close")
+	# Phase 6: empty customizable slots, item icons, AP/SP tabs, inv move
+	world_view._ensure_skill_state()
+	for eqv in world_view._equipped():
+		if str(eqv) != "": fails.append("skill slot not empty at start: " + str(eqv))
+	if str(save_state.data.get("weapon","x")) != "": fails.append("weapon slot not empty at start")
+	save_state.data["sequence"] = 9
+	if world_view._ap_available() != 5: fails.append("AP at S9 != 5 (%d)" % world_view._ap_available())
+	world_view._menu_action("ap_spend_vitality")
+	if world_view._attr("vitality") != 11 or world_view._ap_available() != 4: fails.append("AP spend vitality failed")
+	save_state.add_item("bandage", 2); save_state.add_item("food", 1)
+	var order0: Array = world_view._inv_order()
+	var bcell := order0.find("bandage")
+	if bcell < 0: fails.append("bandage not in inventory order")
+	else:
+		world_view._menu_action("inv_cell_" + str(bcell))
+		world_view._menu_action("inv_cell_23")
+		if str(world_view._inv_order()[23]) != "bandage": fails.append("inventory tap-to-move failed")
+	if world_view._item_icon("bandage") == null: fails.append("bandage icon missing")
+	if world_view._item_icon("food") == null: fails.append("food icon missing")
 	# Phase 5: skill gating/tree/equip, weapon equip, combat mode, touch routing
 	if world_view.SKILLS.size() != 10: fails.append("skill slots != 10")
 	save_state.data["sp"] = 20; save_state.data["max_sp"] = 20
@@ -8222,7 +8241,7 @@ func _autotest_world_hub() -> void:
 	if world_view.journal_tab != "map": fails.append("journal map tab failed")
 	world_view.menu = ""
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase5 UI no Day, skill tree gating/equip, weapon equip, combat mode, touch routing, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11471,6 +11490,26 @@ func _print_village_rects(tag: String) -> void:
 
 func _take_screenshot() -> void:
 	save_state.new_game()
+	if autotest_mode in ["screenshot-world-inventory", "screenshot-world-attributes", "screenshot-world-shop"]:
+		save_state.add_item("bandage", 2); save_state.add_item("food", 1)
+		save_state.add_item("potion_s9", 1); save_state.add_item("paper", 3)
+		save_state.data["weapons_owned"] = ["belati_tua", "kapak_perang", "pisau_perak"]
+		show_screen("village")
+		world_view.size = Vector2(1280, 720)
+		world_view._ensure_skill_state()
+		world_view._menu_action("weapon_equip_belati_tua")
+		world_view.menu = "shop" if autotest_mode == "screenshot-world-shop" else "inventory"
+		world_view.char_tab = "attributes" if autotest_mode == "screenshot-world-attributes" else "inventory"
+		world_view.queue_redraw()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		await get_tree().create_timer(0.4).timeout
+		var img_wi := get_viewport().get_texture().get_image()
+		var out_wi := "res://screenshot-stoneshard-world-" + autotest_mode.trim_prefix("screenshot-world-") + ".png"
+		img_wi.save_png(out_wi)
+		print("SCREENSHOT saved: " + out_wi)
+		get_tree().quit(0)
+		return
 	if autotest_mode == "screenshot-title":
 		show_screen("title")
 	# Ronde A: layar character creation — tiga kartu senjata + START.
@@ -11595,7 +11634,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("food", 1)

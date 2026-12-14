@@ -1,5 +1,5 @@
 extends Control
-## Stoneshard replica phase 5 — UI fix, skill tree gating, equip, combat mode, touch routing.
+## Stoneshard replica phase 6 — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
 ## Seamless open world + Stoneshard menus (phase 3).
 ## One continuous map: Tingen village, fields, forest, ruined house, bandit
 ## camp, and a cave interior region inside the same scene (no dungeon-run
@@ -71,6 +71,8 @@ var press_dragged := false
 var last_touch_msec := 0
 var last_touch_pos := Vector2.ZERO
 var selected_skill := "spirit_vision"
+var inv_selected := -1 # inventory cell selected for tap-to-move
+var char_tab := "inventory" # inventory | attributes (AP) | skills (SP)
 
 # Skills gated by Sequence (potion advancement) + skill-tree unlock.
 # Equipped into slots 1..0 by player; locked skills show requirement.
@@ -109,6 +111,13 @@ func _ready() -> void:
 		tex["icon_"+str(sk["id"])] = load(str(sk["icon"]))
 	for npc_id in ["mara","dunn","thom","lena","bram","blacksmith"]:
 		tex["npc_"+npc_id] = load("res://sprites/npc/%s.png" % npc_id)
+	for iid in GameData.ITEMS.keys():
+		var ipath := "res://sprites/icons/item_%s.png" % str(iid)
+		if ResourceLoader.exists(ipath): tex["item_"+str(iid)] = load(ipath)
+	tex["item_gold"] = load("res://sprites/icons/item_gold.png")
+	for wid in GameData.WEAPONS.keys():
+		var wicon := str((GameData.WEAPONS[wid] as Dictionary).get("icon",""))
+		if wicon != "" and ResourceLoader.exists(wicon): tex["weapon_"+str(wid)] = load(wicon)
 	tex["player"] = load("res://sprites/player/seer_idle.png")
 	tex["enemy_brigand"] = load("res://sprites/enemy/brigand_idle.png")
 	tex["enemy_wraith"] = load("res://sprites/enemy/wraith_idle.png")
@@ -125,7 +134,18 @@ func _ensure_skill_state() -> void:
 	if not d.has("learned_skills"):
 		d["learned_skills"] = ["spirit_vision", "divination"]
 	if not d.has("equipped_skills"):
-		d["equipped_skills"] = ["spirit_vision", "divination", "", "", "", "", "", "", "", ""]
+		# Phase 6 (Klein): slots start EMPTY so the player customizes placement.
+		d["equipped_skills"] = ["", "", "", "", "", "", "", "", "", ""]
+	if not d.has("slots_custom_v6"):
+		# One-time: clear pre-assigned skill slots + equipped weapon so
+		# placement is fully player-chosen; learned skills/weapons are kept.
+		d["equipped_skills"] = ["", "", "", "", "", "", "", "", "", ""]
+		d["weapon"] = ""
+		d["slots_custom_v6"] = true
+	if not d.has("attributes"):
+		d["attributes"] = {"strength":10,"agility":10,"perception":10,"vitality":10,"willpower":10}
+	if not d.has("inventory_order"):
+		d["inventory_order"] = []
 	var eq: Array = d["equipped_skills"]
 	while eq.size() < 10: eq.append("")
 	d["equipped_skills"] = eq
@@ -156,6 +176,47 @@ func _skill_eligible(sk: Dictionary) -> bool:
 
 func _potion_name(seq: int) -> String:
 	return {9: "Seer potion", 8: "Clown potion", 7: "Magician potion"}.get(seq, "potion")
+
+func _attr(id: String) -> int:
+	_ensure_skill_state()
+	return int((_data().get("attributes", {}) as Dictionary).get(id, 10))
+
+func _ap_available() -> int:
+	# AP (attribute points): 5 granted at Sequence 9, +5 per Sequence
+	# advance via potion (S8, S7). Spent = points raised above base 10.
+	var seq := int(_data().get("sequence", 9))
+	var granted := 5 + 5 * maxi(0, 9 - seq)
+	var spent := 0
+	for id in ["strength","agility","perception","vitality","willpower"]:
+		spent += maxi(0, _attr(id) - 10)
+	return granted - spent
+
+func _inv_order() -> Array:
+	# Player-arranged inventory layout: 24 cells, "" = empty cell.
+	_ensure_skill_state()
+	var d := _data()
+	var inv: Dictionary = d.get("inventory", {})
+	var order: Array = d.get("inventory_order", [])
+	while order.size() < 24: order.append("")
+	order = order.slice(0, 24)
+	for i in range(24):
+		if str(order[i]) != "" and not inv.has(str(order[i])): order[i] = ""
+	for iid in inv.keys():
+		if not order.has(str(iid)):
+			var slot := order.find("")
+			if slot >= 0: order[slot] = str(iid)
+	d["inventory_order"] = order
+	return order
+
+func _item_icon(iid: String) -> Texture2D:
+	return tex.get("item_"+iid)
+
+func _fit_text(font: Font, text: String, max_w: float, fs: int) -> String:
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x <= max_w: return text
+	var t := text
+	while t.length() > 1 and font.get_string_size(t + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > max_w:
+		t = t.substr(0, t.length()-1)
+	return t + "…"
 
 func _floater(t: Vector2i, text: String, col: Color) -> void:
 	floaters.append({"tile": t, "text": text, "t": 1.1, "col": col})
@@ -288,7 +349,7 @@ func _process(delta: float) -> void:
 	if menu == "" and not path.is_empty():
 		step_timer -= delta
 		if step_timer <= 0.0:
-			step_timer = 0.16
+			step_timer = maxf(0.09, 0.16 - 0.008 * maxi(0, _attr("agility") - 10))
 			_step(path.pop_front())
 	queue_redraw()
 
@@ -442,11 +503,12 @@ func _attack(e: Dictionary, dmg: int, how: String) -> void:
 
 func _weapon_dmg() -> int:
 	var d := _data()
-	var w := str(d.get("weapon","belati_tua"))
-	if w == "": return 2 # bare fists when unequipped
+	var w := str(d.get("weapon",""))
+	var bonus := maxi(0, (_attr("strength") - 10) / 3) # AP: +1 dmg per 3 STR
+	if w == "": return 2 + bonus # bare fists when unequipped
 	if GameData.WEAPONS.has(w):
-		return int((GameData.WEAPONS[w] as Dictionary).get("dmg", 5))
-	return 5
+		return int((GameData.WEAPONS[w] as Dictionary).get("dmg", 5)) + bonus
+	return 5 + bonus
 
 func _log(s: String) -> void:
 	if log_lines.is_empty() or log_lines[-1] != s:
@@ -695,6 +757,38 @@ func _menu_action(id: String) -> void:
 		var wid := id.trim_prefix("weapon_equip_")
 		d["weapon"] = wid
 		_log("Equipped %s (%d damage)." % [str((GameData.WEAPONS[wid] as Dictionary)["name"]), _weapon_dmg()])
+	elif id.begins_with("char_tab_"):
+		char_tab = id.trim_prefix("char_tab_")
+		if char_tab == "skills": menu = "skilltree"
+	elif id.begins_with("ap_spend_"):
+		var aid := id.trim_prefix("ap_spend_")
+		if _ap_available() <= 0:
+			_log("No AP left — advance Sequence with a potion to gain +5 AP.")
+		else:
+			var attrs: Dictionary = d.get("attributes", {})
+			attrs[aid] = int(attrs.get(aid, 10)) + 1
+			d["attributes"] = attrs
+			if aid == "vitality":
+				d["max_hp"] = int(d.get("max_hp",20)) + 2
+				d["hp"] = int(d.get("hp",20)) + 2
+			elif aid == "willpower":
+				d["max_sp"] = int(d.get("max_sp",10)) + 1
+				d["sp"] = int(d.get("sp",10)) + 1
+			_log("%s raised to %d. AP left: %d." % [aid.capitalize(), int(attrs[aid]), _ap_available()])
+	elif id.begins_with("inv_cell_"):
+		var cell := int(id.trim_prefix("inv_cell_"))
+		var order := _inv_order()
+		if inv_selected < 0:
+			if str(order[cell]) != "": inv_selected = cell
+		elif inv_selected == cell:
+			inv_selected = -1
+		else:
+			var tmp = order[inv_selected]
+			order[inv_selected] = order[cell]
+			order[cell] = tmp
+			d["inventory_order"] = order
+			inv_selected = -1
+			_log("Item moved.")
 	elif id == "weapon_unequip":
 		d["weapon"] = ""
 		_log("Weapon unequipped — bare fists (2 damage).")
@@ -824,7 +918,7 @@ func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.02,0.02,0.03))
 	var night := not _is_day()
 	var in_cave := cave_floor.has(player_tile)
-	var radius := 7.0 if in_cave else (9.0 if night else 13.0)
+	var radius := (7.0 if in_cave else (9.0 if night else 13.0)) + 0.4 * maxi(0, _attr("perception") - 10)
 	var x0 := maxi(0, int(cam.x/TILE)-1); var x1 := mini(MW-1, int((cam.x+size.x)/TILE)+1)
 	var y0 := maxi(0, int(cam.y/TILE)-1); var y1 := mini(MH-1, int((cam.y+size.y)/TILE)+1)
 	for x in range(x0, x1+1):
@@ -1000,12 +1094,17 @@ func _frame(r: Rect2) -> void:
 	for c in [r.position, r.position+Vector2(r.size.x,0), r.position+Vector2(0,r.size.y), r.position+r.size]:
 		draw_circle(c, 7, Color(0.65,0.55,0.32))
 
-func _btn(font: Font, r: Rect2, label: String, id: String, fs: int = 16) -> void:
+func _btn(font: Font, r: Rect2, label: String, id: String, fs: int = 16, icon: Texture2D = null) -> void:
 	menu_buttons.append({"rect": r, "id": id})
 	draw_rect(r, Color(0.12,0.11,0.14))
 	draw_rect(r, Color(0.55,0.47,0.30), false, 2)
+	var lx := r.position.x
+	if icon != null:
+		var isz := minf(r.size.y - 6, 34.0)
+		draw_texture_rect(icon, Rect2(r.position+Vector2(5,(r.size.y-isz)/2), Vector2(isz,isz)), false)
+		lx += isz + 10
 	var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	draw_string(font, r.position+Vector2((r.size.x-w)/2, r.size.y/2+fs*0.36), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.94,0.90,0.76))
+	draw_string(font, Vector2(lx + (r.position.x + r.size.x - lx - w)/2, r.position.y + r.size.y/2+fs*0.36), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.94,0.90,0.76))
 
 func _draw_menu(font: Font) -> void:
 	menu_buttons.clear()
@@ -1036,65 +1135,119 @@ func _draw_menu(font: Font) -> void:
 	_frame(r)
 	_btn(font, Rect2(r.position+Vector2(r.size.x-118,14), Vector2(96,40)), "Close ✕", "close")
 	if menu == "inventory":
-		draw_string(font, r.position+Vector2(28,48), "CHARACTER & INVENTORY", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
-		# Body silhouette + slots
-		var bx := r.position.x + 70
-		draw_circle(Vector2(bx+90, r.position.y+130), 34, Color(0.35,0.33,0.38))
-		draw_rect(Rect2(bx+48, r.position.y+168, 84, 150), Color(0.30,0.28,0.34))
-		draw_rect(Rect2(bx+8, r.position.y+176, 34, 130), Color(0.30,0.28,0.34))
-		draw_rect(Rect2(bx+138, r.position.y+176, 34, 130), Color(0.30,0.28,0.34))
-		draw_rect(Rect2(bx+52, r.position.y+322, 34, 130), Color(0.30,0.28,0.34))
-		draw_rect(Rect2(bx+94, r.position.y+322, 34, 130), Color(0.30,0.28,0.34))
-		var slots := [["Head",Vector2(bx-56,r.position.y+96)],["Torso",Vector2(bx-56,r.position.y+210)],
-			["R.Hand",Vector2(bx+196,r.position.y+210)],["L.Hand",Vector2(bx-56,r.position.y+320)],
-			["Legs",Vector2(bx+196,r.position.y+360)]]
-		for s in slots:
-			var sr := Rect2(s[1], Vector2(64,64))
-			draw_rect(sr, Color(0.11,0.11,0.15)); draw_rect(sr, Color(0.55,0.47,0.30), false, 2)
-			draw_string(font, sr.position+Vector2(4,80), str(s[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.90,0.86,0.72))
-		var wname := str(d.get("weapon","belati_tua"))
-		if GameData.WEAPONS.has(wname): wname = str((GameData.WEAPONS[wname] as Dictionary)["name"])
-		draw_string(font, Vector2(bx+268, r.position.y+252), wname, HORIZONTAL_ALIGNMENT_LEFT, 150, 14, Color(1.0,0.88,0.55))
-		# Stats panel
-		var sx := r.position.x + 420
-		var stats := [
-			"Health   %d/%d" % [int(d.get("hp",20)), int(d.get("max_hp",20))],
-			"Energy   %d/%d" % [int(d.get("sp",10)), int(d.get("max_sp",10))],
-			"Psyche   Madness %d" % int(d.get("madness",0)),
-			"Sequence %s · %s" % [str(d.get("sequence",9)), str(d.get("pathway","Seer"))],
-			"Digestion %d%%" % int(d.get("digestion",0)),
-			"Hunger %d%%   Thirst %d%%" % [hunger, thirst],
-			"Fatigue %d%%   Morale %d%%" % [fatigue, morale],
-			"Gold %d" % int(d.get("gold",0)),
-		]
-		var sy := r.position.y + 104
-		for s in stats:
-			draw_string(font, Vector2(sx,sy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(0.93,0.90,0.80)); sy += 34
-		# Weapons: tap to equip / unequip, damage shown
-		var wy := sy + 12
-		draw_string(font, Vector2(sx,wy), "WEAPON (tap to equip)", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1.0,0.90,0.62)); wy += 10
-		var owned: Array = d.get("weapons_owned", ["belati_tua"])
-		for wid in owned:
-			if not GameData.WEAPONS.has(str(wid)): continue
-			var wd: Dictionary = GameData.WEAPONS[str(wid)]
-			var equipped_now := str(d.get("weapon","")) == str(wid)
-			_btn(font, Rect2(sx, wy, 252, 38), ("▶ " if equipped_now else "") + "%s · %d dmg" % [str(wd["name"]), int(wd["dmg"])], "weapon_equip_"+str(wid), 15)
-			wy += 44
-		_btn(font, Rect2(sx, wy, 252, 38), "Unequip (fists · 2 dmg)", "weapon_unequip", 15)
-		# Inventory grid
-		var gx := r.position.x + 700; var gy := r.position.y + 84
-		draw_string(font, Vector2(gx,gy-14), "INVENTORY", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.90,0.62))
-		var inv: Dictionary = d.get("inventory", {})
-		var keys := inv.keys(); keys.sort()
-		for i in range(24):
-			var cell := Rect2(gx + (i%4)*92, gy + (i/4)*76, 84, 68)
-			draw_rect(cell, Color(0.11,0.11,0.15)); draw_rect(cell, Color(0.50,0.43,0.28), false, 2)
-			if i < keys.size():
-				var iid := str(keys[i])
-				var nm := iid
-				if GameData.ITEMS.has(iid): nm = str((GameData.ITEMS[iid] as Dictionary)["name"])
-				draw_string(font, cell.position+Vector2(6,24), nm, HORIZONTAL_ALIGNMENT_LEFT, 74, 13, Color(0.93,0.90,0.80))
-				draw_string(font, cell.position+Vector2(58,60), "×%d" % int(inv[iid]), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0,0.88,0.55))
+		draw_string(font, r.position+Vector2(28,44), "CHARACTER & INVENTORY", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1.0,0.90,0.62))
+		# Stoneshard-style separate tabs: Inventory / Attributes (AP) / Skills (SP)
+		var ctabs := [["inventory","Inventory"],["attributes","Attributes · AP %d" % _ap_available()],["skills","Skills · SP %d/%d" % [int(d.get("sp",0)), int(d.get("max_sp",0))]]]
+		for i in range(ctabs.size()):
+			var tr := Rect2(r.position+Vector2(28+i*252, 56), Vector2(240,42))
+			_btn(font, tr, ("▶ " if char_tab == ctabs[i][0] else "") + ctabs[i][1], "char_tab_"+ctabs[i][0], 17)
+		if char_tab == "attributes":
+			draw_string(font, r.position+Vector2(36,140), "AP — Attribute Points: %d available" % _ap_available(), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
+			draw_string(font, r.position+Vector2(36,168), "Earn AP by advancing Sequence with a potion: +5 AP at S9, S8 and S7. Tap + to spend 1 AP.", HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, 16, Color(0.88,0.85,0.74))
+			var attr_rows := [
+				["strength","Strength","Weapon damage +1 per 3 points above 10"],
+				["agility","Agility","Walk faster per point above 10"],
+				["perception","Perception","Vision radius grows per point above 10"],
+				["vitality","Vitality","Each point: +2 max HP (and heal 2)"],
+				["willpower","Willpower","Each point: +1 max SP (Spirituality)"],
+			]
+			var ay := r.position.y + 196
+			for row in attr_rows:
+				var rr := Rect2(r.position.x+36, ay, r.size.x-72, 62)
+				draw_rect(rr, Color(0.11,0.11,0.15)); draw_rect(rr, Color(0.50,0.43,0.28), false, 2)
+				draw_string(font, rr.position+Vector2(18,30), str(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96,0.93,0.84))
+				draw_string(font, rr.position+Vector2(18,52), str(row[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.78,0.70))
+				draw_string(font, rr.position+Vector2(rr.size.x-230,42), str(_attr(str(row[0]))), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.60))
+				_btn(font, Rect2(rr.position+Vector2(rr.size.x-150,8), Vector2(130,46)), "+ 1 AP", "ap_spend_"+str(row[0]), 18)
+				ay += 72
+		else:
+			# Body silhouette + equipment slots (start empty, player equips)
+			var bx := r.position.x + 86
+			draw_circle(Vector2(bx+90, r.position.y+196), 32, Color(0.35,0.33,0.38))
+			draw_rect(Rect2(bx+50, r.position.y+232, 80, 138), Color(0.30,0.28,0.34))
+			draw_rect(Rect2(bx+10, r.position.y+240, 32, 118), Color(0.30,0.28,0.34))
+			draw_rect(Rect2(bx+138, r.position.y+240, 32, 118), Color(0.30,0.28,0.34))
+			draw_rect(Rect2(bx+54, r.position.y+374, 32, 108), Color(0.30,0.28,0.34))
+			draw_rect(Rect2(bx+94, r.position.y+374, 32, 108), Color(0.30,0.28,0.34))
+			var slots := [["Head",Vector2(bx-72,r.position.y+150)],["Torso",Vector2(bx-72,r.position.y+252)],
+				["R.Hand",Vector2(bx+196,r.position.y+252)],["L.Hand",Vector2(bx-72,r.position.y+354)],
+				["Legs",Vector2(bx+196,r.position.y+386)]]
+			var wid_now := str(d.get("weapon",""))
+			for sl in slots:
+				var sr := Rect2(sl[1], Vector2(64,64))
+				draw_rect(sr, Color(0.11,0.11,0.15)); draw_rect(sr, Color(0.55,0.47,0.30), false, 2)
+				# Slot label INSIDE the top of the box — never collides with item name
+				var lw := font.get_string_size(str(sl[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+				draw_string(font, sr.position+Vector2((64-lw)/2,14), str(sl[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.90,0.86,0.72))
+				if str(sl[0]) == "R.Hand" and wid_now != "":
+					var wtex: Texture2D = tex.get("weapon_"+wid_now)
+					if wtex != null:
+						draw_texture_rect(wtex, Rect2(sr.position+Vector2(14,20), Vector2(36,36)), false)
+			# Equipped weapon name BELOW the R.Hand box, own clear line
+			if wid_now != "" and GameData.WEAPONS.has(wid_now):
+				var wname := str((GameData.WEAPONS[wid_now] as Dictionary)["name"])
+				var nw2 := font.get_string_size(wname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x
+				draw_string(font, Vector2(bx+196+(64-nw2)/2, r.position.y+334), wname, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.88,0.55))
+			else:
+				var ew := font.get_string_size("(empty)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+				draw_string(font, Vector2(bx+196+(64-ew)/2, r.position.y+334), "(empty)", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.72,0.68,0.58))
+			# Stats panel
+			var sx := r.position.x + 436
+			var stats := [
+				"Health   %d/%d" % [int(d.get("hp",20)), int(d.get("max_hp",20))],
+				"SP       %d/%d Spirituality" % [int(d.get("sp",10)), int(d.get("max_sp",10))],
+				"AP       %d attribute points" % _ap_available(),
+				"Psyche   Madness %d" % int(d.get("madness",0)),
+				"Sequence %s · %s" % [str(d.get("sequence",9)), str(d.get("pathway","Seer"))],
+				"Hunger %d%%   Thirst %d%%" % [hunger, thirst],
+				"Fatigue %d%%   Morale %d%%" % [fatigue, morale],
+				"Gold %d" % int(d.get("gold",0)),
+			]
+			var sy := r.position.y + 150
+			for st in stats:
+				draw_string(font, Vector2(sx,sy), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.93,0.90,0.80)); sy += 31
+			# Weapons: tap to equip / unequip, icon + damage shown
+			var wy := sy + 8
+			draw_string(font, Vector2(sx,wy), "WEAPON (tap to equip)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0,0.90,0.62)); wy += 8
+			var owned: Array = d.get("weapons_owned", [])
+			for wid in owned:
+				if not GameData.WEAPONS.has(str(wid)): continue
+				var wd: Dictionary = GameData.WEAPONS[str(wid)]
+				var equipped_now := wid_now == str(wid)
+				_btn(font, Rect2(sx, wy, 244, 38), ("▶ " if equipped_now else "") + "%s · %d dmg" % [str(wd["name"]), int(wd["dmg"])], "weapon_equip_"+str(wid), 14, tex.get("weapon_"+str(wid)))
+				wy += 44
+			_btn(font, Rect2(sx, wy, 244, 38), "Unequip (fists · 2 dmg)", "weapon_unequip", 14)
+			# Inventory grid: icons, player-arranged cells (tap item, tap cell)
+			var gx := r.position.x + 712; var gy := r.position.y + 150
+			draw_string(font, Vector2(gx,gy-38), "INVENTORY", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.90,0.62))
+			draw_string(font, Vector2(gx,gy-16), "Tap item, tap cell to move it", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.82,0.80,0.72))
+			var inv: Dictionary = d.get("inventory", {})
+			var order := _inv_order()
+			for i in range(24):
+				var cell := Rect2(gx + (i%4)*92, gy + (i/4)*72, 84, 64)
+				menu_buttons.append({"rect": cell, "id": "inv_cell_"+str(i)})
+				draw_rect(cell, Color(0.16,0.14,0.10) if inv_selected == i else Color(0.11,0.11,0.15))
+				draw_rect(cell, Color(1.0,0.85,0.35) if inv_selected == i else Color(0.50,0.43,0.28), false, 3 if inv_selected == i else 2)
+				var iid := str(order[i])
+				if iid != "" and inv.has(iid):
+					var itex: Texture2D = _item_icon(iid)
+					if itex != null:
+						draw_texture_rect(itex, Rect2(cell.position+Vector2(6,4), Vector2(34,34)), false)
+					var nm := iid
+					if GameData.ITEMS.has(iid): nm = str((GameData.ITEMS[iid] as Dictionary)["name"])
+					draw_string(font, cell.position+Vector2(5,54), _fit_text(font, nm, 52, 11), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.93,0.90,0.80))
+					var cnt := "×%d" % int(inv[iid])
+					var cw := font.get_string_size(cnt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+					draw_string(font, cell.position+Vector2(84-cw-5,20), cnt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0,0.88,0.55))
+			# Selected item full name + description, own clear line under grid
+			if inv_selected >= 0 and str(order[inv_selected]) != "":
+				var sid := str(order[inv_selected])
+				var snm := sid; var sdesc := ""
+				if GameData.ITEMS.has(sid):
+					snm = str((GameData.ITEMS[sid] as Dictionary)["name"])
+					sdesc = str((GameData.ITEMS[sid] as Dictionary)["desc"])
+				draw_string(font, Vector2(gx, gy+6*72+24), _fit_text(font, snm + " — tap a cell to move", 368, 15), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0,0.90,0.62))
+				draw_string(font, Vector2(gx, gy+6*72+46), _fit_text(font, sdesc, 368, 12), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.84,0.82,0.74))
 	elif menu == "journal":
 		draw_string(font, r.position+Vector2(28,48), "JOURNAL", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
 		var tabs := [["quests","Quests"],["map","Map"],["reputation","Reputation"],["statistics","Statistics"]]
@@ -1131,8 +1284,8 @@ func _draw_menu(font: Font) -> void:
 			for s in sts:
 				draw_string(font, Vector2(r.position.x+36,cy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.93,0.90,0.80)); cy += 38
 	elif menu == "skilltree":
-		draw_string(font, r.position+Vector2(28,48), "SKILL TREE — Seer Pathway", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
-		draw_string(font, r.position+Vector2(28,76), "Sequence %s · Digestion %d%% — advance Sequence by drinking the next potion (brew + ritual). Locked skills unlock here once your Sequence reaches them." % [str(d.get("sequence",9)), int(d.get("digestion",0))], HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 15, Color(0.88,0.85,0.74))
+		draw_string(font, r.position+Vector2(28,48), "SKILLS · SP %d/%d — Skill Tree (Seer Pathway)" % [int(d.get("sp",0)), int(d.get("max_sp",0))], HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
+		draw_string(font, r.position+Vector2(28,76), "SP = Spirituality, spent to cast skills. Slots start EMPTY — equip learned skills into any slot below. Sequence %s · Digestion %d%% — advance Sequence by drinking the next potion (brew + ritual) to unlock more skills and gain AP." % [str(d.get("sequence",9)), int(d.get("digestion",0))], HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 15, Color(0.88,0.85,0.74))
 		var tiers := [[9,"SEQUENCE 9 · SEER"],[8,"SEQUENCE 8 · CLOWN"],[7,"SEQUENCE 7 · MAGICIAN"]]
 		for ti in range(tiers.size()):
 			var tx := r.position.x + 36 + ti * 368
@@ -1173,23 +1326,29 @@ func _draw_menu(font: Font) -> void:
 			var it: Dictionary = GameData.ITEMS[item]
 			var row := Rect2(r.position.x+36, sy, r.size.x-420, 52)
 			draw_rect(row, Color(0.11,0.11,0.15)); draw_rect(row, Color(0.50,0.43,0.28), false, 2)
-			draw_string(font, row.position+Vector2(14,24), str(it["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
-			draw_string(font, row.position+Vector2(14,44), str(it["desc"]), HORIZONTAL_ALIGNMENT_LEFT, row.size.x-140, 13, Color(0.78,0.76,0.70))
+			var sitex: Texture2D = _item_icon(str(item))
+			if sitex != null:
+				draw_texture_rect(sitex, Rect2(row.position+Vector2(8,8), Vector2(36,36)), false)
+			draw_string(font, row.position+Vector2(54,24), str(it["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
+			draw_string(font, row.position+Vector2(54,44), _fit_text(font, str(it["desc"]), row.size.x-190, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
 			draw_string(font, row.position+Vector2(row.size.x-90,33), "%d g" % int(it["buy"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
 			_btn(font, Rect2(row.position+Vector2(row.size.x+16,4), Vector2(110,44)), "Buy", "buy_"+item)
 			sy += 62
 	elif menu == "loot":
 		draw_string(font, r.position+Vector2(28,48), "LOOT — %s" % str(loot_ref.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
 		var gx := r.position.x + 60; var gy := r.position.y + 110
-		var cells := ["%d gold" % int(loot_ref.get("gold",0))]
+		var cells := [["gold", "%d gold" % int(loot_ref.get("gold",0))]]
 		if str(loot_ref.get("item","")) != "":
 			var iid := str(loot_ref["item"])
-			cells.append(str((GameData.ITEMS[iid] as Dictionary)["name"]) if GameData.ITEMS.has(iid) else iid)
+			cells.append([iid, str((GameData.ITEMS[iid] as Dictionary)["name"]) if GameData.ITEMS.has(iid) else iid])
 		for i in range(8):
 			var cell := Rect2(gx + (i%4)*150, gy + (i/4)*110, 138, 98)
 			draw_rect(cell, Color(0.11,0.11,0.15)); draw_rect(cell, Color(0.50,0.43,0.28), false, 2)
 			if i < cells.size():
-				draw_string(font, cell.position+Vector2(10,40), cells[i], HORIZONTAL_ALIGNMENT_LEFT, 120, 16, Color(0.94,0.91,0.82))
+				var litex: Texture2D = _item_icon(str(cells[i][0]))
+				if litex != null:
+					draw_texture_rect(litex, Rect2(cell.position+Vector2(10,10), Vector2(44,44)), false)
+				draw_string(font, cell.position+Vector2(10,80), _fit_text(font, str(cells[i][1]), 118, 15), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94,0.91,0.82))
 		_btn(font, Rect2(r.position+Vector2(60,360), Vector2(220,52)), "Take All", "loot_take", 20)
 
 func _portrait(font: Font, r: Rect2, nm: String, col: Color) -> void:

@@ -8124,6 +8124,12 @@ func _mk_touch(pos: Vector2, pressed: bool) -> InputEventScreenTouch:
 	ev.pressed = pressed
 	return ev
 
+func _mk_drag(pos: Vector2, rel: Vector2) -> InputEventScreenDrag:
+	var ev := InputEventScreenDrag.new()
+	ev.position = pos
+	ev.relative = rel
+	return ev
+
 func _autotest_world_hub() -> void:
 	var fails: Array = []
 	save_state.new_game()
@@ -8400,8 +8406,84 @@ func _autotest_world_hub() -> void:
 	if world_view.menu != "skilltree": fails.append("skill icon tap menu=%s" % world_view.menu)
 	world_view.menu = ""; world_view.path = []
 	if world_view.player_tile != Vector2i(32, 24): fails.append("icon tap moved character")
+	# Phase 13: menu lists scroll (shop/pathway/weapons), drag in menu
+	# never moves the character, last shop item reachable + buyable.
+	world_view.menu = "shop"
+	world_view.menu_scroll["shop"] = 0.0
+	world_view.player_tile = Vector2i(32, 24); world_view.path = []
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if float(world_view.scroll_maxes.get("shop", 0.0)) <= 0.0: fails.append("shop list not scrollable")
+	var gold13 := int(save_state.data.get("gold", 0))
+	world_view._gui_input(_mk_touch(Vector2(640, 420), true))
+	world_view._gui_input(_mk_drag(Vector2(640, 380), Vector2(0, -40)))
+	world_view._gui_input(_mk_drag(Vector2(640, 340), Vector2(0, -40)))
+	world_view._gui_input(_mk_touch(Vector2(640, 340), false))
+	if float(world_view.menu_scroll.get("shop", 0.0)) <= 0.0: fails.append("shop drag did not scroll")
+	if world_view.player_tile != Vector2i(32, 24) or not world_view.path.is_empty(): fails.append("menu drag moved character")
+	if world_view.menu != "shop": fails.append("menu drag closed shop")
+	if int(save_state.data.get("gold", 0)) != gold13: fails.append("menu drag fired a Buy")
+	if world_view.hover_tile.x >= 0: fails.append("menu drag showed path pointer")
+	# Wheel scrolls too, then scroll to bottom: Hunting Bow Buy inside panel
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = Vector2(640, 400)
+	var off_before_wheel := float(world_view.menu_scroll.get("shop", 0.0))
+	world_view._gui_input(wheel)
+	if float(world_view.menu_scroll.get("shop", 0.0)) >= off_before_wheel: fails.append("wheel did not scroll shop up")
+	world_view._scroll_by("shop", 99999.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var bow_btn := Rect2()
+	var close_btn := Rect2()
+	for b in world_view.menu_buttons:
+		if str(b["id"]) == "buy_weapon_busur_pemburu": bow_btn = b["rect"]
+		if str(b["id"]) == "close": close_btn = b["rect"]
+	var panel13 := Rect2(70, 46, 1280 - 140, 720 - 110)
+	if bow_btn.size.x <= 0.0: fails.append("Hunting Bow Buy not reachable after scroll")
+	elif not panel13.encloses(bow_btn): fails.append("Hunting Bow Buy outside panel: %s" % str(bow_btn))
+	if close_btn.size.x <= 0.0 or not panel13.encloses(close_btn): fails.append("Close button not visible with shop scrolled")
+	# Tap Buy at the bottom still buys (tap vs drag distinguished)
+	var owned13: Array = save_state.data.get("weapons_owned", [])
+	owned13.erase("busur_pemburu")
+	save_state.data["weapons_owned"] = owned13
+	save_state.data["gold"] = 100
+	if bow_btn.size.x > 0.0:
+		world_view._gui_input(_mk_touch(bow_btn.get_center(), true))
+		world_view._gui_input(_mk_touch(bow_btn.get_center(), false))
+		if not (save_state.data.get("weapons_owned", []) as Array).has("busur_pemburu"):
+			fails.append("tap Buy Hunting Bow after scroll failed")
+	if world_view.player_tile != Vector2i(32, 24) or not world_view.path.is_empty(): fails.append("shop tap moved character")
+	# Pathway columns scroll (Sequence 7 column overflows its space)
+	world_view.menu = "skilltree"; world_view.skill_tab = "pathway"
+	world_view.menu_scroll["pathway"] = 0.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if float(world_view.scroll_maxes.get("pathway", 0.0)) <= 0.0: fails.append("pathway list not scrollable")
+	world_view._gui_input(_mk_touch(Vector2(640, 400), true))
+	world_view._gui_input(_mk_drag(Vector2(640, 350), Vector2(0, -50)))
+	world_view._gui_input(_mk_touch(Vector2(640, 350), false))
+	if float(world_view.menu_scroll.get("pathway", 0.0)) <= 0.0: fails.append("pathway drag did not scroll")
+	if world_view.player_tile != Vector2i(32, 24) or not world_view.path.is_empty(): fails.append("pathway drag moved character")
+	# Weapon row scrolls sideways when many weapons owned
+	save_state.data["weapons_owned"] = GameData.WEAPONS.keys()
+	world_view.menu = "inventory"; world_view.char_tab = "inventory"
+	world_view.menu_scroll["weapons"] = 0.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if float(world_view.scroll_maxes.get("weapons", 0.0)) <= 0.0: fails.append("weapon row not scrollable")
+	world_view._scroll_by("weapons", 99999.0)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var last_wid := str(GameData.WEAPONS.keys()[-1])
+	var last_btn := Rect2()
+	for b in world_view.menu_buttons:
+		if str(b["id"]) == "weapon_equip_" + last_wid: last_btn = b["rect"]
+	if last_btn.size.x <= 0.0: fails.append("last weapon not reachable after scroll: " + last_wid)
+	world_view.menu = ""; world_view.path = []
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11659,6 +11741,10 @@ func _take_screenshot() -> void:
 		world_view._ensure_skill_state()
 		world_view._menu_action("weapon_equip_belati_tua")
 		world_view.menu = "shop" if autotest_mode == "screenshot-world-shop" else ("skilltree" if autotest_mode == "screenshot-world-jobs" else "inventory")
+		if autotest_mode == "screenshot-world-shop":
+			# Phase 13 evidence: shop scrolled to the bottom item
+			# (Hunting Bow) inside the panel, scrollbar visible.
+			world_view.menu_scroll["shop"] = 99999.0
 		if autotest_mode == "screenshot-world-jobs":
 			save_state.data["sequence"] = 8
 			world_view._ensure_skill_state()

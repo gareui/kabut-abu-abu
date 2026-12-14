@@ -1,5 +1,8 @@
 extends Control
-## Stoneshard replica phase 10 — combat markers fixed (drawn after vision), pathway skills directly usable, Sequence status in CHARACTER panel (not top HUD), plain non-button status, painted icons for all pathway+job skills, Swords/Axes/Bows job trees. Phase 9 — sway walk, clean big HUD, touch routing fix, truly empty slots, AP/SP rework (pathway innate from potion; SP = job-skill points). Phase 8 — Stoneshard-model pixel art + UI everywhere (phase 7: smooth camera). — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
+## Stoneshard replica phase 13 — menu lists scroll (touch drag + mouse
+## wheel, visible scrollbar, clipped inside panel; Klein's shop list
+## overflowed with Hunting Bow cut off and could not scroll). Phase 12
+## icon-only HUD buttons; phase 11 HEAL/CALM pressable; phase 10 — combat markers fixed (drawn after vision), pathway skills directly usable, Sequence status in CHARACTER panel (not top HUD), plain non-button status, painted icons for all pathway+job skills, Swords/Axes/Bows job trees. Phase 9 — sway walk, clean big HUD, touch routing fix, truly empty slots, AP/SP rework (pathway innate from potion; SP = job-skill points). Phase 8 — Stoneshard-model pixel art + UI everywhere (phase 7: smooth camera). — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
 ## Seamless open world + Stoneshard menus (phase 3).
 ## One continuous map: Tingen village, fields, forest, ruined house, bandit
 ## camp, and a cave interior region inside the same scene (no dungeon-run
@@ -86,6 +89,15 @@ var player_facing := 1.0
 var combat_dest_tile := Vector2i(-1,-1) # last combat step tile, marker persists
 var target_enemy_tile := Vector2i(-1,-1) # tapped enemy, marker persists in combat
 var selected_tree := "marksman"
+# Phase 13 scroll state: per-list offset, view registry rebuilt every
+# draw, active clip rect for button registration, drag-scroll tracking.
+var menu_scroll := {} # key -> offset px
+var scroll_views: Array = [] # {key,rect,max,axis,content}
+var scroll_maxes := {} # key -> max offset (from last draw)
+var clip_rect := Rect2() # empty = no clipping
+var press_scroll_key := ""
+var press_scroll_axis := "y"
+var drag_last_pos := Vector2.ZERO
 
 # Skills gated by Sequence (potion advancement) + skill-tree unlock.
 # Equipped into slots 1..0 by player; locked skills show requirement.
@@ -576,7 +588,7 @@ func _step(t: Vector2i) -> void:
 
 func _arrive(id: String) -> void:
 	if id == "shop":
-		menu = "shop"; _log("You enter the shop.")
+		menu = "shop"; menu_scroll["shop"] = 0.0; _log("You enter the shop.")
 	elif id in ["mara","dunn","thom","lena","bram","blacksmith"]:
 		_open_dialog(id)
 	elif id in ["ruin","cave","camp"]:
@@ -1006,6 +1018,92 @@ func _quick_item(iid: String) -> void:
 	if game != null and game.get("save_state") != null: game.save_state.save()
 	_tick_turn(); _enemy_turn()
 
+# --- Phase 13: scrollable menu lists ---------------------------------
+# Menus are hand-drawn, so scrolling is manual: each list declares a
+# view rect + content size, draws rows shifted by the offset, then
+# _scroll_end paints cover strips over the partial rows outside the
+# view (clipping them inside the panel frame) and draws a scrollbar.
+# Headers/close are drawn AFTER _scroll_end so they always stay visible.
+# Buttons registered while a clip is active only respond inside the view.
+func _scroll_begin(key: String, view: Rect2, content: float, axis := "y") -> float:
+	var span := view.size.y if axis == "y" else view.size.x
+	var max_off := maxf(0.0, content - span)
+	var off := clampf(float(menu_scroll.get(key, 0.0)), 0.0, max_off)
+	menu_scroll[key] = off
+	scroll_maxes[key] = max_off
+	scroll_views.append({"key": key, "rect": view, "max": max_off, "axis": axis, "content": content})
+	clip_rect = view
+	return off
+
+func _scroll_end(key: String, view: Rect2, content: float, panel: Rect2,
+		axis := "y", cover_pad := 64.0, cover_col := Color(0.08,0.07,0.10,1.0),
+		frame_border := true) -> void:
+	clip_rect = Rect2()
+	var max_off := float(scroll_maxes.get(key, 0.0))
+	var off := float(menu_scroll.get(key, 0.0))
+	if cover_pad > 0.0:
+		if axis == "y":
+			var cx := view.position.x - 6.0
+			var cw := view.size.x + 12.0
+			var top_y := maxf(panel.position.y + 4.0, view.position.y - cover_pad)
+			draw_rect(Rect2(cx, top_y, cw, view.position.y - top_y), cover_col)
+			var bot_y := minf(panel.position.y + panel.size.y - 4.0, view.position.y + view.size.y + cover_pad)
+			draw_rect(Rect2(cx, view.position.y + view.size.y, cw, bot_y - view.position.y - view.size.y), cover_col)
+		else:
+			var cy := view.position.y - 4.0
+			var ch := view.size.y + 8.0
+			var left_x := maxf(panel.position.x + 4.0, view.position.x - cover_pad)
+			draw_rect(Rect2(left_x, cy, view.position.x - left_x, ch), cover_col)
+			var right_x := minf(panel.position.x + panel.size.x - 4.0, view.position.x + view.size.x + cover_pad)
+			draw_rect(Rect2(view.position.x + view.size.x, cy, right_x - view.position.x - view.size.x, ch), cover_col)
+	if frame_border:
+		draw_rect(panel, GOLD_LO, false, 4)
+		draw_rect(panel.grow(-5), GOLD, false, 2)
+		for c in [panel.position+Vector2(2,2), panel.position+Vector2(panel.size.x-2,2),
+				panel.position+Vector2(2,panel.size.y-2), panel.position+Vector2(panel.size.x-2,panel.size.y-2)]:
+			_diamond(c, 9, GOLD)
+			_diamond(c, 4.5, GOLD_HI)
+	if max_off <= 0.0:
+		return
+	# Visible scrollbar + thumb (drag anywhere in the list, or wheel).
+	if axis == "y":
+		var track := Rect2(view.position.x + view.size.x - 12.0, view.position.y + 4.0, 7.0, view.size.y - 8.0)
+		draw_rect(track, Color(0.16,0.14,0.12,0.9))
+		draw_rect(track, GOLD_LO, false, 1)
+		var thumb_h := maxf(40.0, track.size.y * view.size.y / maxf(content, 1.0))
+		var thumb_y := track.position.y + (track.size.y - thumb_h) * off / max_off
+		draw_rect(Rect2(track.position.x + 1.0, thumb_y, 5.0, thumb_h), GOLD)
+	else:
+		var track2 := Rect2(view.position.x + 4.0, view.position.y + view.size.y - 9.0, view.size.x - 8.0, 6.0)
+		draw_rect(track2, Color(0.16,0.14,0.12,0.9))
+		draw_rect(track2, GOLD_LO, false, 1)
+		var thumb_w := maxf(40.0, track2.size.x * view.size.x / maxf(content, 1.0))
+		var thumb_x := track2.position.x + (track2.size.x - thumb_w) * off / max_off
+		draw_rect(Rect2(thumb_x, track2.position.y + 1.0, thumb_w, 4.0), GOLD)
+
+func _scroll_by(key: String, delta: float) -> void:
+	var max_off := float(scroll_maxes.get(key, 100000.0))
+	menu_scroll[key] = clampf(float(menu_scroll.get(key, 0.0)) + delta, 0.0, max_off)
+	queue_redraw()
+
+func _scroll_view_at(pos: Vector2) -> Dictionary:
+	for v in scroll_views:
+		if (v["rect"] as Rect2).has_point(pos):
+			return v
+	return {}
+
+func _reg_btn(r: Rect2, id: String) -> bool:
+	# Register a menu button, clipped to the active scroll view.
+	# Returns false when fully outside the view (caller skips drawing).
+	if clip_rect.size.x > 0.0:
+		var hit := r.intersection(clip_rect)
+		if hit.size.x < 8.0 or hit.size.y < 8.0:
+			return false
+		menu_buttons.append({"rect": hit, "id": id})
+	else:
+		menu_buttons.append({"rect": r, "id": id})
+	return true
+
 func _menu_tap(pos: Vector2) -> void:
 	for b in menu_buttons:
 		if (b["rect"] as Rect2).has_point(pos):
@@ -1018,7 +1116,9 @@ func _menu_action(id: String) -> void:
 		menu = ""
 	elif id.begins_with("tab_"):
 		journal_tab = id.trim_prefix("tab_")
-	elif id.begins_with("buy_"):
+	elif id.begins_with("buy_") and id != "buy_weapon_busur_pemburu":
+		# (buy_weapon_busur_pemburu has its own branch below — the generic
+		# buy_ prefix must not swallow it; phase 13 autotest caught this.)
 		var item := id.trim_prefix("buy_")
 		var price := int((GameData.ITEMS[item] as Dictionary).get("buy", 0))
 		if game != null and game.get("save_state") != null and game.save_state.add_gold(-price):
@@ -1038,7 +1138,7 @@ func _menu_action(id: String) -> void:
 		menu = ""
 		action.emit(nid)
 	elif id == "dialog_trade":
-		menu = "shop"
+		menu = "shop"; menu_scroll["shop"] = 0.0
 	elif id == "dialog_leave":
 		menu = ""
 	elif id.begins_with("skill_sel_"):
@@ -1265,19 +1365,50 @@ func _gui_input(event: InputEvent) -> void:
 			press_dragged = true
 	if event is InputEventScreenDrag:
 		hover_tile = Vector2i(-1, -1) # finger drag: no path preview
-		if press_active and event.position.distance_to(press_pos) > 24.0:
+		# Phase 13: drag inside a menu list scrolls it (mouse drags also
+		# arrive here via emulate_touch_from_mouse, one code path). Past
+		# the threshold the gesture is a scroll, never a tap, and the
+		# character/path pointer never move while a menu is open.
+		if press_active and menu != "" and press_scroll_key != "":
+			if event.position.distance_to(press_pos) > 12.0:
+				press_dragged = true
+			if press_dragged:
+				var delta: Vector2 = event.position - drag_last_pos
+				_scroll_by(press_scroll_key, -(delta.y if press_scroll_axis == "y" else delta.x))
+			drag_last_pos = event.position
+		elif press_active and event.position.distance_to(press_pos) > 24.0:
 			press_dragged = true
 	if event is InputEventScreenTouch:
 		hover_tile = Vector2i(-1, -1) # touch never shows hover path
 		if event.pressed:
 			press_pos = event.position; press_active = true; press_dragged = false
 			press_on_ui = _is_ui_pos(event.position)
+			drag_last_pos = event.position
+			press_scroll_key = ""
+			if menu != "":
+				var sv := _scroll_view_at(event.position)
+				if not sv.is_empty():
+					press_scroll_key = str(sv["key"])
+					press_scroll_axis = str(sv["axis"])
 		else:
 			last_touch_msec = Time.get_ticks_msec(); last_touch_pos = event.position
 			if press_active and not press_dragged and event.position.distance_to(press_pos) <= 24.0 \
 					and press_on_ui == _is_ui_pos(event.position):
 				_tap(event.position)
 			press_active = false
+	if event is InputEventMouseButton and event.pressed and menu != "" \
+			and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		# Mouse wheel scrolls the list under the cursor (or the first
+		# scrollable list); never moves the character.
+		var sv2 := _scroll_view_at(event.position)
+		if sv2.is_empty():
+			for v in scroll_views:
+				if float(v["max"]) > 0.0:
+					sv2 = v; break
+		if not sv2.is_empty():
+			var step := 56.0 * maxf(event.factor, 1.0)
+			_scroll_by(str(sv2["key"]), step if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -step)
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		# Ignore any mouse event synthesized from a recent touch.
 		if Time.get_ticks_msec() - last_touch_msec < 2000:
@@ -1285,6 +1416,13 @@ func _gui_input(event: InputEvent) -> void:
 		if event.pressed:
 			press_pos = event.position; press_active = true; press_dragged = false
 			press_on_ui = _is_ui_pos(event.position)
+			drag_last_pos = event.position
+			press_scroll_key = ""
+			if menu != "":
+				var sv3 := _scroll_view_at(event.position)
+				if not sv3.is_empty():
+					press_scroll_key = str(sv3["key"])
+					press_scroll_axis = str(sv3["axis"])
 		else:
 			if press_active and not press_dragged and event.position.distance_to(press_pos) <= 24.0 \
 					and press_on_ui == _is_ui_pos(event.position):
@@ -1295,6 +1433,12 @@ func _gui_input(event: InputEvent) -> void:
 			if menu != "": menu = ""
 			elif targeting >= 0: targeting = -1
 			else: action.emit("title")
+		if menu != "" and event.keycode in [KEY_PAGEDOWN, KEY_PAGEUP, KEY_DOWN, KEY_UP]:
+			for v in scroll_views:
+				if float(v["max"]) > 0.0:
+					var kstep := 240.0 if event.keycode in [KEY_PAGEDOWN, KEY_PAGEUP] else 56.0
+					_scroll_by(str(v["key"]), kstep if event.keycode in [KEY_PAGEDOWN, KEY_DOWN] else -kstep)
+					break
 		if menu == "":
 			if event.keycode == KEY_I: menu = "inventory"
 			if event.keycode == KEY_J: menu = "journal"
@@ -1650,27 +1794,34 @@ func _frame(r: Rect2) -> void:
 	draw_circle(crest, 2.5, GOLD_HI)
 
 func _btn(font: Font, r: Rect2, label: String, id: String, fs: int = 16, icon: Texture2D = null) -> void:
-	menu_buttons.append({"rect": r, "id": id})
-	_panel(r, Color(0.14,0.12,0.16))
-	draw_rect(Rect2(r.position+Vector2(2,2), Vector2(r.size.x-4, r.size.y/2-2)), Color(1,1,1,0.05))
+	if not _reg_btn(r, id):
+		return # fully outside the scroll view: not drawn, not tappable
+	var draw_r := r
+	if clip_rect.size.x > 0.0:
+		draw_r = r.intersection(clip_rect) # panel clipped at view edge
+	_panel(draw_r, Color(0.14,0.12,0.16))
+	draw_rect(Rect2(draw_r.position+Vector2(2,2), Vector2(draw_r.size.x-4, draw_r.size.y/2-2)), Color(1,1,1,0.05))
 	var lx := r.position.x
 	if icon != null:
 		var isz := minf(r.size.y - 6, 34.0)
-		draw_texture_rect(icon, Rect2(r.position+Vector2(5,(r.size.y-isz)/2), Vector2(isz,isz)), false)
+		var irect := Rect2(r.position+Vector2(5,(r.size.y-isz)/2), Vector2(isz,isz))
+		if clip_rect.size.x <= 0.0 or clip_rect.encloses(irect):
+			draw_texture_rect(icon, irect, false)
 		lx += isz + 10
 	var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
-	draw_string(font, Vector2(lx + (r.position.x + r.size.x - lx - w)/2, r.position.y + r.size.y/2+fs*0.36), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.94,0.90,0.76))
+	var label_pos := Vector2(lx + (r.position.x + r.size.x - lx - w)/2, r.position.y + r.size.y/2+fs*0.36)
+	if clip_rect.size.x <= 0.0 or clip_rect.has_point(label_pos + Vector2(w/2, -fs*0.36)):
+		draw_string(font, label_pos, label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.94,0.90,0.76))
 
 func _draw_menu(font: Font) -> void:
 	menu_buttons.clear()
+	scroll_views.clear()
+	clip_rect = Rect2()
 	draw_rect(Rect2(Vector2.ZERO,size), Color(0,0,0,0.55))
 	var d := _data()
 	if menu == "dialog":
 		var r := Rect2(90, size.y-250, size.x-180, 190)
 		_frame(r)
-		_portrait(font, Rect2(r.position+Vector2(24,24), Vector2(110,140)), str(dialog_npc.get("name","?")), Color(0.65,0.55,0.40))
-		_portrait(font, Rect2(r.position+Vector2(r.size.x-134,24), Vector2(110,140)), "Raka", Color(0.85,0.80,0.65))
-		draw_string(font, r.position+Vector2(160,44), str(dialog_npc.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
 		var line := str(NPC_LINES.get(str(dialog_npc.get("id","")), "..."))
 		var words := line.split(" "); var lines: Array = []; var cur := ""
 		for w in words:
@@ -1679,8 +1830,17 @@ func _draw_menu(font: Font) -> void:
 			else:
 				cur = (cur + " " + w).strip_edges()
 		if cur != "": lines.append(cur)
+		# Dialog text scrolls if it ever outgrows the box (phase 13).
+		var dview := Rect2(r.position+Vector2(154,54), Vector2(r.size.x-308, 68))
+		var doff := _scroll_begin("dialog", dview, lines.size() * 24.0)
 		for li in range(lines.size()):
-			draw_string(font, r.position+Vector2(160,78+li*24), str(lines[li]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.93,0.91,0.84))
+			var ly := dview.position.y + 20.0 + li*24 - doff
+			if ly > dview.position.y - 6.0 and ly < dview.position.y + dview.size.y + 18.0:
+				draw_string(font, Vector2(r.position.x+160, ly), str(lines[li]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.93,0.91,0.84))
+		_scroll_end("dialog", dview, lines.size() * 24.0, r, "y", 26.0)
+		_portrait(font, Rect2(r.position+Vector2(24,24), Vector2(110,140)), str(dialog_npc.get("name","?")), Color(0.65,0.55,0.40))
+		_portrait(font, Rect2(r.position+Vector2(r.size.x-134,24), Vector2(110,140)), "Raka", Color(0.85,0.80,0.65))
+		draw_string(font, r.position+Vector2(160,44), str(dialog_npc.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
 		_btn(font, Rect2(r.position+Vector2(160,128), Vector2(210,42)), "1. Talk", "dialog_talk")
 		if str(dialog_npc.get("id","")) == "blacksmith":
 			_btn(font, Rect2(r.position+Vector2(386,128), Vector2(210,42)), "2. Trade", "dialog_trade")
@@ -1688,7 +1848,8 @@ func _draw_menu(font: Font) -> void:
 		return
 	var r := Rect2(70, 46, size.x-140, size.y-110)
 	_frame(r)
-	_btn(font, Rect2(r.position+Vector2(r.size.x-118,14), Vector2(96,40)), "Close ✕", "close")
+	# Close is drawn LAST (after the branch) so scrolling content can
+	# never cover it — always visible, always tappable (phase 13).
 	if menu == "inventory":
 		draw_string(font, r.position+Vector2(28,44), "CHARACTER & INVENTORY", HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1.0,0.90,0.62))
 		# Stoneshard-style separate tabs: Inventory / Attributes (AP) / Skills (SP)
@@ -1697,8 +1858,6 @@ func _draw_menu(font: Font) -> void:
 			var tr := Rect2(r.position+Vector2(28+i*252, 56), Vector2(240,42))
 			_btn(font, tr, ("▶ " if char_tab == ctabs[i][0] else "") + ctabs[i][1], "char_tab_"+ctabs[i][0], 17)
 		if char_tab == "attributes":
-			draw_string(font, r.position+Vector2(36,140), "AP — Attribute Points: %d available" % _ap_available(), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
-			draw_string(font, r.position+Vector2(36,168), "Earn AP by advancing Sequence with a potion: +5 AP at S9, S8 and S7. Tap + to spend 1 AP.", HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, 16, Color(0.88,0.85,0.74))
 			var attr_rows := [
 				["strength","Strength","Weapon damage +1 per 3 points above 10"],
 				["agility","Agility","Walk faster per point above 10"],
@@ -1706,15 +1865,22 @@ func _draw_menu(font: Font) -> void:
 				["vitality","Vitality","Each point: +2 max HP (and heal 2)"],
 				["willpower","Willpower","Each point: +1 max SP (Spirituality)"],
 			]
-			var ay := r.position.y + 196
+			var aview := Rect2(r.position+Vector2(24,188), Vector2(r.size.x-48, r.size.y-212))
+			var acontent := attr_rows.size() * 72.0
+			var aoff := _scroll_begin("attributes", aview, acontent)
+			var ay := aview.position.y - aoff
 			for row in attr_rows:
 				var rr := Rect2(r.position.x+36, ay, r.size.x-72, 62)
-				_panel(rr)
-				draw_string(font, rr.position+Vector2(18,30), str(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96,0.93,0.84))
-				draw_string(font, rr.position+Vector2(18,52), str(row[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.78,0.70))
-				draw_string(font, rr.position+Vector2(rr.size.x-230,42), str(_attr(str(row[0]))), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.60))
+				if rr.intersects(aview):
+					_panel(rr)
+					draw_string(font, rr.position+Vector2(18,30), str(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96,0.93,0.84))
+					draw_string(font, rr.position+Vector2(18,52), str(row[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.78,0.70))
+					draw_string(font, rr.position+Vector2(rr.size.x-230,42), str(_attr(str(row[0]))), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.60))
 				_btn(font, Rect2(rr.position+Vector2(rr.size.x-150,8), Vector2(130,46)), "+ 1 AP", "ap_spend_"+str(row[0]), 18)
 				ay += 72
+			_scroll_end("attributes", aview, acontent, r, "y", 72.0)
+			draw_string(font, r.position+Vector2(36,140), "AP — Attribute Points: %d available" % _ap_available(), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
+			draw_string(font, r.position+Vector2(36,168), "Earn AP by advancing Sequence with a potion: +5 AP at S9, S8 and S7. Tap + to spend 1 AP.", HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, 16, Color(0.88,0.85,0.74))
 		else:
 			# Phase 10 layout like Klein's Stoneshard refs: CHARACTER
 			# panel left (portrait, Sequence/pathway state, attributes,
@@ -1807,29 +1973,41 @@ func _draw_menu(font: Font) -> void:
 				draw_string(font, Vector2(gx,dy2+22), _fit_text(font, sdesc, 430, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.84,0.82,0.74))
 				if sid in ["food","purified_water","bandage","sedative"]:
 					_btn(font, Rect2(gx+460, dy2-16, 150, 44), "Use / Eat", "inv_use", 17)
-			# Weapons: tap to equip (icon + damage), unequip = fists
+			# Weapons: tap to equip (icon + damage), unequip = fists.
+			# Phase 13: the row scrolls sideways (drag / wheel) so every
+			# owned weapon is reachable, not just the first three.
 			var wy := rp.position.y + rp.size.y - 52
 			var owned: Array = d.get("weapons_owned", [])
-			var wx := gx
+			var wcount := 0
+			for wid in owned:
+				if GameData.WEAPONS.has(str(wid)): wcount += 1
+			var wview := Rect2(gx, wy, 468, 42)
+			var wcontent := wcount * 156.0 - 8.0
+			var woff := _scroll_begin("weapons", wview, wcontent, "x")
+			var wx := gx - woff
 			for wid in owned:
 				if not GameData.WEAPONS.has(str(wid)): continue
 				var wd: Dictionary = GameData.WEAPONS[str(wid)]
 				_btn(font, Rect2(wx, wy, 148, 42), ("▶ " if wid_now == str(wid) else "") + "%s %d" % [_fit_text(font, str(wd["name"]), 78, 13), int(wd["dmg"])], "weapon_equip_"+str(wid), 13, tex.get("weapon_"+str(wid)))
 				wx += 156
-				if wx > gx + 470: break
+			_scroll_end("weapons", wview, wcontent, rp, "x", 0.0,
+				Color(0.09,0.08,0.11,1.0), false)
 			_btn(font, Rect2(gx+476, wy, 140, 42), "Unequip", "weapon_unequip", 15)
 	elif menu == "journal":
-		draw_string(font, r.position+Vector2(28,48), "JOURNAL", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
-		var tabs := [["quests","Quests"],["map","Map"],["reputation","Reputation"],["statistics","Statistics"]]
-		for i in range(tabs.size()):
-			var tr := Rect2(r.position+Vector2(28+i*190, 66), Vector2(178,44))
-			_btn(font, tr, ("▶ " if journal_tab == tabs[i][0] else "") + tabs[i][1], "tab_"+tabs[i][0], 18)
-		var cy := r.position.y + 160
+		# Phase 13: journal text tabs scroll inside the panel (map fits).
+		var jview := Rect2(r.position+Vector2(24,128), Vector2(r.size.x-48, r.size.y-152))
+		var jcontent := 260.0
+		var joff := 0.0
+		if journal_tab != "map":
+			joff = _scroll_begin("journal_"+journal_tab, jview, jcontent)
+		var cy := jview.position.y + 32 - joff
 		if journal_tab == "quests":
-			draw_string(font, Vector2(r.position.x+36,cy), quest, HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, 20, Color(0.94,0.91,0.82)); cy += 44
 			var ac := str(d.get("active_contract",""))
-			draw_string(font, Vector2(r.position.x+36,cy), "Active contract: " + (ac if ac != "" else "none — take one at the Contract Board, hunt in the wilds."), HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, 18, Color(0.90,0.87,0.76)); cy += 38
-			draw_string(font, Vector2(r.position.x+36,cy), "Contracts done: %d" % (d.get("contracts_done",[]) as Array).size(), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.90,0.87,0.76))
+			var qlines := [[quest,20,44],["Active contract: " + (ac if ac != "" else "none — take one at the Contract Board, hunt in the wilds."),18,38],["Contracts done: %d" % (d.get("contracts_done",[]) as Array).size(),18,38]]
+			for ql in qlines:
+				if cy > jview.position.y - 10 and cy < jview.position.y + jview.size.y + 30:
+					draw_string(font, Vector2(r.position.x+36,cy), str(ql[0]), HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, int(ql[1]), Color(0.94,0.91,0.82))
+				cy += int(ql[2])
 		elif journal_tab == "map":
 			var mr := Rect2(r.position+Vector2(60,140), Vector2(r.size.x-120, r.size.y-190))
 			draw_rect(mr, Color(0.14,0.20,0.12)); draw_rect(mr, Color(0.55,0.47,0.30), false, 2)
@@ -1846,26 +2024,34 @@ func _draw_menu(font: Font) -> void:
 		elif journal_tab == "reputation":
 			var reps := ["Nighthawks — Trusted", "Tingen Village — Friendly", "Church of the Evernight — Neutral", "Harvesters — Hostile"]
 			for s in reps:
-				draw_string(font, Vector2(r.position.x+36,cy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.93,0.90,0.80)); cy += 42
+				if cy > jview.position.y - 10 and cy < jview.position.y + jview.size.y + 30:
+					draw_string(font, Vector2(r.position.x+36,cy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.93,0.90,0.80))
+				cy += 42
 		else:
 			var sts := ["Steps taken: %d" % steps_taken, "Enemies slain: %d" % kills,
 				"Gold: %d" % int(d.get("gold",0)), "Sequence: %s" % str(d.get("sequence",9)),
 				"Madness: %d" % int(d.get("madness",0)), "Expeditions: %d" % int(d.get("expeditions",0))]
 			for s in sts:
-				draw_string(font, Vector2(r.position.x+36,cy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.93,0.90,0.80)); cy += 38
+				if cy > jview.position.y - 10 and cy < jview.position.y + jview.size.y + 30:
+					draw_string(font, Vector2(r.position.x+36,cy), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.93,0.90,0.80))
+				cy += 38
+		if journal_tab != "map":
+			_scroll_end("journal_"+journal_tab, jview, jcontent, r, "y", 44.0)
+		draw_string(font, r.position+Vector2(28,48), "JOURNAL", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
+		var tabs := [["quests","Quests"],["map","Map"],["reputation","Reputation"],["statistics","Statistics"]]
+		for i in range(tabs.size()):
+			var tr := Rect2(r.position+Vector2(28+i*190, 66), Vector2(178,44))
+			_btn(font, tr, ("▶ " if journal_tab == tabs[i][0] else "") + tabs[i][1], "tab_"+tabs[i][0], 18)
 	elif menu == "skilltree":
 		# Two tabs (phase 9): PATHWAY skills are innate from the potion
 		# (Sequence gates them, level scales with Spirituality); JOB
-		# skills (Marksman/Daggers/Staves/Survival) are bought with SP.
-		draw_string(font, r.position+Vector2(28,48), "SKILLS", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.62))
-		_btn(font, Rect2(r.position+Vector2(190,14), Vector2(300,46)), ("▶ " if skill_tab == "pathway" else "") + "Pathway · Lv %d" % _pathway_level(), "skill_tab_pathway", 18)
-		_btn(font, Rect2(r.position+Vector2(506,14), Vector2(340,46)), ("▶ " if skill_tab == "jobs" else "") + "Job Skills · SP %d" % _job_sp_available(), "skill_tab_jobs", 18)
+		# skills are bought with SP. Phase 13: lists scroll in-panel.
 		if skill_tab == "jobs":
-			# Phase 10: every job has its own skills + painted icons.
-			# Left: job list. Right: that job's tree, nodes connected
-			# Stoneshard-style with big icons.
-			draw_string(font, r.position+Vector2(28,92), "SP = Skill Points (contracts, every 3 kills, Sequence advances). Pick a job, tap a skill, Learn for 1 SP (tier by tier).", HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 16, Color(0.90,0.87,0.76))
-			var ty := r.position.y + 116
+			# Left: job list (scrolls). Right: that job's tree (scrolls).
+			var jview := Rect2(r.position+Vector2(20,108), Vector2(262, r.size.y-132))
+			var jcontent := JOB_TREES.size() * 60.0
+			var joff := _scroll_begin("joblist", jview, jcontent)
+			var ty := jview.position.y - joff
 			for tree in JOB_TREES:
 				var learned_n := 0
 				for node in tree["nodes"]:
@@ -1875,64 +2061,86 @@ func _draw_menu(font: Font) -> void:
 					"job_tree_"+str(tree["id"]), 17,
 					tex.get("job_"+str(tree["nodes"][0]["id"])))
 				ty += 60
+			_scroll_end("joblist", jview, jcontent, r, "y", 60.0)
 			var cur_tree: Dictionary = JOB_TREES[0]
 			for tree in JOB_TREES:
 				if str(tree["id"]) == selected_tree: cur_tree = tree
 			var nx := r.position.x + 310
-			draw_string(font, Vector2(nx, r.position.y+140), "%s — %s" % [str(cur_tree["name"]), str(cur_tree["desc"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0,0.88,0.58))
-			var ny := r.position.y + 160
+			var nview := Rect2(nx-8, r.position.y+150, 584, r.size.y-174)
 			var nodes: Array = cur_tree["nodes"]
+			var ncontent := nodes.size() * 110.0 + 64.0
+			var noff := _scroll_begin("jobnodes", nview, ncontent)
+			var ny := nview.position.y - noff
 			for ni in range(nodes.size()):
 				var node: Dictionary = nodes[ni]
 				var nid := str(node["id"])
 				var nr := Rect2(nx, ny, 560, 96)
-				if ni > 0:
-					draw_line(Vector2(nx+48, ny-14), Vector2(nx+48, ny), GOLD, 4)
-				menu_buttons.append({"rect": nr, "id": "job_sel_"+nid})
-				_panel(nr, Color(0.20,0.16,0.10) if selected_job == nid else Color(0.11,0.11,0.15))
-				if selected_job == nid:
-					draw_rect(nr, Color(1.0,0.85,0.35), false, 2.5)
-				var jtex: Texture2D = tex.get("job_"+nid)
-				if jtex != null:
-					draw_texture_rect(jtex, Rect2(nr.position+Vector2(12,12), Vector2(72,72)), false,
-						Color.WHITE if _job_has(nid) else Color(0.72,0.72,0.72))
-					draw_rect(Rect2(nr.position+Vector2(12,12), Vector2(72,72)), GOLD_LO, false, 2)
-				draw_string(font, nr.position+Vector2(100,36), str(node["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(0.96,0.93,0.84))
-				draw_string(font, nr.position+Vector2(100,62), _fit_text(font, str(node["desc"]), 440, 15), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.84,0.82,0.74))
-				draw_string(font, nr.position+Vector2(100,84), "LEARNED ✓" if _job_has(nid) else "Cost: 1 SP · Tier %d" % (ni+1), HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
-					Color(0.62,0.90,0.62) if _job_has(nid) else Color(0.92,0.80,0.60))
+				if nr.intersects(nview):
+					if ni > 0:
+						draw_line(Vector2(nx+48, ny-14), Vector2(nx+48, ny), GOLD, 4)
+					_panel(nr, Color(0.20,0.16,0.10) if selected_job == nid else Color(0.11,0.11,0.15))
+					if selected_job == nid:
+						draw_rect(nr, Color(1.0,0.85,0.35), false, 2.5)
+					var jtex: Texture2D = tex.get("job_"+nid)
+					if jtex != null:
+						draw_texture_rect(jtex, Rect2(nr.position+Vector2(12,12), Vector2(72,72)), false,
+							Color.WHITE if _job_has(nid) else Color(0.72,0.72,0.72))
+						draw_rect(Rect2(nr.position+Vector2(12,12), Vector2(72,72)), GOLD_LO, false, 2)
+					draw_string(font, nr.position+Vector2(100,36), str(node["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 21, Color(0.96,0.93,0.84))
+					draw_string(font, nr.position+Vector2(100,62), _fit_text(font, str(node["desc"]), 440, 15), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.84,0.82,0.74))
+					draw_string(font, nr.position+Vector2(100,84), "LEARNED ✓" if _job_has(nid) else "Cost: 1 SP · Tier %d" % (ni+1), HORIZONTAL_ALIGNMENT_LEFT, -1, 15,
+						Color(0.62,0.90,0.62) if _job_has(nid) else Color(0.92,0.80,0.60))
+				_reg_btn(nr, "job_sel_"+nid)
 				ny += 110
 			var jinfo := _job_node(selected_job)
 			if not jinfo.is_empty() and not _job_has(selected_job):
 				_btn(font, Rect2(nx, ny+2, 360, 52), "Learn %s (1 SP) · SP left %d" % [str((jinfo["node"] as Dictionary)["name"]), _job_sp_available()], "job_learn", 17,
 					tex.get("job_"+selected_job))
+			_scroll_end("jobnodes", nview, ncontent, r, "y", 110.0)
+			draw_string(font, Vector2(nx, r.position.y+140), "%s — %s" % [str(cur_tree["name"]), str(cur_tree["desc"])], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(1.0,0.88,0.58))
+			draw_string(font, r.position+Vector2(28,92), "SP = Skill Points (contracts, every 3 kills, Sequence advances). Pick a job, tap a skill, Learn for 1 SP (tier by tier).", HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 16, Color(0.90,0.87,0.76))
 		else:
-			draw_string(font, r.position+Vector2(28,92), "Pathway skills come from the potion itself — Sequence %s · Digestion %d%%. No AP/SP cost; their level rises with your Spirituality. Slots start EMPTY: equip below." % [str(d.get("sequence",9)), int(d.get("digestion",0))], HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 16, Color(0.90,0.87,0.76))
+			# Pathway columns scroll above the description/equip area
+			# (Sequence 7 column is taller than the space — phase 13).
+			var dy := r.position.y + r.size.y - 118
+			var pview := Rect2(r.position+Vector2(24,150), Vector2(r.size.x-48, dy - 8 - (r.position.y+150)))
 			var tiers := [[9,"SEQUENCE 9 · SEER"],[8,"SEQUENCE 8 · CLOWN"],[7,"SEQUENCE 7 · MAGICIAN"]]
+			var pcontent := 0.0
+			for ti in range(tiers.size()):
+				var cnt := 0
+				for sk in SKILLS:
+					if int(sk["seq"]) == int(tiers[ti][0]): cnt += 1
+				pcontent = maxf(pcontent, cnt * 60.0)
+			var poff := _scroll_begin("pathway", pview, pcontent)
 			for ti in range(tiers.size()):
 				var tx := r.position.x + 36 + ti * 368
-				draw_string(font, Vector2(tx, r.position.y+140), str(tiers[ti][1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.58))
-				var ny := r.position.y + 154
+				var ny := pview.position.y - poff
 				for sk in SKILLS:
 					if int(sk["seq"]) != int(tiers[ti][0]): continue
 					var learned_now := _skill_unlocked(sk)
 					var nr := Rect2(tx, ny, 340, 52)
-					menu_buttons.append({"rect": nr, "id": "skill_sel_"+str(sk["id"])})
-					_panel(nr, Color(0.20,0.16,0.10) if selected_skill == str(sk["id"]) else Color(0.11,0.11,0.15))
-					if selected_skill == str(sk["id"]):
-						draw_rect(nr, Color(1.0,0.85,0.35), false, 2.5)
-					var itex2: Texture2D = tex.get("icon_"+str(sk["id"]))
-					if itex2 != null:
-						draw_texture_rect(itex2, Rect2(nr.position+Vector2(4,4), Vector2(44,44)), false, Color.WHITE if learned_now else Color(0.45,0.45,0.45))
-						draw_rect(Rect2(nr.position+Vector2(4,4), Vector2(44,44)), GOLD_LO, false, 1.5)
-					draw_string(font, nr.position+Vector2(56,24), str(sk["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.96,0.93,0.84))
-					var state_txt := "INNATE · Lv %d" % _pathway_level() if learned_now else "Needs Seq %d potion" % int(sk["seq"])
-					draw_string(font, nr.position+Vector2(54,44), "%d Spirituality · CD %d · %s" % [int(sk["sp"]), int(sk["cd"]), state_txt], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.80,0.88,0.72) if learned_now else Color(0.92,0.78,0.62))
+					if nr.intersects(pview):
+						_panel(nr, Color(0.20,0.16,0.10) if selected_skill == str(sk["id"]) else Color(0.11,0.11,0.15))
+						if selected_skill == str(sk["id"]):
+							draw_rect(nr, Color(1.0,0.85,0.35), false, 2.5)
+						var itex2: Texture2D = tex.get("icon_"+str(sk["id"]))
+						if itex2 != null:
+							draw_texture_rect(itex2, Rect2(nr.position+Vector2(4,4), Vector2(44,44)), false, Color.WHITE if learned_now else Color(0.45,0.45,0.45))
+							draw_rect(Rect2(nr.position+Vector2(4,4), Vector2(44,44)), GOLD_LO, false, 1.5)
+						draw_string(font, nr.position+Vector2(56,24), str(sk["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.96,0.93,0.84))
+						var state_txt := "INNATE · Lv %d" % _pathway_level() if learned_now else "Needs Seq %d potion" % int(sk["seq"])
+						draw_string(font, nr.position+Vector2(54,44), "%d Spirituality · CD %d · %s" % [int(sk["sp"]), int(sk["cd"]), state_txt], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.80,0.88,0.72) if learned_now else Color(0.92,0.78,0.62))
+					_reg_btn(nr, "skill_sel_"+str(sk["id"]))
 					ny += 60
+			_scroll_end("pathway", pview, pcontent, r, "y", 60.0)
+			draw_string(font, r.position+Vector2(28,92), "Pathway skills come from the potion itself — Sequence %s · Digestion %d%%. No AP/SP cost; their level rises with your Spirituality. Slots start EMPTY: equip below." % [str(d.get("sequence",9)), int(d.get("digestion",0))], HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 16, Color(0.90,0.87,0.76))
+			for ti in range(tiers.size()):
+				draw_string(font, Vector2(r.position.x + 36 + ti * 368, r.position.y+140), str(tiers[ti][1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.58))
+			if float(scroll_maxes.get("pathway", 0.0)) > 0.0:
+				draw_string(font, Vector2(r.position.x + r.size.x - 190, r.position.y+140), "▼ drag / wheel", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.85,0.80,0.64))
 			var sidx2 := _skill_index(selected_skill)
 			if sidx2 >= 0:
 				var ssk: Dictionary = SKILLS[sidx2]
-				var dy := r.position.y + r.size.y - 118
 				draw_string(font, Vector2(r.position.x+36, dy), "%s — %s" % [str(ssk["name"]), str(ssk["desc"])], HORIZONTAL_ALIGNMENT_LEFT, r.size.x-72, 17, Color(0.95,0.92,0.84))
 				if _skill_unlocked(ssk):
 					# Directly usable (Klein): USE NOW casts it at once;
@@ -1944,32 +2152,45 @@ func _draw_menu(font: Font) -> void:
 					_btn(font, Rect2(r.position.x+972, dy+14, 130, 46), "Unequip", "skill_unequip", 16)
 				else:
 					draw_string(font, Vector2(r.position.x+36, dy+44), "Drink the %s to gain this skill automatically." % _potion_name(int(ssk["seq"])), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.92,0.80,0.62))
+		draw_string(font, r.position+Vector2(28,48), "SKILLS", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.62))
+		_btn(font, Rect2(r.position+Vector2(190,14), Vector2(300,46)), ("▶ " if skill_tab == "pathway" else "") + "Pathway · Lv %d" % _pathway_level(), "skill_tab_pathway", 18)
+		_btn(font, Rect2(r.position+Vector2(506,14), Vector2(340,46)), ("▶ " if skill_tab == "jobs" else "") + "Job Skills · SP %d" % _job_sp_available(), "skill_tab_jobs", 18)
 	elif menu == "shop":
-		draw_string(font, r.position+Vector2(28,48), "SHOP", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
-		draw_string(font, r.position+Vector2(170,48), "Gold %d" % int(d.get("gold",0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.88,0.55))
-		var sy := r.position.y + 84
+		# Phase 13: the list scrolls inside the panel (drag / wheel);
+		# Hunting Bow at the bottom is reachable, rows clip at the frame.
+		var sview := Rect2(r.position+Vector2(24,76), Vector2(r.size.x-48, r.size.y-100))
+		var scontent := (SHOP_ITEMS.size() + 1) * 62.0
+		var soff := _scroll_begin("shop", sview, scontent)
+		var sy := sview.position.y - soff
 		for item in SHOP_ITEMS:
 			var it: Dictionary = GameData.ITEMS[item]
 			var row := Rect2(r.position.x+36, sy, r.size.x-420, 52)
-			_panel(row)
-			var sitex: Texture2D = _item_icon(str(item))
-			if sitex != null:
-				draw_texture_rect(sitex, Rect2(row.position+Vector2(8,8), Vector2(36,36)), false)
-			draw_string(font, row.position+Vector2(54,24), str(it["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
-			draw_string(font, row.position+Vector2(54,44), _fit_text(font, str(it["desc"]), row.size.x-190, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
-			draw_string(font, row.position+Vector2(row.size.x-90,33), "%d g" % int(it["buy"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
+			if row.intersects(sview):
+				_panel(row)
+				var sitex: Texture2D = _item_icon(str(item))
+				if sitex != null:
+					draw_texture_rect(sitex, Rect2(row.position+Vector2(8,8), Vector2(36,36)), false)
+				draw_string(font, row.position+Vector2(54,24), str(it["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
+				draw_string(font, row.position+Vector2(54,44), _fit_text(font, str(it["desc"]), row.size.x-190, 13), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
+				draw_string(font, row.position+Vector2(row.size.x-90,33), "%d g" % int(it["buy"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
 			_btn(font, Rect2(row.position+Vector2(row.size.x+16,4), Vector2(110,44)), "Buy", "buy_"+item)
 			sy += 62
 		var brow := Rect2(r.position.x+36, sy, r.size.x-420, 52)
-		_panel(brow)
-		var btex: Texture2D = tex.get("weapon_busur_pemburu")
-		if btex != null:
-			draw_texture_rect(btex, Rect2(brow.position+Vector2(8,8), Vector2(36,36)), false)
-		var bow_owned: bool = (d.get("weapons_owned", []) as Array).has("busur_pemburu")
-		draw_string(font, brow.position+Vector2(54,24), "Hunting Bow" + (" (owned)" if bow_owned else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
-		draw_string(font, brow.position+Vector2(54,44), "5 damage, range 5, 1 arrow per shot. Silent.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
-		draw_string(font, brow.position+Vector2(brow.size.x-90,33), "50 g", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
+		if brow.intersects(sview):
+			_panel(brow)
+			var btex: Texture2D = tex.get("weapon_busur_pemburu")
+			if btex != null:
+				draw_texture_rect(btex, Rect2(brow.position+Vector2(8,8), Vector2(36,36)), false)
+			var bow_owned: bool = (d.get("weapons_owned", []) as Array).has("busur_pemburu")
+			draw_string(font, brow.position+Vector2(54,24), "Hunting Bow" + (" (owned)" if bow_owned else ""), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.94,0.91,0.82))
+			draw_string(font, brow.position+Vector2(54,44), "5 damage, range 5, 1 arrow per shot. Silent.", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.78,0.76,0.70))
+			draw_string(font, brow.position+Vector2(brow.size.x-90,33), "50 g", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.55))
 		_btn(font, Rect2(brow.position+Vector2(brow.size.x+16,4), Vector2(110,44)), "Buy", "buy_weapon_busur_pemburu")
+		_scroll_end("shop", sview, scontent, r, "y", 62.0)
+		draw_string(font, r.position+Vector2(28,48), "SHOP", HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
+		draw_string(font, r.position+Vector2(170,48), "Gold %d" % int(d.get("gold",0)), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1.0,0.88,0.55))
+		if float(scroll_maxes.get("shop", 0.0)) > 0.0:
+			draw_string(font, r.position+Vector2(300,48), "▼ drag / wheel to scroll", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.85,0.80,0.64))
 	elif menu == "loot":
 		draw_string(font, r.position+Vector2(28,48), "LOOT — %s" % str(loot_ref.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1.0,0.90,0.62))
 		var gx := r.position.x + 60; var gy := r.position.y + 110
@@ -1986,6 +2207,7 @@ func _draw_menu(font: Font) -> void:
 					draw_texture_rect(litex, Rect2(cell.position+Vector2(10,10), Vector2(44,44)), false)
 				draw_string(font, cell.position+Vector2(10,80), _fit_text(font, str(cells[i][1]), 118, 15), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94,0.91,0.82))
 		_btn(font, Rect2(r.position+Vector2(60,360), Vector2(220,52)), "Take All", "loot_take", 20)
+	_btn(font, Rect2(r.position+Vector2(r.size.x-118,14), Vector2(96,40)), "Close ✕", "close")
 
 func _portrait(font: Font, r: Rect2, nm: String, col: Color) -> void:
 	_panel(r, Color(0.16,0.14,0.18))

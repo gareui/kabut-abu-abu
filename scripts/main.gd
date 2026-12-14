@@ -199,6 +199,7 @@ extends Node2D
 # UI polish round (7 Des 2026): central theme — palette, fonts, reusable
 # panel / button / bar / divider styles. See scripts/ui_theme.gd.
 const UITheme = preload("res://scripts/ui_theme.gd")
+const StoneshardWorld = preload("res://scripts/stoneshard_world.gd")
 
 # --- Board constants (landscape 1280x720) ---------------------------------
 # Ronde UI (8 Des 2026): board 12x8 tiles of 64 px = 768x512 at (16, 44),
@@ -758,7 +759,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -865,7 +866,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night"]:
 			autotest_mode = clean
 
 
@@ -6710,6 +6711,7 @@ func _build_hud() -> void:
 	_build_title_screen()
 	_build_creation_screen()  # Ronde A: character creation (pilih senjata).
 	_build_village_screen()
+	_build_world_screen()
 	_build_shop_screen()
 	_build_contracts_screen()
 	_build_brew_screen()
@@ -8075,6 +8077,22 @@ func _how_to_play_text() -> String:
 
 
 # --- Screen: Village (Tingen) ----------------------------------------------
+var world_view: Control
+
+func _build_world_screen() -> void:
+	var p := PanelContainer.new()
+	p.set_anchors_preset(Control.PRESET_FULL_RECT)
+	p.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	hud.add_child(p)
+	screens["world"] = p
+	world_view = StoneshardWorld.new()
+	world_view.set_anchors_preset(Control.PRESET_FULL_RECT)
+	world_view.game = self
+	world_view.exit_world.connect(func() -> void: show_screen("village"))
+	p.add_child(world_view)
+	p.visible = false
+
+
 func _build_village_screen() -> void:
 	var v := _new_screen("village")
 	# Fix desa-bawah 8 Des 07:35 WIB: konten desa 768 px > viewport
@@ -8253,6 +8271,11 @@ func _build_village_screen() -> void:
 	item_row.add_child(b_settings)
 	# Mode Admin/Tester (ronde ini): tombol kecil di baris utilitas desa —
 	# switch Sequence antar ekspedisi tanpa pulang ke title screen.
+	var b_world := _make_button("JELAJAHI TINGEN", 15)
+	b_world.custom_minimum_size = Vector2(0, 44)
+	b_world.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b_world.pressed.connect(func() -> void: show_screen("world"))
+	item_row.add_child(b_world)
 	tester_button_village = _make_button("TESTER", 15)
 	tester_button_village.custom_minimum_size = Vector2(0, 44)
 	tester_button_village.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -11422,6 +11445,16 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night"]:
+		show_screen("world")
+		await get_tree().process_frame
+		await get_tree().process_frame
+		world_view.size = Vector2(1280, 720)
+		world_view._center_cam()
+		world_view.demo_hover = Vector2i(42, 23)
+		if autotest_mode == "screenshot-world-night":
+			world_view.clock_min = 22 * 60
+		world_view.queue_redraw()
 	elif autotest_mode == "screenshot-village":
 		show_screen("village")
 	elif autotest_mode == "screenshot-village-walk":

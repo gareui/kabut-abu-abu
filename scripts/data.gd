@@ -41,6 +41,8 @@ const ITEMS := {
 	# --- Amunisi (Ronde A — Human Start) ---
 	"bullet": {"name": "Bullet", "desc": "One revolver / rifle round. Reload at the cost of 1 turn.",
 		"buy": 2, "sell": 1},
+	"arrow": {"name": "Arrow", "desc": "One hunting arrow for a bow. Silent, unlike a bullet.",
+		"buy": 1, "sell": 0},
 	# --- Bahan potion Seer S9 (kanon, §2 dokumen) ---
 	"lavos_blood": {"name": "Lavos Squid Blood", "desc": "Main ingredient of the Seer S9 potion (canon: 10 ml).",
 		"buy": 40, "sell": 20},
@@ -161,6 +163,11 @@ const WEAPONS := {
 		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
 		"desc": "Long-barrel rifle. 8 damage, range 5. Single shot — reload takes 2 turns. LOUD.",
 		"buy": 120, "sell": 60, "icon": "res://sprites/icons/weapon_rifle.png"},
+	"busur_pemburu": {"name": "Hunting Bow", "dmg": 5, "range": 5, "mag": 0,
+		"reload_turns": 0, "noise_radius": 0, "move_bonus": 0, "move_penalty": 0,
+		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,
+		"desc": "Hunting bow. 5 damage, range 5, 1 arrow per shot. Silent.",
+		"buy": 50, "sell": 25, "icon": "res://sprites/icons/weapon_hunting_bow.png"},
 	"kapak_perang": {"name": "War Axe", "dmg": 6, "range": 1, "mag": 0,
 		"reload_turns": 0, "noise_radius": 0, "move_bonus": 0, "move_penalty": 1,
 		"parry_chance": 0.0, "parry_reduction": 0, "silver_vs_spirit": 0,

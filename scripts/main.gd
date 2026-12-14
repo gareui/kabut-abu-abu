@@ -8308,8 +8308,58 @@ func _autotest_world_hub() -> void:
 	world_view.player_tile = Vector2i(31, 24)
 	world_view._smooth_motion(1.0 / 60.0)
 	if world_view.player_facing != -1.0: fails.append("facing did not flip left")
+	# Phase 10: combat markers, pathway direct use, icons, new jobs
+	for sk in world_view.SKILLS:
+		if world_view.tex.get("icon_"+str(sk["id"])) == null: fails.append("pathway icon missing " + str(sk["id"]))
+	if world_view.JOB_TREES.size() != 7: fails.append("job trees != 7 (%d)" % world_view.JOB_TREES.size())
+	for tree in world_view.JOB_TREES:
+		for node in tree["nodes"]:
+			if world_view.tex.get("job_"+str(node["id"])) == null: fails.append("job icon missing " + str(node["id"]))
+	# Pathway skill directly usable from Pathway screen (USE NOW)
+	save_state.data["sequence"] = 7
+	save_state.data["sp"] = 20; save_state.data["max_sp"] = 20
+	world_view._ensure_skill_state()
+	world_view.cooldowns.clear()
+	world_view.menu = "skilltree"; world_view.skill_tab = "pathway"
+	world_view.selected_skill = "air_bullet"
+	world_view._menu_action("skill_use_now")
+	if world_view.menu != "": fails.append("USE NOW did not close menu")
+	if world_view.targeting != world_view._skill_index("air_bullet"): fails.append("USE NOW air bullet not targeting")
+	world_view.targeting = -1
+	# Combat markers: dest + enemy marker persist in combat
+	world_view.player_tile = Vector2i(62, 30)
+	world_view._center_cam()
+	if world_view._enemy_at(Vector2i(64,30)).is_empty():
+		world_view._spawn_enemy("Brigand", Vector2i(64,30), 30, 3, Color.RED, 5, "food")
+	world_view.dest_tile = Vector2i(63, 30)
+	world_view.combat = false
+	world_view._update_combat()
+	if not world_view.combat: fails.append("phase10 combat not entered")
+	var mk: Dictionary = world_view._combat_marker_tiles()
+	if mk["dest"] != Vector2i(63,30): fails.append("combat dest marker lost: %s" % str(mk["dest"]))
+	if mk["target"].x < 0 or mk["target"] not in mk["foes"]: fails.append("combat enemy marker wrong: %s" % str(mk["target"]))
+	if (mk["foes"] as Array).is_empty(): fails.append("combat foe markers empty")
+	world_view._step(Vector2i(63,30))
+	if world_view.combat_dest_tile != Vector2i(63,30): fails.append("combat dest marker not persisted after step")
+	world_view.player_tile = Vector2i(32,24)
+	world_view._update_combat()
+	# New jobs: swords/axes/bows effects + bow weapon/ammo
+	save_state.data["job_sp_earned"] = 30
+	for jid in ["swords_1","axes_1","bows_1","bows_2"]:
+		world_view.selected_job = jid
+		world_view._menu_action("job_learn")
+		if not world_view._job_has(jid): fails.append("job not learned " + jid)
+	save_state.data["weapons_owned"] = ["military_sword","kapak_perang","busur_pemburu"]
+	world_view._menu_action("weapon_equip_military_sword")
+	if world_view._weapon_dmg() != 6: fails.append("sword+swords_1 dmg=%d" % world_view._weapon_dmg())
+	world_view._menu_action("weapon_equip_kapak_perang")
+	if world_view._weapon_dmg() != 7: fails.append("axe+axes_1 dmg=%d" % world_view._weapon_dmg())
+	world_view._menu_action("weapon_equip_busur_pemburu")
+	if world_view._weapon_dmg() != 6: fails.append("bow+bows_1 dmg=%d" % world_view._weapon_dmg())
+	if world_view._weapon_range() != 6: fails.append("bow+bows_2 range=%d" % world_view._weapon_range())
+	if world_view._item_icon("arrow") == null: fails.append("arrow icon missing")
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11734,7 +11784,10 @@ func _take_screenshot() -> void:
 			world_view.selected_skill = "flame_controlling"; world_view._menu_action("skill_equip_3")
 			world_view.cooldowns["air_bullet"] = 2
 			world_view.targeting = world_view._skill_index("flame_controlling")
+			world_view.dest_tile = Vector2i(63, 30)
 			world_view._update_combat()
+			world_view.combat_dest_tile = Vector2i(63, 30)
+			world_view.target_enemy_tile = Vector2i(64, 30)
 			world_view._floater(Vector2i(64,30), "-8", Color(1.0,0.85,0.35))
 		elif autotest_mode == "screenshot-world-inventory":
 			save_state.data["weapons_owned"] = ["belati_tua", "kapak_perang", "pisau_perak"]
@@ -11745,7 +11798,7 @@ func _take_screenshot() -> void:
 		elif autotest_mode == "screenshot-world-skilltree":
 			save_state.data["sequence"] = 8
 			world_view._ensure_skill_state()
-			world_view.selected_skill = "air_bullet"
+			world_view.selected_skill = "paper_dagger"
 			world_view.menu = "skilltree"
 		elif autotest_mode == "screenshot-world-jobs":
 			save_state.data["sequence"] = 8
@@ -12820,6 +12873,8 @@ func _take_screenshot() -> void:
 		await get_tree().process_frame
 	var img := get_viewport().get_texture().get_image()
 	var path := "/tmp/lotm-shot.png"
+	if autotest_mode.begins_with("screenshot-world"):
+		path = "res://screenshot-stoneshard-world" + ("" if autotest_mode == "screenshot-world" else "-" + autotest_mode.trim_prefix("screenshot-world-")) + ".png"
 	if autotest_mode == "screenshot-title":
 		path = "/tmp/lotm-shot-title.png"
 	elif autotest_mode == "screenshot-village":

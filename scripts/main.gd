@@ -759,7 +759,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -866,7 +866,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree"]:
 			autotest_mode = clean
 
 
@@ -8151,35 +8151,78 @@ func _autotest_world_hub() -> void:
 			world_view.menu = "loot"
 			world_view._menu_action("loot_take")
 			if world_view.menu != "": fails.append("loot take did not close")
-	# Phase 4: all 10 skill slots filled + usable
+	# Phase 5: skill gating/tree/equip, weapon equip, combat mode, touch routing
 	if world_view.SKILLS.size() != 10: fails.append("skill slots != 10")
 	save_state.data["sp"] = 20; save_state.data["max_sp"] = 20
+	save_state.data["sequence"] = 9
+	world_view._ensure_skill_state()
+	if world_view._learned().has("air_bullet"): fails.append("air bullet learned at S9 (gating broken)")
+	world_view.selected_skill = "air_bullet"
+	world_view._menu_action("skill_unlock")
+	if world_view._learned().has("air_bullet"): fails.append("air bullet unlocked without Sequence 7 potion")
+	save_state.data["sequence"] = 7 # as if Magician potion drunk
+	for sid in ["air_bullet","illusion","paper_figurine","flaming_jump","paper_dagger","flame_controlling","damage_transfer","paper_weapons"]:
+		world_view.selected_skill = sid
+		world_view._menu_action("skill_unlock")
+	if not world_view._learned().has("air_bullet"): fails.append("air bullet not unlocked at S7")
+	# Equip skills into slots 2,5,6,8 (indices 1,4,5,7)
+	for pair in [["air_bullet",1],["illusion",4],["paper_figurine",5],["flaming_jump",7]]:
+		world_view.selected_skill = pair[0]
+		world_view._menu_action("skill_equip_" + str(pair[1]))
+	if world_view._slot_skill_index(1) != world_view._skill_index("air_bullet"): fails.append("air bullet not equipped slot2")
+	# Weapon equip/unequip
+	save_state.data["weapons_owned"] = ["belati_tua", "kapak_perang"]
+	world_view._menu_action("weapon_equip_kapak_perang")
+	if world_view._weapon_dmg() != 6: fails.append("war axe equip dmg=%d" % world_view._weapon_dmg())
+	world_view._menu_action("weapon_unequip")
+	if world_view._weapon_dmg() != 2: fails.append("unequip fists dmg=%d" % world_view._weapon_dmg())
+	world_view._menu_action("weapon_equip_belati_tua")
+	# Combat mode + skills usable
 	world_view.player_tile = Vector2i(62, 30)
 	var brig2 = world_view._enemy_at(Vector2i(64, 30))
 	if brig2.is_empty():
 		world_view._spawn_enemy("Brigand", Vector2i(64,30), 30, 3, Color.RED, 5, "food")
 		brig2 = world_view._enemy_at(Vector2i(64, 30))
-	world_view._use_skill(1) # Air Bullet targeting
-	if world_view.targeting != 1: fails.append("air bullet not targeting")
+	world_view._update_combat()
+	if not world_view.combat: fails.append("combat mode not entered near brigand")
+	world_view._use_skill(1) # Air Bullet targeting (slot 2)
+	if world_view.targeting != world_view._skill_index("air_bullet"): fails.append("air bullet not targeting")
 	world_view._skill_target(Vector2i(64, 30))
 	if int(brig2["hp"]) > 22: fails.append("air bullet dmg wrong hp=%d" % int(brig2["hp"]))
 	if int(world_view.cooldowns.get("air_bullet",0)) <= 0: fails.append("air bullet cooldown not set")
-	world_view._use_skill(4) # Illusion targeting
+	world_view._use_skill(4) # Illusion slot 5
 	world_view._skill_target(Vector2i(62, 28))
 	if world_view.illusion_turns <= 0: fails.append("illusion not created")
 	world_view.player_tile = Vector2i(32, 24)
-	world_view._use_skill(5) # Paper Figurine ward
+	world_view._update_combat()
+	if world_view.combat: fails.append("combat mode did not exit far from enemies")
+	world_view._use_skill(5) # Paper Figurine slot 6
 	if not world_view.figurine_ward: fails.append("figurine ward not set")
-	world_view._use_skill(8) # Divination
-	world_view._use_skill(7) # Flaming Jump targeting
+	world_view._use_skill(1) # divination is slot 2? no: equipped[1]=air bullet; divination slot index1 in default was replaced
+	world_view.selected_skill = "divination"
+	world_view._menu_action("skill_equip_8")
+	world_view._use_skill(8) # Divination slot 9
+	world_view._use_skill(7) # Flaming Jump slot 8
 	world_view._skill_target(Vector2i(32, 20))
 	if world_view.player_tile != Vector2i(32,20): fails.append("flaming jump failed")
+	# Touch routing: menu open -> tap on world area must not move; HUD tap must not move
+	world_view.player_tile = Vector2i(32, 24)
+	world_view._center_cam()
 	world_view.menu = "inventory"
+	world_view.path = []
+	world_view._tap(Vector2(640, 300))
+	if not world_view.path.is_empty(): fails.append("menu tap moved character")
+	world_view.menu = ""
+	world_view._tap(Vector2(100, 30)) # quest HUD area
+	if not world_view.path.is_empty(): fails.append("HUD tap moved character")
+	world_view._tap(Vector2(640, 650)) # skill bar frame area
+	if not world_view.path.is_empty(): fails.append("skill-bar frame tap moved character")
+	world_view.menu = "skilltree"
 	world_view.menu = "journal"; world_view.journal_tab = "map"
 	if world_view.journal_tab != "map": fails.append("journal map tab failed")
 	world_view.menu = ""
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - seamless world, pixel art, 10 skill slots usable, shop/dialog overlays, combat+loot, inventory/journal menus.")
+		print("AUTOTEST autotest-world-hub: PASS - phase5 UI no Day, skill tree gating/equip, weapon equip, combat mode, touch routing, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11552,7 +11595,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("food", 1)
@@ -11569,13 +11612,29 @@ func _take_screenshot() -> void:
 			world_view._log("Brigand is spotted.")
 			world_view._log("You hit Brigand for 5 (weapon).")
 			save_state.data["sp"] = 11; save_state.data["max_sp"] = 14
+			save_state.data["sequence"] = 7
+			world_view._ensure_skill_state()
+			for sid in ["air_bullet","paper_dagger","flame_controlling"]:
+				world_view.selected_skill = sid
+				world_view._menu_action("skill_unlock")
+			world_view.selected_skill = "air_bullet"; world_view._menu_action("skill_equip_1")
+			world_view.selected_skill = "paper_dagger"; world_view._menu_action("skill_equip_2")
+			world_view.selected_skill = "flame_controlling"; world_view._menu_action("skill_equip_3")
 			world_view.cooldowns["air_bullet"] = 2
-			world_view.targeting = 3
+			world_view.targeting = world_view._skill_index("flame_controlling")
+			world_view._update_combat()
+			world_view._floater(Vector2i(64,30), "-8", Color(1.0,0.85,0.35))
 		elif autotest_mode == "screenshot-world-inventory":
+			save_state.data["weapons_owned"] = ["belati_tua", "kapak_perang", "pisau_perak"]
 			world_view.menu = "inventory"
 		elif autotest_mode == "screenshot-world-journal":
 			world_view.menu = "journal"
 			world_view.journal_tab = "map"
+		elif autotest_mode == "screenshot-world-skilltree":
+			save_state.data["sequence"] = 8
+			world_view._ensure_skill_state()
+			world_view.selected_skill = "air_bullet"
+			world_view.menu = "skilltree"
 		elif autotest_mode == "screenshot-world-dialog":
 			world_view.player_tile = Vector2i(30, 24)
 			world_view._open_dialog("mara")

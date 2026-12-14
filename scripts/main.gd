@@ -8257,7 +8257,7 @@ func _autotest_world_hub() -> void:
 	if world_view.cam.distance_to(world_view._cam_target()) > 1.0:
 		fails.append("camera did not converge to target")
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))

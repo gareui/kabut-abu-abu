@@ -1,5 +1,5 @@
 extends Control
-## Stoneshard replica phase 7 — smooth camera/movement (phase 6: icons/slots/tabs). — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
+## Stoneshard replica phase 8 — Stoneshard-model pixel art + UI everywhere (phase 7: smooth camera). — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
 ## Seamless open world + Stoneshard menus (phase 3).
 ## One continuous map: Tingen village, fields, forest, ruined house, bandit
 ## camp, and a cave interior region inside the same scene (no dungeon-run
@@ -107,7 +107,7 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_STOP
 	for n in ["grass_a","grass_b","dirt","field_soil","wheat","cave_floor","rock_wall",
 			"stone_wall","tree","bush","rock","wall_plaster","wall_timber","roof_shingle",
-			"door","window","window_lit","tent","board","corpse","fire","stalagmite"]:
+			"door","window","window_lit","tent","board","corpse","fire","stalagmite","fence","barrel","crate"]:
 		tex[n] = load("res://sprites/world/%s.png" % n)
 	for sk in SKILLS:
 		tex["icon_"+str(sk["id"])] = load(str(sk["icon"]))
@@ -970,9 +970,9 @@ func _draw() -> void:
 			if fields.has(t):
 				draw_texture_rect(tex["wheat"], r, false, mod)
 			elif h > 0.93 and not _on_road(t) and not cave_floor.has(t):
-				draw_texture_rect(tex["bush"], Rect2(r.position+Vector2(6,18), Vector2(36,27)), false, mod)
+				draw_texture_rect(tex["bush"], Rect2(r.position+Vector2(2,14), Vector2(44,33)), false, mod)
 			elif h < 0.04 and not _on_road(t) and not cave_floor.has(t):
-				draw_texture_rect(tex["rock"], Rect2(r.position+Vector2(8,24), Vector2(32,24)), false, mod)
+				draw_texture_rect(tex["rock"], Rect2(r.position+Vector2(4,18), Vector2(40,30)), false, mod)
 	# Houses: pixel-art shingle roofs, timber walls, doors, windows
 	for hrect in houses:
 		var r := Rect2(Vector2(hrect.position)*TILE - _cam_px(), Vector2(hrect.size)*TILE)
@@ -990,6 +990,26 @@ func _draw() -> void:
 		for wx in [1, hrect.size.x-2]:
 			var wt: Vector2i = hrect.position + Vector2i(wx, hrect.size.y-1)
 			draw_texture_rect(tex["window_lit" if night else "window"], _tile_rect(wt), false, Color.WHITE)
+			if night:
+				draw_circle(_tile_rect(wt).get_center(), 34, Color(1.0,0.72,0.30,0.13))
+		# Stoneshard-model house detail: ridge, eaves shadow, chimney+smoke,
+		# stone foundation, doorstep, barrels/crate props by the wall.
+		draw_rect(Rect2(r.position+Vector2(6,2), Vector2(r.size.x-12,5)), Color(0.30,0.16,0.12))
+		draw_rect(Rect2(r.position+Vector2(6,2), Vector2(r.size.x-12,2)), Color(0.52,0.30,0.22))
+		var eave_y: float = r.position.y + (hrect.size.y-1)*TILE
+		draw_rect(Rect2(Vector2(r.position.x-4, eave_y-5), Vector2(r.size.x+8,7)), Color(0,0,0,0.38))
+		draw_rect(Rect2(Vector2(r.position.x-2, r.position.y+r.size.y-7), Vector2(r.size.x+4,7)), Color(0.36,0.34,0.32))
+		draw_rect(Rect2(Vector2(r.position.x-2, r.position.y+r.size.y-7), Vector2(r.size.x+4,2)), Color(0.52,0.50,0.47))
+		var chim := r.position + Vector2(r.size.x-58, -16)
+		draw_rect(Rect2(chim, Vector2(22,34)), Color(0.48,0.34,0.30))
+		draw_rect(Rect2(chim+Vector2(-3,-5), Vector2(28,7)), Color(0.36,0.36,0.38))
+		for si in range(3):
+			var sp := chim + Vector2(8+si*5, -16-si*13)
+			draw_circle(sp, 6.0+si*2.5, Color(0.85,0.85,0.88,0.30-si*0.08))
+		var step := _tile_rect(door_t)
+		draw_rect(Rect2(step.position+Vector2(4,TILE-3), Vector2(TILE-8,7)), Color(0.45,0.43,0.40))
+		draw_texture_rect(tex["barrel"], Rect2(r.position+Vector2(6, r.size.y-34), Vector2(26,34)), false, mod)
+		draw_texture_rect(tex["crate"], Rect2(r.position+Vector2(r.size.x-34, r.size.y-30), Vector2(30,30)), false, mod)
 	for t in blocked.keys():
 		if cave_floor.has(t) or (t.x >= 75 and t.x <= 94 and t.y >= 43 and t.y <= 60):
 			var r := _tile_rect(t)
@@ -1014,6 +1034,12 @@ func _draw() -> void:
 	var cave_r := _tile_rect(Vector2i(75,51))
 	draw_circle(cave_r.get_center()+Vector2(0,24), 30, Color(0.03,0.03,0.05))
 	draw_string(font, cave_r.position+Vector2(-44,-10), "Fog Cave", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.85,0.88,0.95))
+	# Fences along the field west edge (Stoneshard farm look)
+	for fy in range(12, 22):
+		var fr := _tile_rect(Vector2i(55, fy))
+		if fr.intersects(Rect2(Vector2.ZERO,size)):
+			draw_texture_rect(tex["fence"], Rect2(fr.position+Vector2(0,10), Vector2(48,48)), false,
+				Color(0.66,0.56,0.82) if night else Color.WHITE)
 	# POI signs
 	for poi in pois:
 		var r: Rect2i = poi["rect"]
@@ -1041,17 +1067,18 @@ func _draw() -> void:
 		if c.x < -60 or c.y < -60 or c.x > size.x+60 or c.y > size.y+60: continue
 		var s: float = 0.85 + float(trees[t])*0.45
 		var tmod := Color(0.60,0.52,0.80) if night else Color.WHITE
-		draw_texture_rect(tex["tree"], Rect2(c+Vector2(-32*s,-52*s), Vector2(64*s,80*s)), false, tmod)
+		_ellipse_shadow(c+Vector2(6,20), 34*s, 10*s)
+		draw_texture_rect(tex["tree"], Rect2(c+Vector2(-44*s,-76*s), Vector2(88*s,118*s)), false, tmod)
 	# Fire tiles + illusion
 	for ft in fire_tiles.keys():
 		draw_texture_rect(tex["fire"], _tile_rect(ft).grow(-4), false)
 	if illusion_turns > 0 and illusion_tile.x >= 0:
-		draw_texture_rect(tex["player"], Rect2(_tile_rect(illusion_tile).position+Vector2(4,-26), Vector2(40,56)), false, Color(0.7,0.85,1.0,0.55))
-		draw_string(font, _tile_rect(illusion_tile).position+Vector2(-6,-32), "Illusion", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.90,1.0))
+		draw_texture_rect(tex["player"], Rect2(_tile_rect(illusion_tile).position+Vector2(-3,-42), Vector2(54,81)), false, Color(0.7,0.85,1.0,0.55))
+		draw_string(font, _tile_rect(illusion_tile).position+Vector2(-6,-48), "Illusion", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.90,1.0))
 	# Corpses + blood
 	for c in corpses:
 		var cc := _tile_rect(c["tile"]).get_center()
-		draw_texture_rect(tex["corpse"], Rect2(cc+Vector2(-24,-6), Vector2(48,32)), false)
+		draw_texture_rect(tex["corpse"], Rect2(cc+Vector2(-27,-8), Vector2(54,36)), false)
 		draw_string(font, cc+Vector2(-18,-14), "LOOT", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0,0.88,0.55))
 	# Dotted path
 	var preview: Array = []
@@ -1078,23 +1105,24 @@ func _draw() -> void:
 		if ekey == "enemy_fog_wolf": ekey = "enemy_wolf"
 		var ebob := -absf(sin(anim_t * 14.0)) * 2.0 if evis.distance_to(_tile_center(et)) > 1.0 else 0.0
 		_draw_sprite_fig(esc + Vector2(0, ebob), tex.get(ekey), str(e["name"]))
-		var br := Rect2(esc+Vector2(-20,-34), Vector2(40,6))
+		var br := Rect2(esc+Vector2(-22,-66), Vector2(44,7))
 		draw_rect(br, Color(0.15,0.05,0.05))
-		draw_rect(Rect2(br.position, Vector2(40.0*clampf(float(e["hp"])/float(e["max_hp"]),0,1),6)), Color(0.80,0.16,0.16))
+		draw_rect(Rect2(br.position, Vector2(44.0*clampf(float(e["hp"])/float(e["max_hp"]),0,1),7)), Color(0.80,0.16,0.16))
+		draw_rect(br, Color(0.65,0.55,0.32), false, 1.5)
 		if float(e.get("flash",0.0)) > 0:
-			draw_circle(esc+Vector2(0,-8), 26, Color(1.0,0.30,0.25,0.45))
+			draw_circle(esc+Vector2(0,-22), 32, Color(1.0,0.30,0.25,0.45))
 	var psc := player_vis - _cam_px()
 	var pbob := -absf(sin(anim_t * 14.0)) * 2.0 if player_vis.distance_to(_tile_center(player_tile)) > 1.0 else 0.0
 	var lunge_k := sin(clampf(lunge_t / 0.22, 0.0, 1.0) * PI) if lunge_t > 0.0 else 0.0
 	_draw_sprite_fig(psc + Vector2(0, pbob) + player_lunge * lunge_k, tex.get("player"), "")
 	if figurine_ward or transfer_ward:
 		var pc := psc
-		draw_arc(pc, 30, 0, TAU, 32, Color(1.0,0.85,0.40,0.9), 3)
-		draw_string(font, pc+Vector2(-24,-52), "WARDED", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.88,0.55))
+		draw_arc(pc+Vector2(0,-20), 38, 0, TAU, 40, Color(1.0,0.85,0.40,0.9), 3)
+		draw_string(font, pc+Vector2(-24,-72), "WARDED", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.88,0.55))
 	for f in floaters:
 		var fc := _tile_rect(f["tile"]).get_center()
 		var rise := (1.1 - float(f["t"])) * 34.0
-		draw_string(font, fc+Vector2(-16,-56-rise), str(f["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, f["col"])
+		draw_string(font, fc+Vector2(-16,-82-rise), str(f["text"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 26, f["col"])
 	# Jagged vision
 	for x in range(x0, x1+1):
 		for y in range(y0, y1+1):
@@ -1109,16 +1137,28 @@ func _draw() -> void:
 	if menu != "":
 		_draw_menu(font)
 
+func _ellipse_shadow(c: Vector2, rx: float, ry: float) -> void:
+	var pts := PackedVector2Array()
+	for i in range(20):
+		var a := TAU * float(i) / 20.0
+		pts.append(c + Vector2(cos(a)*rx, sin(a)*ry))
+	draw_colored_polygon(pts, Color(0,0,0,0.35))
+
 func _draw_sprite_fig(c0: Vector2, texture: Texture2D, label: String) -> void:
 	var c := c0.round() # whole pixels: crisp NEAREST, still per-frame motion
-	draw_circle(c+Vector2(0,18), 15, Color(0,0,0,0.35))
+	_ellipse_shadow(c+Vector2(2,20), 22, 8)
 	if texture != null:
-		draw_texture_rect(texture, Rect2(c+Vector2(-20,-38), Vector2(40,56)), false)
+		# Stoneshard-scale figure: ~1.7 tiles tall, feet on the tile.
+		var sz := Vector2(54, 81)
+		if texture.get_width() > texture.get_height(): # wolf quadruped
+			sz = Vector2(66, 50)
+		draw_texture_rect(texture, Rect2(c+Vector2(-sz.x/2, 22-sz.y), sz), false)
 	if label != "":
 		var font := ThemeDB.fallback_font
 		var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
-		draw_rect(Rect2(c+Vector2(-w/2-5,-62), Vector2(w+10,20)), Color(0.04,0.04,0.07,0.78))
-		draw_string(font, c+Vector2(-w/2, -47), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.97,0.94,0.84))
+		draw_rect(Rect2(c+Vector2(-w/2-6,-88), Vector2(w+12,21)), Color(0.04,0.04,0.07,0.82))
+		draw_rect(Rect2(c+Vector2(-w/2-6,-88), Vector2(w+12,21)), Color(0.55,0.47,0.30,0.9), false, 1.5)
+		draw_string(font, c+Vector2(-w/2, -73), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.97,0.94,0.84))
 
 func _draw_figure(c: Vector2, col: Color, label: String) -> void:
 	draw_circle(c+Vector2(0,14), 13, Color(0,0,0,0.35))
@@ -1130,17 +1170,56 @@ func _draw_figure(c: Vector2, col: Color, label: String) -> void:
 		var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
 		draw_string(font, c+Vector2(-w/2, -30), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95,0.92,0.82))
 
+const GOLD := Color(0.72,0.58,0.33)
+const GOLD_HI := Color(0.92,0.78,0.48)
+const GOLD_LO := Color(0.42,0.34,0.20)
+
+func _diamond(c: Vector2, rad: float, col: Color) -> void:
+	draw_colored_polygon(PackedVector2Array([c+Vector2(0,-rad), c+Vector2(rad,0),
+		c+Vector2(0,rad), c+Vector2(-rad,0)]), col)
+
+func _panel(r: Rect2, fill: Color = Color(0.10,0.09,0.12)) -> void:
+	# Inset Stoneshard panel: dark leather, bevel light top / shade bottom.
+	draw_rect(r, fill)
+	draw_rect(Rect2(r.position, Vector2(r.size.x, 3)), Color(1,1,1,0.07))
+	draw_rect(Rect2(r.position+Vector2(0,r.size.y-4), Vector2(r.size.x,4)), Color(0,0,0,0.35))
+	draw_rect(r, GOLD_LO, false, 2)
+	draw_rect(r.grow(-3), Color(0.30,0.25,0.16), false, 1)
+
 func _frame(r: Rect2) -> void:
-	draw_rect(r, Color(0.07,0.07,0.10,0.97))
-	draw_rect(r, Color(0.45,0.38,0.24), false, 3)
-	draw_rect(r.grow(-6), Color(0.65,0.55,0.32), false, 1.5)
-	for c in [r.position, r.position+Vector2(r.size.x,0), r.position+Vector2(0,r.size.y), r.position+r.size]:
-		draw_circle(c, 7, Color(0.65,0.55,0.32))
+	# Ornate dark panel with double gold trim, corner diamonds, rivets, crest.
+	draw_rect(r.grow(5), Color(0,0,0,0.55))
+	draw_rect(r, Color(0.08,0.07,0.10,0.98))
+	# subtle vertical wood/leather bands
+	var bx := r.position.x + 14
+	while bx < r.position.x + r.size.x - 10:
+		draw_rect(Rect2(bx, r.position.y+4, 2, r.size.y-8), Color(1,1,1,0.025))
+		bx += 34
+	draw_rect(r, GOLD_LO, false, 4)
+	draw_rect(r.grow(-5), GOLD, false, 2)
+	draw_rect(r.grow(-9), Color(0.34,0.28,0.18), false, 1.5)
+	for c in [r.position+Vector2(2,2), r.position+Vector2(r.size.x-2,2),
+			r.position+Vector2(2,r.size.y-2), r.position+Vector2(r.size.x-2,r.size.y-2)]:
+		_diamond(c, 9, GOLD)
+		_diamond(c, 4.5, GOLD_HI)
+	# rivets along top/bottom trim
+	var rx := r.position.x + 42
+	while rx < r.position.x + r.size.x - 30:
+		draw_circle(Vector2(rx, r.position.y+2), 2.5, GOLD_HI)
+		draw_circle(Vector2(rx, r.position.y+r.size.y-2), 2.5, GOLD_HI)
+		rx += 64
+	# center crest on top edge
+	var crest := Vector2(r.position.x + r.size.x/2, r.position.y)
+	_diamond(crest, 13, Color(0.16,0.13,0.10))
+	_diamond(crest, 13, GOLD)
+	draw_arc(crest, 13, 0, TAU, 4, GOLD_HI, 2)
+	_diamond(crest, 6, Color(0.55,0.20,0.18))
+	draw_circle(crest, 2.5, GOLD_HI)
 
 func _btn(font: Font, r: Rect2, label: String, id: String, fs: int = 16, icon: Texture2D = null) -> void:
 	menu_buttons.append({"rect": r, "id": id})
-	draw_rect(r, Color(0.12,0.11,0.14))
-	draw_rect(r, Color(0.55,0.47,0.30), false, 2)
+	_panel(r, Color(0.14,0.12,0.16))
+	draw_rect(Rect2(r.position+Vector2(2,2), Vector2(r.size.x-4, r.size.y/2-2)), Color(1,1,1,0.05))
 	var lx := r.position.x
 	if icon != null:
 		var isz := minf(r.size.y - 6, 34.0)
@@ -1197,7 +1276,7 @@ func _draw_menu(font: Font) -> void:
 			var ay := r.position.y + 196
 			for row in attr_rows:
 				var rr := Rect2(r.position.x+36, ay, r.size.x-72, 62)
-				draw_rect(rr, Color(0.11,0.11,0.15)); draw_rect(rr, Color(0.50,0.43,0.28), false, 2)
+				_panel(rr)
 				draw_string(font, rr.position+Vector2(18,30), str(row[1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.96,0.93,0.84))
 				draw_string(font, rr.position+Vector2(18,52), str(row[2]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.78,0.70))
 				draw_string(font, rr.position+Vector2(rr.size.x-230,42), str(_attr(str(row[0]))), HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1.0,0.90,0.60))
@@ -1206,19 +1285,18 @@ func _draw_menu(font: Font) -> void:
 		else:
 			# Body silhouette + equipment slots (start empty, player equips)
 			var bx := r.position.x + 86
-			draw_circle(Vector2(bx+90, r.position.y+196), 32, Color(0.35,0.33,0.38))
-			draw_rect(Rect2(bx+50, r.position.y+232, 80, 138), Color(0.30,0.28,0.34))
-			draw_rect(Rect2(bx+10, r.position.y+240, 32, 118), Color(0.30,0.28,0.34))
-			draw_rect(Rect2(bx+138, r.position.y+240, 32, 118), Color(0.30,0.28,0.34))
-			draw_rect(Rect2(bx+54, r.position.y+374, 32, 108), Color(0.30,0.28,0.34))
-			draw_rect(Rect2(bx+94, r.position.y+374, 32, 108), Color(0.30,0.28,0.34))
+			_panel(Rect2(bx-6, r.position.y+128, 192, 368), Color(0.13,0.12,0.16))
+			_ellipse_shadow(Vector2(bx+90, r.position.y+428), 62, 14)
+			if tex.get("player") != null:
+				draw_texture_rect(tex["player"], Rect2(bx+2, r.position.y+150, 176, 264), false)
+			draw_string(font, Vector2(bx+52, r.position.y+462), "Raka · Seer", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.94,0.90,0.76))
 			var slots := [["Head",Vector2(bx-72,r.position.y+150)],["Torso",Vector2(bx-72,r.position.y+252)],
 				["R.Hand",Vector2(bx+196,r.position.y+252)],["L.Hand",Vector2(bx-72,r.position.y+354)],
 				["Legs",Vector2(bx+196,r.position.y+386)]]
 			var wid_now := str(d.get("weapon",""))
 			for sl in slots:
 				var sr := Rect2(sl[1], Vector2(64,64))
-				draw_rect(sr, Color(0.11,0.11,0.15)); draw_rect(sr, Color(0.55,0.47,0.30), false, 2)
+				_panel(sr)
 				# Slot label INSIDE the top of the box — never collides with item name
 				var lw := font.get_string_size(str(sl[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 				draw_string(font, sr.position+Vector2((64-lw)/2,14), str(sl[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.90,0.86,0.72))
@@ -1269,8 +1347,9 @@ func _draw_menu(font: Font) -> void:
 			for i in range(24):
 				var cell := Rect2(gx + (i%4)*92, gy + (i/4)*72, 84, 64)
 				menu_buttons.append({"rect": cell, "id": "inv_cell_"+str(i)})
-				draw_rect(cell, Color(0.16,0.14,0.10) if inv_selected == i else Color(0.11,0.11,0.15))
-				draw_rect(cell, Color(1.0,0.85,0.35) if inv_selected == i else Color(0.50,0.43,0.28), false, 3 if inv_selected == i else 2)
+				_panel(cell, Color(0.20,0.16,0.10) if inv_selected == i else Color(0.11,0.11,0.15))
+				if inv_selected == i:
+					draw_rect(cell, Color(1.0,0.85,0.35), false, 3)
 				var iid := str(order[i])
 				if iid != "" and inv.has(iid):
 					var itex: Texture2D = _item_icon(iid)
@@ -1340,8 +1419,9 @@ func _draw_menu(font: Font) -> void:
 				var eligible := _skill_eligible(sk)
 				var nr := Rect2(tx, ny, 340, 52)
 				menu_buttons.append({"rect": nr, "id": "skill_sel_"+str(sk["id"])})
-				draw_rect(nr, Color(0.18,0.15,0.10) if selected_skill == str(sk["id"]) else Color(0.11,0.11,0.15))
-				draw_rect(nr, Color(1.0,0.85,0.35) if selected_skill == str(sk["id"]) else Color(0.50,0.43,0.28), false, 2)
+				_panel(nr, Color(0.20,0.16,0.10) if selected_skill == str(sk["id"]) else Color(0.11,0.11,0.15))
+				if selected_skill == str(sk["id"]):
+					draw_rect(nr, Color(1.0,0.85,0.35), false, 2.5)
 				var itex2: Texture2D = tex.get("icon_"+str(sk["id"]))
 				if itex2 != null:
 					draw_texture_rect(itex2, Rect2(nr.position+Vector2(6,6), Vector2(40,40)), false, Color.WHITE if learned_now else Color(0.45,0.45,0.45))
@@ -1368,7 +1448,7 @@ func _draw_menu(font: Font) -> void:
 		for item in SHOP_ITEMS:
 			var it: Dictionary = GameData.ITEMS[item]
 			var row := Rect2(r.position.x+36, sy, r.size.x-420, 52)
-			draw_rect(row, Color(0.11,0.11,0.15)); draw_rect(row, Color(0.50,0.43,0.28), false, 2)
+			_panel(row)
 			var sitex: Texture2D = _item_icon(str(item))
 			if sitex != null:
 				draw_texture_rect(sitex, Rect2(row.position+Vector2(8,8), Vector2(36,36)), false)
@@ -1386,7 +1466,7 @@ func _draw_menu(font: Font) -> void:
 			cells.append([iid, str((GameData.ITEMS[iid] as Dictionary)["name"]) if GameData.ITEMS.has(iid) else iid])
 		for i in range(8):
 			var cell := Rect2(gx + (i%4)*150, gy + (i/4)*110, 138, 98)
-			draw_rect(cell, Color(0.11,0.11,0.15)); draw_rect(cell, Color(0.50,0.43,0.28), false, 2)
+			_panel(cell)
 			if i < cells.size():
 				var litex: Texture2D = _item_icon(str(cells[i][0]))
 				if litex != null:
@@ -1395,10 +1475,12 @@ func _draw_menu(font: Font) -> void:
 		_btn(font, Rect2(r.position+Vector2(60,360), Vector2(220,52)), "Take All", "loot_take", 20)
 
 func _portrait(font: Font, r: Rect2, nm: String, col: Color) -> void:
-	draw_rect(r, Color(0.13,0.12,0.16)); draw_rect(r, Color(0.60,0.52,0.34), false, 3)
+	_panel(r, Color(0.16,0.14,0.18))
+	draw_rect(Rect2(r.position+Vector2(6,6), Vector2(r.size.x-12, r.size.y-34)), Color(0.22,0.20,0.24))
 	var ptex: Texture2D = tex.get("player") if nm == "Raka" else tex.get("npc_"+nm.to_lower())
 	if ptex != null:
-		draw_texture_rect(ptex, Rect2(r.position+Vector2(15,4), Vector2(r.size.x-30, r.size.y-30)), false)
+		var ph := r.size.y - 36
+		draw_texture_rect(ptex, Rect2(r.position+Vector2((r.size.x-ph*0.667)/2, 4), Vector2(ph*0.667, ph)), false)
 	else:
 		draw_circle(r.get_center()+Vector2(0,-22), 30, Color(0.92,0.76,0.60))
 		draw_rect(Rect2(r.position+Vector2(18,92), Vector2(r.size.x-36,48)), col)
@@ -1411,11 +1493,13 @@ func _draw_hud(font: Font) -> void:
 	if not d.is_empty():
 		hp = int(d.get("hp", hp)); maxhp = int(d.get("max_hp", maxhp))
 		sp = int(d.get("sp", sp)); maxsp = int(d.get("max_sp", maxsp))
-	draw_rect(Rect2(8,6,470,52), Color(0.04,0.04,0.07,0.82))
+	_panel(Rect2(8,6,470,52), Color(0.07,0.06,0.09,0.90))
+	_diamond(Vector2(8,32), 7, GOLD)
 	draw_multiline_string(font, Vector2(16,28), "QUEST: " + quest, HORIZONTAL_ALIGNMENT_LEFT, 454, 17, -1, Color(0.97,0.93,0.78)) # Color(0.97,0.93,0.78))
 	for i in range(4):
 		var r := Rect2(size.x/2 - 90 + i*48, 10, 38, 38)
-		draw_rect(r, Color(0.08,0.08,0.12,0.9)); draw_rect(r, Color(0.55,0.48,0.32), false, 2)
+		_panel(r, Color(0.08,0.08,0.12,0.92))
+		_diamond(r.position+Vector2(19,2), 4, GOLD)
 		draw_string(font, r.position+Vector2(12,26), ["S9","◈","☾","⚗"][i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.9,0.85,0.65))
 	if banner_t > 0:
 		var w := font.get_string_size(place_banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x
@@ -1430,14 +1514,22 @@ func _draw_hud(font: Font) -> void:
 		var bw2 := font.get_string_size("COMBAT!", HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x
 		draw_string(font, Vector2((size.x-bw2)/2, 190), "COMBAT!", HORIZONTAL_ALIGNMENT_LEFT, -1, 64, Color(1.0,0.35,0.28, minf(1.0,combat_banner_t)))
 	var ly := size.y - 210
-	draw_rect(Rect2(8, ly-22, 330, 118), Color(0.04,0.04,0.07,0.78))
-	for line in log_lines:
+	_panel(Rect2(8, ly-22, 330, 118), Color(0.07,0.06,0.09,0.86))
+	for line in log_lines.slice(maxi(0, log_lines.size()-5)):
 		draw_string(font, Vector2(16,ly), str(line), HORIZONTAL_ALIGNMENT_LEFT, 316, 16, Color(0.95,0.93,0.86))
 		ly += 21
 	var fw := 760.0; var fx := (size.x-fw)/2; var fy := size.y-118
-	draw_rect(Rect2(fx-14,fy-10,fw+28,122), Color(0.05,0.05,0.08,0.94))
-	draw_rect(Rect2(fx-14,fy-10,fw+28,122), Color(0.45,0.38,0.24), false, 3)
-	draw_rect(Rect2(fx-8,fy-4,fw+16,110), Color(0.65,0.55,0.32), false, 1.5)
+	# Stoneshard HUD: ornate dark frame, side wings, center crest, rivets.
+	for wing in [-1, 1]:
+		var wx := fx-14 if wing < 0 else fx+fw+14
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(wx, fy-10), Vector2(wx+wing*34, fy+22), Vector2(wx+wing*20, fy+58),
+			Vector2(wx+wing*34, fy+92), Vector2(wx, fy+112)]), Color(0.09,0.08,0.11,0.96))
+		draw_polyline(PackedVector2Array([
+			Vector2(wx, fy-10), Vector2(wx+wing*34, fy+22), Vector2(wx+wing*20, fy+58),
+			Vector2(wx+wing*34, fy+92), Vector2(wx, fy+112)]), GOLD, 2.5)
+		_diamond(Vector2(wx+wing*16, fy+52), 7, GOLD)
+	_frame(Rect2(fx-14,fy-10,fw+28,122))
 	var bw := (fw-12)/2
 	_bar(font, Rect2(fx,fy,bw,22), hp, maxhp, Color(0.72,0.14,0.14), "HP")
 	_bar(font, Rect2(fx+bw+12,fy,bw,22), sp, maxsp, Color(0.16,0.38,0.78), "SPIRITUALITY")
@@ -1445,11 +1537,15 @@ func _draw_hud(font: Font) -> void:
 	for i in range(10):
 		var r := Rect2(fx + i*(slot+gap), fy+32, slot, 62)
 		var sidx := _slot_skill_index(i)
-		draw_rect(r, Color(0.10,0.10,0.14))
+		_panel(r, Color(0.10,0.10,0.14))
 		draw_string(font, r.position+Vector2(4,60), str((i+1)%10), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.90,0.60))
 		if sidx < 0:
-			draw_rect(r, Color(0.40,0.36,0.26), false, 2)
-			draw_string(font, r.position+Vector2(24,34), "🔒", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.75,0.70,0.58))
+			# drawn padlock (pixel style, no emoji)
+			var lc := r.position + Vector2(slot/2, 24)
+			draw_arc(lc+Vector2(0,-4), 7, PI, TAU, 12, Color(0.78,0.72,0.58), 3)
+			draw_rect(Rect2(lc+Vector2(-9,-4), Vector2(18,15)), Color(0.62,0.55,0.40))
+			draw_rect(Rect2(lc+Vector2(-9,-4), Vector2(18,4)), Color(0.82,0.74,0.54))
+			draw_circle(lc+Vector2(0,3), 3, Color(0.16,0.13,0.10))
 			draw_string(font, r.position+Vector2(14,54), "empty", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.72,0.68,0.58))
 			continue
 		var sk: Dictionary = SKILLS[sidx]
@@ -1457,7 +1553,8 @@ func _draw_hud(font: Font) -> void:
 		var afford := int(d.get("sp", 10)) >= int(sk["sp"])
 		if targeting == sidx:
 			draw_rect(r, Color(0.16,0.13,0.10))
-		draw_rect(r, Color(1.0,0.85,0.35) if targeting == sidx else Color(0.55,0.47,0.30), false, 3 if targeting == sidx else 2)
+		if targeting == sidx:
+			draw_rect(r, Color(1.0,0.85,0.35), false, 3)
 		var itex: Texture2D = tex.get("icon_"+str(sk["id"]))
 		if itex != null:
 			draw_texture_rect(itex, Rect2(r.position+Vector2(18,1), Vector2(32,32)), false,
@@ -1485,15 +1582,26 @@ func _draw_hud(font: Font) -> void:
 	for sx in [fx-86, fx+fw+22]:
 		for i in range(3):
 			var r := Rect2(sx, fy+2+i*38, 58, 34)
-			draw_rect(r, Color(0.08,0.08,0.12,0.92)); draw_rect(r, Color(0.50,0.43,0.28), false, 2)
-			draw_string(font, r.position+Vector2(5,22), ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.92,0.87,0.70))
+			_panel(r, Color(0.10,0.09,0.13,0.95))
+			_diamond(r.position+Vector2(29,2), 3.5, GOLD)
+			var uw := font.get_string_size(ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+			draw_string(font, r.position+Vector2((58-uw)/2,22), ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.94,0.89,0.72))
 			uidx += 1
 
 func _bar(font: Font, r: Rect2, v: int, mx: int, col: Color, label: String = "") -> void:
-	draw_rect(r, Color(0.12,0.05,0.05))
+	draw_rect(r, Color(0.10,0.05,0.05))
 	var f := clampf(float(v)/float(maxi(mx,1)), 0.0, 1.0)
-	draw_rect(Rect2(r.position, Vector2(r.size.x*f, r.size.y)), col)
-	draw_rect(r, Color(0.60,0.52,0.34), false, 2)
+	var fw2 := r.size.x * f
+	draw_rect(Rect2(r.position, Vector2(fw2, r.size.y)), col)
+	draw_rect(Rect2(r.position, Vector2(fw2, r.size.y*0.45)), Color(1,1,1,0.22)) # gloss
+	draw_rect(Rect2(r.position+Vector2(0,r.size.y-5), Vector2(fw2,5)), Color(0,0,0,0.30))
+	var seg := r.position.x + 24
+	while seg < r.position.x + r.size.x - 4: # segment ticks
+		draw_rect(Rect2(seg, r.position.y+2, 1.5, r.size.y-4), Color(0,0,0,0.35))
+		seg += 24
+	draw_rect(r, GOLD, false, 2)
+	_diamond(r.position+Vector2(0, r.size.y/2), 6, GOLD)
+	_diamond(r.position+Vector2(r.size.x, r.size.y/2), 6, GOLD)
 	var s := "%s  %d/%d" % [label, v, mx]
 	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 	draw_string(font, r.position+Vector2((r.size.x-w)/2,17), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)

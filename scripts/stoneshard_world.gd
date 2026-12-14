@@ -1,5 +1,6 @@
 extends Control
-## Stoneshard replica phase 3 — seamless open world + Stoneshard menus.
+## Stoneshard replica phase 4 — pixel art + full skill bar + clear UI.
+## Seamless open world + Stoneshard menus (phase 3).
 ## One continuous map: Tingen village, fields, forest, ruined house, bandit
 ## camp, and a cave interior region inside the same scene (no dungeon-run
 ## screen). Turn-based enemies chase/attack in-world; loot on corpses.
@@ -23,7 +24,7 @@ var step_timer := 0.0
 var day := 1
 var clock_min := 9 * 60
 var log_lines: Array = ["Chicken is spotted.", "Tingen is spotted."]
-var quest := "Act 1: The Empty Rooms — Ask Sergeant Dunn, then Mara."
+var quest := "Act 1: Ask Dunn, then Mara."
 var blocked := {}
 var trees := {}
 var fields := {}
@@ -51,6 +52,29 @@ var thirst := 18
 var fatigue := 10
 var morale := 72
 var steps_taken := 0
+var cooldowns := {} # skill id -> turns remaining
+var targeting := -1 # skill slot index awaiting target tap, -1 none
+var illusion_tile := Vector2i(-1,-1)
+var illusion_turns := 0
+var figurine_ward := false
+var transfer_ward := false
+var fire_tiles := {} # tile -> turns remaining
+var tex := {}
+
+# Slot layout 1..0: all Seer-pathway skills (S9-S7). Inventory/journal stay
+# on the side icon buttons + I/J keys, labeled in text.
+const SKILLS := [
+	{"id":"spirit_vision","name":"Spirit Vision","short":"Spirit","sp":3,"cd":0,"range":0,"icon":"res://sprites/icons/ability_spirit_vision.png"},
+	{"id":"air_bullet","name":"Air Bullet","short":"Air Bullet","sp":3,"cd":2,"range":4,"icon":"res://sprites/icons/ability_air_bullet.png"},
+	{"id":"paper_dagger","name":"Paper Dagger","short":"Paper Dag.","sp":2,"cd":1,"range":3,"icon":"res://sprites/icons/ability_paper_dagger.png"},
+	{"id":"flame_controlling","name":"Flame Controlling","short":"Flame","sp":2,"cd":2,"range":3,"icon":"res://sprites/icons/ability_flame_controlling.png"},
+	{"id":"illusion","name":"Illusion","short":"Illusion","sp":3,"cd":4,"range":3,"icon":"res://sprites/icons/ability_illusion.png"},
+	{"id":"paper_figurine","name":"Paper Figurine","short":"Figurine","sp":4,"cd":6,"range":0,"icon":"res://sprites/icons/ability_paper_figurine.png"},
+	{"id":"damage_transfer","name":"Damage Transfer","short":"Dmg Trans.","sp":5,"cd":8,"range":0,"icon":"res://sprites/icons/ability_damage_transfer.png"},
+	{"id":"flaming_jump","name":"Flaming Jump","short":"Flame Jump","sp":4,"cd":3,"range":5,"icon":"res://sprites/icons/ability_flaming_jump.png"},
+	{"id":"divination","name":"Divination","short":"Divination","sp":2,"cd":10,"range":0,"icon":"res://sprites/world/icon_divination.png"},
+	{"id":"paper_weapons","name":"Paper as Weapons","short":"Paper Wpn","sp":2,"cd":3,"range":1,"icon":"res://sprites/world/icon_paper_weapons.png"},
+]
 
 const SHOP_ITEMS := ["food","bandage","sedative","paper","torch","bullet","purified_water","night_vanilla"]
 const NPC_LINES := {
@@ -64,7 +88,22 @@ const NPC_LINES := {
 
 func _ready() -> void:
 	rng.seed = 1349
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	mouse_filter = MOUSE_FILTER_STOP
+	for n in ["grass_a","grass_b","dirt","field_soil","wheat","cave_floor","rock_wall",
+			"stone_wall","tree","bush","rock","wall_plaster","wall_timber","roof_shingle",
+			"door","window","window_lit","tent","board","corpse","fire","stalagmite"]:
+		tex[n] = load("res://sprites/world/%s.png" % n)
+	for sk in SKILLS:
+		tex["icon_"+str(sk["id"])] = load(str(sk["icon"]))
+	for npc_id in ["mara","dunn","thom","lena","bram","blacksmith"]:
+		tex["npc_"+npc_id] = load("res://sprites/npc/%s.png" % npc_id)
+	tex["player"] = load("res://sprites/player/seer_idle.png")
+	tex["enemy_brigand"] = load("res://sprites/enemy/brigand_idle.png")
+	tex["enemy_wraith"] = load("res://sprites/enemy/wraith_idle.png")
+	tex["enemy_rogue_seer"] = load("res://sprites/enemy/rogue_seer_idle.png")
+	tex["enemy_stone_guardian"] = load("res://sprites/enemy/stone_guardian_idle.png")
+	tex["enemy_wolf"] = load("res://sprites/enemy/dark_panther_idle.png")
 	_build_map()
 	_center_cam()
 
@@ -176,8 +215,29 @@ func _process(delta: float) -> void:
 			_step(path.pop_front())
 	queue_redraw()
 
+func _tick_turn() -> void:
+	for k in cooldowns.keys():
+		if int(cooldowns[k]) > 0: cooldowns[k] = int(cooldowns[k]) - 1
+	if illusion_turns > 0:
+		illusion_turns -= 1
+		if illusion_turns <= 0:
+			illusion_tile = Vector2i(-1,-1)
+			_log("Your illusion fades.")
+	for ft in fire_tiles.keys():
+		fire_tiles[ft] = int(fire_tiles[ft]) - 1
+		var fe := _enemy_at(ft)
+		if not fe.is_empty():
+			fe["hp"] = int(fe["hp"]) - 3
+			_log("%s burns for 3." % str(fe["name"]))
+			if int(fe["hp"]) <= 0:
+				enemies.erase(fe); kills += 1
+				corpses.append({"tile": ft, "name": fe["name"], "gold": fe["gold"], "item": fe["item"]})
+				_log("%s burns to death. Tap the corpse to loot." % str(fe["name"]))
+		if int(fire_tiles[ft]) <= 0: fire_tiles.erase(ft)
+
 func _step(t: Vector2i) -> void:
 	player_tile = t
+	_tick_turn()
 	steps_taken += 1
 	clock_min += 2
 	if steps_taken % 25 == 0:
@@ -226,8 +286,31 @@ func _enemy_turn() -> void:
 		if not e["spotted"]:
 			e["spotted"] = true
 			_log("%s is spotted." % str(e["name"]))
+		if illusion_turns > 0 and illusion_tile.x >= 0:
+			var idist := absi(et.x-illusion_tile.x) + absi(et.y-illusion_tile.y)
+			if idist <= 1:
+				illusion_turns = 0; illusion_tile = Vector2i(-1,-1)
+				_log("%s strikes your illusion — it vanishes!" % str(e["name"]))
+				continue
+			var ibest := et; var ibd := idist
+			for dir in [Vector2i(1,0),Vector2i(-1,0),Vector2i(0,1),Vector2i(0,-1)]:
+				var n2: Vector2i = et + dir
+				if blocked.has(n2) or n2 == player_tile or not _enemy_at(n2).is_empty(): continue
+				var nd2 := absi(n2.x-illusion_tile.x) + absi(n2.y-illusion_tile.y)
+				if nd2 < ibd: ibd = nd2; ibest = n2
+			e["tile"] = ibest
+			continue
 		if dist <= 1:
 			var dmg := int(e["dmg"])
+			if figurine_ward:
+				figurine_ward = false
+				_log("Your paper figurine takes the blow and tears apart!")
+				continue
+			if not d.is_empty() and int(d.get("hp",20)) - dmg <= 0 and transfer_ward:
+				transfer_ward = false
+				d["hp"] = 1
+				_log("Damage Transfer shifts the fatal wound — you survive at 1 HP!")
+				continue
 			if not d.is_empty():
 				d["hp"] = maxi(0, int(d.get("hp",20)) - dmg)
 				if int(d["hp"]) <= 0:
@@ -349,31 +432,104 @@ func _skill_at(pos: Vector2) -> int:
 		if Rect2(fx + i*(slot+gap), fy+32, slot, 62).has_point(pos): return i
 	return -1
 
-func _use_skill(i: int) -> void:
+func _skill_ready(i: int) -> bool:
+	var sk: Dictionary = SKILLS[i]
+	if int(cooldowns.get(str(sk["id"]), 0)) > 0:
+		_log("%s ready in %d turns." % [str(sk["name"]), int(cooldowns[sk["id"]])])
+		return false
+	if int(_data().get("sp", 0)) < int(sk["sp"]):
+		_log("%s needs %d Spirituality." % [str(sk["name"]), int(sk["sp"])])
+		return false
+	return true
+
+func _pay_skill(i: int) -> void:
+	var sk: Dictionary = SKILLS[i]
 	var d := _data()
-	if i == 0:
-		spirit_vision = not spirit_vision
-		_log("Spirit Vision %s." % ("on — wraiths revealed" if spirit_vision else "off"))
-	elif i == 1:
-		# Air Bullet: 8 dmg, range 4, cost 3 SP (Magician S7; usable demo if SP allows)
-		var target := {}
-		var bd := 99
-		for e in enemies:
-			var dist := absi(e["tile"].x-player_tile.x) + absi(e["tile"].y-player_tile.y)
-			if dist <= 4 and dist < bd: bd = dist; target = e
-		if target.is_empty():
-			_log("Air Bullet: no enemy in range 4.")
-		elif int(d.get("sp",0)) < 3:
-			_log("Air Bullet needs 3 Spirituality.")
-		else:
-			d["sp"] = int(d.get("sp",0)) - 3
-			_attack(target, 8, "Air Bullet")
-	elif i == 2:
-		menu = "inventory"
-	elif i == 3:
-		menu = "journal"; journal_tab = "quests"
-	else:
-		_log("Skill slot %d is empty." % ((i+1)%10))
+	d["sp"] = int(d.get("sp",0)) - int(sk["sp"])
+	if int(sk["cd"]) > 0: cooldowns[str(sk["id"])] = int(sk["cd"])
+
+func _use_skill(i: int) -> void:
+	var sk: Dictionary = SKILLS[i]
+	var d := _data()
+	if targeting == i:
+		targeting = -1
+		_log("Targeting cancelled.")
+		return
+	if not _skill_ready(i): return
+	match str(sk["id"]):
+		"spirit_vision":
+			_pay_skill(i)
+			spirit_vision = not spirit_vision
+			_log("Spirit Vision %s." % ("on — wraiths revealed" if spirit_vision else "off"))
+		"paper_figurine":
+			_pay_skill(i); figurine_ward = true
+			_log("Paper Figurine ready — it will take the next blow for you.")
+			_tick_turn(); _enemy_turn()
+		"damage_transfer":
+			_pay_skill(i); transfer_ward = true
+			_log("Damage Transfer ready — a fatal wound will be shifted.")
+			_tick_turn(); _enemy_turn()
+		"divination":
+			_pay_skill(i)
+			var near := {}; var bd := 999
+			for e in enemies:
+				var dist := absi(e["tile"].x-player_tile.x) + absi(e["tile"].y-player_tile.y)
+				if dist < bd: bd = dist; near = e
+			if near.is_empty():
+				_log("Divination: the fog is quiet. No danger near.")
+			else:
+				_log("Divination: %s lurks %d tiles away (HP %d)." % [str(near["name"]), bd, int(near["hp"])])
+			_tick_turn(); _enemy_turn()
+		"paper_weapons":
+			var hit := 0
+			for e in enemies.duplicate():
+				var dist := absi(e["tile"].x-player_tile.x) + absi(e["tile"].y-player_tile.y)
+				if dist <= 1:
+					hit += 1
+					_attack(e, 4, "Paper as Weapons")
+			if hit == 0:
+				_log("Paper as Weapons: no enemy beside you.")
+			else:
+				_pay_skill(i)
+		_:
+			targeting = i
+			_log("%s: tap a target within %d tiles." % [str(sk["name"]), int(sk["range"])])
+
+func _skill_target(t: Vector2i) -> void:
+	var i := targeting
+	targeting = -1
+	var sk: Dictionary = SKILLS[i]
+	var dist := absi(t.x-player_tile.x) + absi(t.y-player_tile.y)
+	if dist > int(sk["range"]):
+		_log("%s: out of range (%d)." % [str(sk["name"]), int(sk["range"])])
+		return
+	var e := _enemy_at(t)
+	match str(sk["id"]):
+		"air_bullet":
+			if e.is_empty(): _log("Air Bullet: tap an enemy."); return
+			_pay_skill(i); _attack(e, 8, "Air Bullet") # 8 dmg / 3 SP / range 4 / cd 2 — never nerfed
+		"paper_dagger":
+			if e.is_empty(): _log("Paper Dagger: tap an enemy."); return
+			_pay_skill(i); _attack(e, 6, "Paper Dagger")
+		"flame_controlling":
+			_pay_skill(i)
+			fire_tiles[t] = 3
+			_log("Flame Controlling: fire burns at that tile for 3 turns.")
+			if not e.is_empty(): _attack(e, 3, "flames")
+			else: _tick_turn(); _enemy_turn()
+		"illusion":
+			if blocked.has(t) or not e.is_empty(): _log("Illusion: tap a free tile."); return
+			_pay_skill(i)
+			illusion_tile = t; illusion_turns = 2
+			_log("Illusion created — enemies will chase it for 2 turns.")
+			_tick_turn(); _enemy_turn()
+		"flaming_jump":
+			if blocked.has(t) or not e.is_empty(): _log("Flaming Jump: tap a free tile."); return
+			_pay_skill(i)
+			fire_tiles[player_tile] = 2
+			player_tile = t; path = []; dest_tile = Vector2i(-1,-1)
+			_log("Flaming Jump! You step through fire.")
+			_center_cam(); _tick_turn(); _enemy_turn()
 
 func _menu_tap(pos: Vector2) -> void:
 	for b in menu_buttons:
@@ -423,6 +579,8 @@ func _tap(pos: Vector2) -> void:
 	if u != "":
 		action.emit(u); return
 	var t := _screen_to_tile(pos)
+	if targeting >= 0:
+		_skill_target(t); return
 	var e := _enemy_at(t)
 	if not e.is_empty():
 		var dist := absi(t.x-player_tile.x) + absi(t.y-player_tile.y)
@@ -469,6 +627,10 @@ func _gui_input(event: InputEvent) -> void:
 			else: action.emit("title")
 		if event.keycode == KEY_I: menu = "" if menu == "inventory" else "inventory"
 		if event.keycode == KEY_J: menu = "" if menu == "journal" else "journal"
+		if event.keycode >= KEY_1 and event.keycode <= KEY_9:
+			_use_skill(event.keycode - KEY_1)
+		if event.keycode == KEY_0:
+			_use_skill(9)
 		if event.keycode == KEY_N:
 			clock_min = 22*60 if _is_day() else 9*60
 			_log("Night falls over Tingen." if not _is_day() else "Morning breaks.")
@@ -491,47 +653,55 @@ func _draw() -> void:
 		for y in range(y0, y1+1):
 			var t := Vector2i(x,y); var r := _tile_rect(t)
 			var h := float((x*73856093 ^ y*19349663) % 100) / 100.0
-			var col := Color(0.16+h*0.05, 0.24+h*0.06, 0.13+h*0.03)
-			if _on_road(t): col = Color(0.42+h*0.05, 0.33+h*0.04, 0.22)
-			if fields.has(t): col = Color(0.55+h*0.08, 0.48+h*0.05, 0.20)
-			if cave_floor.has(t): col = Color(0.16+h*0.03, 0.15+h*0.03, 0.18)
-			if night and not cave_floor.has(t): col = col.lerp(Color(0.16,0.08,0.24), 0.55)
-			draw_rect(r, col)
+			var gname := "grass_a" if h < 0.5 else "grass_b"
+			if _on_road(t): gname = "dirt"
+			if fields.has(t): gname = "field_soil"
+			if cave_floor.has(t): gname = "cave_floor"
+			var mod := Color(0.62,0.52,0.78) if (night and not cave_floor.has(t)) else Color.WHITE
+			draw_texture_rect(tex[gname], r, false, mod)
 			if fields.has(t):
-				draw_line(r.position+Vector2(4,36), r.position+Vector2(20,12), Color(0.75,0.65,0.25), 2)
-				draw_line(r.position+Vector2(24,38), r.position+Vector2(38,14), Color(0.75,0.65,0.25), 2)
-	# Houses + ruin walls
+				draw_texture_rect(tex["wheat"], r, false, mod)
+			elif h > 0.93 and not _on_road(t) and not cave_floor.has(t):
+				draw_texture_rect(tex["bush"], Rect2(r.position+Vector2(6,18), Vector2(36,27)), false, mod)
+			elif h < 0.04 and not _on_road(t) and not cave_floor.has(t):
+				draw_texture_rect(tex["rock"], Rect2(r.position+Vector2(8,24), Vector2(32,24)), false, mod)
+	# Houses: pixel-art shingle roofs, timber walls, doors, windows
 	for hrect in houses:
 		var r := Rect2(Vector2(hrect.position)*TILE - cam, Vector2(hrect.size)*TILE)
 		if not r.intersects(Rect2(Vector2.ZERO,size)): continue
-		var wall := Color(0.55,0.44,0.32) if not night else Color(0.30,0.20,0.30)
-		var roof := Color(0.48,0.22,0.16) if not night else Color(0.26,0.12,0.22)
-		draw_rect(r, wall)
-		draw_rect(Rect2(r.position, Vector2(r.size.x, r.size.y-26)), roof)
-		for i in range(1, int(r.size.y-26) / 18):
-			draw_line(r.position+Vector2(0,i*18), r.position+Vector2(r.size.x,i*18), roof.darkened(0.25), 2)
-		draw_rect(Rect2(r.position+Vector2(r.size.x*0.42, r.size.y-26), Vector2(30,26)), Color(0.25,0.16,0.10))
-		if night:
-			for wx in [0.18, 0.72]:
-				draw_rect(Rect2(r.position+Vector2(r.size.x*wx, r.size.y-20), Vector2(16,14)), Color(1.0,0.8,0.35))
+		var mod := Color(0.66,0.56,0.82) if night else Color.WHITE
+		for hx in range(hrect.size.x):
+			for hy in range(hrect.size.y):
+				var tr := _tile_rect(hrect.position + Vector2i(hx,hy))
+				if hy < hrect.size.y - 1:
+					draw_texture_rect(tex["roof_shingle"], tr, false, mod)
+				else:
+					draw_texture_rect(tex["wall_timber" if hx in [0, hrect.size.x-1] else "wall_plaster"], tr, false, mod)
+		var door_t: Vector2i = hrect.position + Vector2i(hrect.size.x/2, hrect.size.y-1)
+		draw_texture_rect(tex["door"], _tile_rect(door_t), false, mod)
+		for wx in [1, hrect.size.x-2]:
+			var wt: Vector2i = hrect.position + Vector2i(wx, hrect.size.y-1)
+			draw_texture_rect(tex["window_lit" if night else "window"], _tile_rect(wt), false, Color.WHITE)
 	for t in blocked.keys():
 		if cave_floor.has(t) or (t.x >= 75 and t.x <= 94 and t.y >= 43 and t.y <= 60):
 			var r := _tile_rect(t)
 			if r.intersects(Rect2(Vector2.ZERO,size)):
-				draw_rect(r, Color(0.24,0.23,0.28))
-				draw_circle(r.get_center(), 15, Color(0.32,0.31,0.37))
+				if cave_floor.has(t):
+					draw_texture_rect(tex["stalagmite"], r, false)
+				else:
+					draw_texture_rect(tex["rock_wall"], r, false)
 	for ruin in ruins:
 		var r := Rect2(Vector2(ruin.position)*TILE - cam, Vector2(ruin.size)*TILE)
 		if r.intersects(Rect2(Vector2.ZERO,size)):
 			draw_rect(r, Color(0,0,0,0), false, 1)
 			for t in blocked.keys():
 				if ruin.has_point(t):
-					draw_rect(_tile_rect(t), Color(0.38,0.36,0.34))
-					draw_rect(_tile_rect(t), Color(0.22,0.21,0.20), false, 2)
+					draw_texture_rect(tex["stone_wall"], _tile_rect(t), false)
 			draw_string(font, r.position+Vector2(40,-8), "Ruined House", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.92,0.88,0.74))
 	# Camp tents + cave mouth label
 	var camp_r := _tile_rect(Vector2i(66,32))
-	draw_colored_polygon(PackedVector2Array([camp_r.position+Vector2(0,44), camp_r.position+Vector2(48,0), camp_r.position+Vector2(96,44)]), Color(0.45,0.36,0.24))
+	draw_texture_rect(tex["tent"], Rect2(camp_r.position+Vector2(-12,-8), Vector2(120,90)), false)
+	draw_texture_rect(tex["fire"], Rect2(camp_r.position+Vector2(96,34), Vector2(40,40)), false)
 	draw_string(font, camp_r.position+Vector2(-6,68), "Bandit Camp", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.96,0.85,0.70))
 	var cave_r := _tile_rect(Vector2i(75,51))
 	draw_circle(cave_r.get_center()+Vector2(0,24), 30, Color(0.03,0.03,0.05))
@@ -548,8 +718,7 @@ func _draw() -> void:
 		draw_rect(Rect2(lp-Vector2(6,14), Vector2(lw+12,20)), Color(0.08,0.07,0.05,0.85))
 		draw_string(font, lp, lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.96,0.90,0.72))
 	var board_r := _tile_rect(Vector2i(35,25))
-	draw_rect(Rect2(board_r.position+Vector2(6,8), Vector2(36,30)), Color(0.36,0.25,0.14))
-	draw_rect(Rect2(board_r.position+Vector2(10,12), Vector2(28,20)), Color(0.88,0.82,0.66))
+	draw_texture_rect(tex["board"], Rect2(board_r.position+Vector2(0,-4), Vector2(48,48)), false)
 	draw_string(font, board_r.position+Vector2(-34,54), "Contracts", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.96,0.90,0.72))
 	var hpoi := _poi_at(hover_tile)
 	if menu == "" and not hpoi.is_empty():
@@ -562,18 +731,20 @@ func _draw() -> void:
 	for t in trees.keys():
 		var c := _tile_rect(t).get_center()
 		if c.x < -60 or c.y < -60 or c.x > size.x+60 or c.y > size.y+60: continue
-		var s: float = 0.8 + float(trees[t])*0.5
-		draw_rect(Rect2(c+Vector2(-4,8), Vector2(8,16)), Color(0.30,0.20,0.12))
-		var leaf := Color(0.10,0.28,0.12) if not night else Color(0.10,0.12,0.20)
-		draw_circle(c+Vector2(0,-8), 24*s, leaf)
-		draw_circle(c+Vector2(-14,2), 17*s, leaf.lightened(0.08))
-		draw_circle(c+Vector2(14,2), 17*s, leaf.darkened(0.08))
+		var s: float = 0.85 + float(trees[t])*0.45
+		var tmod := Color(0.60,0.52,0.80) if night else Color.WHITE
+		draw_texture_rect(tex["tree"], Rect2(c+Vector2(-32*s,-52*s), Vector2(64*s,80*s)), false, tmod)
+	# Fire tiles + illusion
+	for ft in fire_tiles.keys():
+		draw_texture_rect(tex["fire"], _tile_rect(ft).grow(-4), false)
+	if illusion_turns > 0 and illusion_tile.x >= 0:
+		draw_texture_rect(tex["player"], Rect2(_tile_rect(illusion_tile).position+Vector2(4,-26), Vector2(40,56)), false, Color(0.7,0.85,1.0,0.55))
+		draw_string(font, _tile_rect(illusion_tile).position+Vector2(-6,-32), "Illusion", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80,0.90,1.0))
 	# Corpses + blood
 	for c in corpses:
 		var cc := _tile_rect(c["tile"]).get_center()
-		draw_circle(cc+Vector2(0,10), 16, Color(0.45,0.08,0.08,0.8))
-		draw_rect(Rect2(cc+Vector2(-16,2), Vector2(32,10)), Color(0.35,0.30,0.28))
-		draw_string(font, cc+Vector2(-18,-14), "loot", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1.0,0.88,0.55))
+		draw_texture_rect(tex["corpse"], Rect2(cc+Vector2(-24,-6), Vector2(48,32)), false)
+		draw_string(font, cc+Vector2(-18,-14), "LOOT", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0,0.88,0.55))
 	# Dotted path
 	var preview: Array = []
 	var ht := demo_hover if demo_hover.x >= 0 else hover_tile
@@ -586,18 +757,24 @@ func _draw() -> void:
 	if menu == "" and marker.x >= 0 and not blocked.has(marker):
 		draw_rect(_tile_rect(marker).grow(-4), Color(1,1,1,0.9), false, 2.5)
 	for n in npcs:
-		_draw_figure(_tile_rect(n["tile"]).get_center(), Color(0.65,0.55,0.40), str(n["name"]))
+		_draw_sprite_fig(_tile_rect(n["tile"]).get_center(), tex.get("npc_"+str(n["id"])), str(n["name"]))
 	for e in enemies:
 		var et: Vector2i = e["tile"]
 		if str(e["name"]) == "Wraith" and not spirit_vision and absi(et.x-player_tile.x)+absi(et.y-player_tile.y) > 2:
 			var cc := _tile_rect(et).get_center()
 			draw_string(font, cc+Vector2(-8,6), "❄", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.75,0.85,1.0))
 			continue
-		_draw_figure(_tile_rect(et).get_center(), e["col"], str(e["name"]))
+		var ekey := "enemy_" + str(e["name"]).to_lower().replace(" ","_")
+		if ekey == "enemy_fog_wolf": ekey = "enemy_wolf"
+		_draw_sprite_fig(_tile_rect(et).get_center(), tex.get(ekey), str(e["name"]))
 		var br := Rect2(_tile_rect(et).position+Vector2(4,-34), Vector2(40,6))
 		draw_rect(br, Color(0.15,0.05,0.05))
 		draw_rect(Rect2(br.position, Vector2(40.0*clampf(float(e["hp"])/float(e["max_hp"]),0,1),6)), Color(0.80,0.16,0.16))
-	_draw_figure(_tile_rect(player_tile).get_center(), Color(0.85,0.80,0.65), "")
+	_draw_sprite_fig(_tile_rect(player_tile).get_center(), tex.get("player"), "")
+	if figurine_ward or transfer_ward:
+		var pc := _tile_rect(player_tile).get_center()
+		draw_arc(pc, 30, 0, TAU, 32, Color(1.0,0.85,0.40,0.9), 3)
+		draw_string(font, pc+Vector2(-24,-52), "WARDED", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.88,0.55))
 	# Jagged vision
 	for x in range(x0, x1+1):
 		for y in range(y0, y1+1):
@@ -611,6 +788,16 @@ func _draw() -> void:
 	_draw_hud(font)
 	if menu != "":
 		_draw_menu(font)
+
+func _draw_sprite_fig(c: Vector2, texture: Texture2D, label: String) -> void:
+	draw_circle(c+Vector2(0,18), 15, Color(0,0,0,0.35))
+	if texture != null:
+		draw_texture_rect(texture, Rect2(c+Vector2(-20,-38), Vector2(40,56)), false)
+	if label != "":
+		var font := ThemeDB.fallback_font
+		var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		draw_rect(Rect2(c+Vector2(-w/2-5,-62), Vector2(w+10,20)), Color(0.04,0.04,0.07,0.78))
+		draw_string(font, c+Vector2(-w/2, -47), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.97,0.94,0.84))
 
 func _draw_figure(c: Vector2, col: Color, label: String) -> void:
 	draw_circle(c+Vector2(0,14), 13, Color(0,0,0,0.35))
@@ -777,9 +964,12 @@ func _draw_menu(font: Font) -> void:
 
 func _portrait(font: Font, r: Rect2, nm: String, col: Color) -> void:
 	draw_rect(r, Color(0.13,0.12,0.16)); draw_rect(r, Color(0.60,0.52,0.34), false, 3)
-	draw_circle(r.get_center()+Vector2(0,-22), 30, Color(0.92,0.76,0.60))
-	draw_rect(Rect2(r.get_center()+Vector2(-34,-58), Vector2(68,22)), Color(0.16,0.14,0.18))
-	draw_rect(Rect2(r.position+Vector2(18,92), Vector2(r.size.x-36,48)), col)
+	var ptex: Texture2D = tex.get("player") if nm == "Raka" else tex.get("npc_"+nm.to_lower())
+	if ptex != null:
+		draw_texture_rect(ptex, Rect2(r.position+Vector2(15,4), Vector2(r.size.x-30, r.size.y-30)), false)
+	else:
+		draw_circle(r.get_center()+Vector2(0,-22), 30, Color(0.92,0.76,0.60))
+		draw_rect(Rect2(r.position+Vector2(18,92), Vector2(r.size.x-36,48)), col)
 	var w := font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
 	draw_string(font, r.position+Vector2((r.size.x-w)/2, r.size.y-6), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.95,0.92,0.82))
 
@@ -789,7 +979,8 @@ func _draw_hud(font: Font) -> void:
 	if not d.is_empty():
 		hp = int(d.get("hp", hp)); maxhp = int(d.get("max_hp", maxhp))
 		sp = int(d.get("sp", sp)); maxsp = int(d.get("max_sp", maxsp))
-	draw_string(font, Vector2(16,28), quest, HORIZONTAL_ALIGNMENT_LEFT, 560, 15, Color(0.92,0.88,0.72))
+	draw_rect(Rect2(8,6,470,52), Color(0.04,0.04,0.07,0.82))
+	draw_multiline_string(font, Vector2(16,28), "QUEST: " + quest, HORIZONTAL_ALIGNMENT_LEFT, 454, 17, -1, Color(0.97,0.93,0.78)) # Color(0.97,0.93,0.78))
 	for i in range(4):
 		var r := Rect2(size.x/2 - 90 + i*48, 10, 38, 38)
 		draw_rect(r, Color(0.08,0.08,0.12,0.9)); draw_rect(r, Color(0.55,0.48,0.32), false, 2)
@@ -802,28 +993,52 @@ func _draw_hud(font: Font) -> void:
 	if banner_t > 0:
 		var w := font.get_string_size(place_banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x
 		draw_string(font, Vector2((size.x-w)/2, 130), place_banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 54, Color(0.96,0.93,0.84, minf(1.0,banner_t)))
-	var ly := size.y - 150
+	var ly := size.y - 210
+	draw_rect(Rect2(8, ly-22, 330, 118), Color(0.04,0.04,0.07,0.78))
 	for line in log_lines:
-		draw_string(font, Vector2(16,ly), str(line), HORIZONTAL_ALIGNMENT_LEFT, 150, 14, Color(0.88,0.86,0.80))
-		ly += 19
-	draw_string(font, Vector2(16,size.y-24), "Day %d" % day, HORIZONTAL_ALIGNMENT_LEFT, -1, 40, Color(0.96,0.94,0.88))
-	draw_string(font, Vector2(16,size.y-58), "%02d:%02d" % [clock_min/60, clock_min%60], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.85,0.82,0.72))
+		draw_string(font, Vector2(16,ly), str(line), HORIZONTAL_ALIGNMENT_LEFT, 316, 16, Color(0.95,0.93,0.86))
+		ly += 21
+	draw_string(font, Vector2(16,size.y-18), "Day %d" % day, HORIZONTAL_ALIGNMENT_LEFT, -1, 42, Color(0.98,0.96,0.90))
+	draw_string(font, Vector2(16,size.y-58), "%02d:%02d" % [clock_min/60, clock_min%60], HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color(0.92,0.89,0.78))
 	var fw := 760.0; var fx := (size.x-fw)/2; var fy := size.y-118
 	draw_rect(Rect2(fx-14,fy-10,fw+28,122), Color(0.05,0.05,0.08,0.94))
 	draw_rect(Rect2(fx-14,fy-10,fw+28,122), Color(0.45,0.38,0.24), false, 3)
 	draw_rect(Rect2(fx-8,fy-4,fw+16,110), Color(0.65,0.55,0.32), false, 1.5)
 	var bw := (fw-12)/2
-	_bar(font, Rect2(fx,fy,bw,22), hp, maxhp, Color(0.72,0.14,0.14))
-	_bar(font, Rect2(fx+bw+12,fy,bw,22), sp, maxsp, Color(0.16,0.38,0.78))
+	_bar(font, Rect2(fx,fy,bw,22), hp, maxhp, Color(0.72,0.14,0.14), "HP")
+	_bar(font, Rect2(fx+bw+12,fy,bw,22), sp, maxsp, Color(0.16,0.38,0.78), "SPIRITUALITY")
 	var slot := 68.0; var gap := (fw - slot*10)/9
-	var icons := ["👁","◉","🎒","📖","","","","","",""]
 	for i in range(10):
 		var r := Rect2(fx + i*(slot+gap), fy+32, slot, 62)
-		draw_rect(r, Color(0.10,0.10,0.14)); draw_rect(r, Color(0.50,0.43,0.28), false, 2)
-		if icons[i] != "":
-			draw_string(font, r.position+Vector2(20,40), icons[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0.95,0.90,0.75))
-		draw_string(font, r.position+Vector2(6,58), str((i+1)%10), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.85,0.80,0.65))
-	var ulabels := ["🎒 Inv","📖 Jrnl","Title","Band.","Sedat.","Castle"]
+		var sk: Dictionary = SKILLS[i]
+		var cd := int(cooldowns.get(str(sk["id"]), 0))
+		var afford := int(d.get("sp", 10)) >= int(sk["sp"])
+		draw_rect(r, Color(0.16,0.13,0.10) if targeting == i else Color(0.10,0.10,0.14))
+		draw_rect(r, Color(1.0,0.85,0.35) if targeting == i else Color(0.55,0.47,0.30), false, 3 if targeting == i else 2)
+		var itex: Texture2D = tex.get("icon_"+str(sk["id"]))
+		if itex != null:
+			draw_texture_rect(itex, Rect2(r.position+Vector2(18,1), Vector2(32,32)), false,
+				Color(0.45,0.45,0.45) if (cd > 0 or not afford) else Color.WHITE)
+		var nm := str(sk["short"])
+		var nw := font.get_string_size(nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		draw_string(font, r.position+Vector2((slot-nw)/2, 45), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.97,0.94,0.84))
+		draw_string(font, r.position+Vector2(4,60), str((i+1)%10), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0,0.90,0.60))
+		var sp_txt := "%d SP" % int(sk["sp"])
+		var spw := font.get_string_size(sp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+		draw_string(font, r.position+Vector2(slot-spw-4, 60), sp_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12,
+			Color(0.55,0.75,1.0) if afford else Color(1.0,0.45,0.40))
+		if cd > 0:
+			draw_rect(r, Color(0,0,0,0.55))
+			var cds := str(cd)
+			var cdw := font.get_string_size(cds, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+			draw_string(font, r.position+Vector2((slot-cdw)/2, 42), cds, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color.WHITE)
+	if targeting >= 0:
+		var tsk: Dictionary = SKILLS[targeting]
+		var hint := "%s — tap a target (range %d). Tap slot again to cancel." % [str(tsk["name"]), int(tsk["range"])]
+		var hw2 := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
+		draw_rect(Rect2(Vector2((size.x-hw2)/2-12, size.y-158), Vector2(hw2+24,32)), Color(0.05,0.05,0.08,0.94))
+		draw_string(font, Vector2((size.x-hw2)/2, size.y-135), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1.0,0.90,0.60))
+	var ulabels := ["BAG","BOOK","TITLE","HEAL","CALM","CASTLE"]
 	var uidx := 0
 	for sx in [fx-86, fx+fw+22]:
 		for i in range(3):
@@ -832,11 +1047,11 @@ func _draw_hud(font: Font) -> void:
 			draw_string(font, r.position+Vector2(5,22), ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.92,0.87,0.70))
 			uidx += 1
 
-func _bar(font: Font, r: Rect2, v: int, mx: int, col: Color) -> void:
+func _bar(font: Font, r: Rect2, v: int, mx: int, col: Color, label: String = "") -> void:
 	draw_rect(r, Color(0.12,0.05,0.05))
 	var f := clampf(float(v)/float(maxi(mx,1)), 0.0, 1.0)
 	draw_rect(Rect2(r.position, Vector2(r.size.x*f, r.size.y)), col)
 	draw_rect(r, Color(0.60,0.52,0.34), false, 2)
-	var s := "%d/%d" % [v,mx]
+	var s := "%s  %d/%d" % [label, v, mx]
 	var w := font.get_string_size(s, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
 	draw_string(font, r.position+Vector2((r.size.x-w)/2,17), s, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color.WHITE)

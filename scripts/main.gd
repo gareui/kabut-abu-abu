@@ -8151,12 +8151,35 @@ func _autotest_world_hub() -> void:
 			world_view.menu = "loot"
 			world_view._menu_action("loot_take")
 			if world_view.menu != "": fails.append("loot take did not close")
+	# Phase 4: all 10 skill slots filled + usable
+	if world_view.SKILLS.size() != 10: fails.append("skill slots != 10")
+	save_state.data["sp"] = 20; save_state.data["max_sp"] = 20
+	world_view.player_tile = Vector2i(62, 30)
+	var brig2 = world_view._enemy_at(Vector2i(64, 30))
+	if brig2.is_empty():
+		world_view._spawn_enemy("Brigand", Vector2i(64,30), 30, 3, Color.RED, 5, "food")
+		brig2 = world_view._enemy_at(Vector2i(64, 30))
+	world_view._use_skill(1) # Air Bullet targeting
+	if world_view.targeting != 1: fails.append("air bullet not targeting")
+	world_view._skill_target(Vector2i(64, 30))
+	if int(brig2["hp"]) > 22: fails.append("air bullet dmg wrong hp=%d" % int(brig2["hp"]))
+	if int(world_view.cooldowns.get("air_bullet",0)) <= 0: fails.append("air bullet cooldown not set")
+	world_view._use_skill(4) # Illusion targeting
+	world_view._skill_target(Vector2i(62, 28))
+	if world_view.illusion_turns <= 0: fails.append("illusion not created")
+	world_view.player_tile = Vector2i(32, 24)
+	world_view._use_skill(5) # Paper Figurine ward
+	if not world_view.figurine_ward: fails.append("figurine ward not set")
+	world_view._use_skill(8) # Divination
+	world_view._use_skill(7) # Flaming Jump targeting
+	world_view._skill_target(Vector2i(32, 20))
+	if world_view.player_tile != Vector2i(32,20): fails.append("flaming jump failed")
 	world_view.menu = "inventory"
 	world_view.menu = "journal"; world_view.journal_tab = "map"
 	if world_view.journal_tab != "map": fails.append("journal map tab failed")
 	world_view.menu = ""
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - seamless world, no depart gate, shop/dialog overlays, combat+loot, inventory/journal menus.")
+		print("AUTOTEST autotest-world-hub: PASS - seamless world, pixel art, 10 skill slots usable, shop/dialog overlays, combat+loot, inventory/journal menus.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11545,6 +11568,9 @@ func _take_screenshot() -> void:
 			world_view.demo_hover = Vector2i(66, 32)
 			world_view._log("Brigand is spotted.")
 			world_view._log("You hit Brigand for 5 (weapon).")
+			save_state.data["sp"] = 11; save_state.data["max_sp"] = 14
+			world_view.cooldowns["air_bullet"] = 2
+			world_view.targeting = 3
 		elif autotest_mode == "screenshot-world-inventory":
 			world_view.menu = "inventory"
 		elif autotest_mode == "screenshot-world-journal":

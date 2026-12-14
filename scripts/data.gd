@@ -98,9 +98,9 @@ const ITEMS := {
 	"characteristic_seer": {"name": "Seer Beyonder Characteristic", "desc": "Condensed from a fallen Seer Beyonder. Replaces the S9 potion's main ingredients.",
 		"buy": 150, "sell": 50},
 	"characteristic_clown": {"name": "Clown Beyonder Characteristic", "desc": "Condensed from a fallen Clown Beyonder. Main ingredient of the S8 potion.",
-		"buy": 0, "sell": 80},
+		"buy": 220, "sell": 80},
 	"characteristic_magician": {"name": "Magician Beyonder Characteristic", "desc": "Condensed from a fallen Magician Beyonder. Main ingredient of the S7 potion.",
-		"buy": 0, "sell": 120},
+		"buy": 320, "sell": 120},
 	# Ronde B (§3.3, §6.1): Harvest Priest Characteristic — HANYA dari
 	# boss Harvest Priest (Ronde D). Di Ronde B baru ada definisi item +
 	# jalur segelnya (Benih Panen); boss drop-nya BUKAN bagian ronde ini.
@@ -189,6 +189,32 @@ const WEAPONS := {
 }
 
 
+# Phase 18: where each potion ingredient can be found (shown on the
+# Brew screen for missing ingredients). Every ingredient is sold in
+# the Tingen Shop; most also come from quest rewards / dungeon loot.
+const INGREDIENT_SOURCES := {
+	"purified_water": "Shop (4g) · quest reward",
+	"night_vanilla": "Shop (10g) · quest reward · dungeon shrine offering",
+	"gold_mint": "Shop (8g) · quest reward · dungeon storage chest",
+	"poison_hemlock": "Shop (12g) · quest reward",
+	"dragon_blood_grass": "Shop (15g) · quest reward · dungeon secret cache",
+	"lavos_blood": "Shop (40g) · quest reward · Lavos Squid drop",
+	"star_crystal": "Shop (35g) · quest reward · Guardian hoard",
+	"characteristic_seer": "Shop (150g) · quest reward · Rogue Seer drop",
+	"tornapple_juice": "Shop (10g) · quest reward",
+	"sunflower_powder": "Shop (12g) · quest reward",
+	"golden_cloak_powder": "Shop (12g)",
+	"hornacis_crystal": "Shop (45g)",
+	"human_rose": "Shop (40g)",
+	"characteristic_clown": "Shop (220g) · wounded Clown hunt",
+	"mist_treant_juice": "Shop (15g) · quest reward",
+	"droplet_gem_powder": "Shop (14g)",
+	"fantasy_grass_oil": "Shop (14g) · quest reward",
+	"mist_treant_root": "Shop (60g)",
+	"panther_bone_fluid": "Shop (60g)",
+	"characteristic_magician": "Shop (320g) · dying Magician hunt",
+}
+
 # --- Resep potion ----------------------------------------------------------
 # ingredients: {item_id: jumlah}. 1 unit = 1 takaran resep di game
 # (jumlah kanon sebenarnya ditulis di deskripsi tiap bahan / di bawah).
@@ -272,7 +298,7 @@ const CONTRACTS := {
 		"name": "Clear the Ruins",
 		"desc": "Nighthawks: the ruins beneath Backlund are full of Brigands and a Wraith. Clear them all.",
 		"reward_gold": 40,
-		"reward_items": {"lavos_blood": 1, "star_crystal": 1},
+		"reward_items": {"lavos_blood": 1, "star_crystal": 1, "dragon_blood_grass": 1, "purified_water": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["brigand", "brigand", "wraith"],
 	},
@@ -288,7 +314,7 @@ const CONTRACTS := {
 		"name": "Deliver Goods to the Next Village",
 		"desc": "Machinery Hivemind: deliver a crate of equipment to the next village. The road is unsafe — Brigands lurk, and a Lavos Squid guards the way home.",
 		"reward_gold": 30,
-		"reward_items": {"paper": 2, "torch": 1},
+		"reward_items": {"paper": 2, "torch": 1, "night_vanilla": 1, "gold_mint": 1},
 		"dungeon": "jalan_desa",
 		"enemies": ["brigand", "brigand", "lavos_squid"],
 	},
@@ -313,7 +339,7 @@ const CONTRACTS := {
 		"name": "Rat Infestation",
 		"desc": "Nighthawks: rats have infested the ruins, and a Stone Guardian stirs among them. Clear them out.",
 		"reward_gold": 35,
-		"reward_items": {"food": 2},
+		"reward_items": {"food": 2, "poison_hemlock": 1},
 		"dungeon": "reruntuhan",
 		"enemies": ["rat", "rat", "stone_guardian"],
 	},
@@ -344,7 +370,7 @@ const CONTRACTS := {
 		"name": "Hunt the Lavos Squid",
 		"desc": "Nighthawks: a Lavos Squid haunts the flooded sewers. Its blood is the main ingredient of the Seer potion — bring it back.",
 		"reward_gold": 25,
-		"reward_items": {"lavos_blood": 1},
+		"reward_items": {"lavos_blood": 1, "gold_mint": 1, "purified_water": 1},
 		"dungeon": "selokan",
 		"enemies": ["lavos_squid", "rat"],
 	},

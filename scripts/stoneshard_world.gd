@@ -180,7 +180,14 @@ const JOB_TREES := [
 		{"id":"survival_3","name":"Second Wind","desc":"Resting/eating restores more; +10 morale."}]},
 ]
 
-const SHOP_ITEMS := ["food","bandage","splint","healing_herb","sedative","paper","torch","bullet","arrow","purified_water","night_vanilla"]
+# Phase 18 (Klein): every potion ingredient must be buyable here —
+# previously only purified_water/night_vanilla were listed, so the
+# other Seer supplements existed in data but nowhere in the world.
+const SHOP_ITEMS := ["food","bandage","splint","healing_herb","sedative","paper","torch","bullet","arrow",
+	"purified_water","night_vanilla","gold_mint","poison_hemlock","dragon_blood_grass",
+	"lavos_blood","star_crystal","characteristic_seer",
+	"tornapple_juice","sunflower_powder","golden_cloak_powder","hornacis_crystal","human_rose","characteristic_clown",
+	"mist_treant_juice","droplet_gem_powder","fantasy_grass_oil","mist_treant_root","panther_bone_fluid","characteristic_magician"]
 const WHISPERS := ["...Raka... do not answer...", "The fog is counting your steps.", "A voice recites a Sequence that does not exist.", "Someone behind you is breathing in your rhythm.", "The moon has too many eyes tonight.", "Do not look at the door that was not there."]
 const NPC_LINES := {
 	"mara": ["The fog took another one last night, Raka. Their characteristic was gone — harvested, like the others.",
@@ -974,7 +981,7 @@ func _enter_dungeon(entrance: String) -> void:
 	player_tile = Vector2i(4, 15) if entrance == "cave" else Vector2i(14, 25)
 	path = []; dest_tile = Vector2i(-1, -1); pending_action = ""; menu = ""; targeting = -1
 	place_banner = "Fog Cave — Dungeon"; banner_t = 3.0
-	_log("You descend into the dungeon. Tap doors to open them; the stairs/ladder lead back out.")
+	_log("You descend into the dungeon. Open archways join the rooms; a cracked wall may hide a cache. Stairs/ladder lead back out.")
 	_center_cam()
 	queue_redraw()
 
@@ -1004,7 +1011,7 @@ func _open_door(t: Vector2i) -> void:
 			blocked.erase(dt)
 	place_banner = "Secret Cache" if kind == "secret" else ""
 	banner_t = 2.0 if kind == "secret" else banner_t
-	_log("A cracked wall swings open — a secret cache!" if kind == "secret" else "You push the heavy door open.")
+	_log("A cracked wall swings open — a secret cache!")
 	_persist_dungeon()
 	queue_redraw()
 
@@ -1041,16 +1048,11 @@ func _build_dungeon() -> void:
 		for y in range(DH):
 			if not cave_floor.has(Vector2i(x, y)):
 				blocked[Vector2i(x, y)] = true
-	# Doors (two tiles wide, closed until tapped): [tiles, kind]
-	for spec in [[[Vector2i(11,14), Vector2i(11,15)], "door"],
-			[[Vector2i(15,8), Vector2i(16,8)], "door"],
-			[[Vector2i(15,22), Vector2i(16,22)], "door"],
-			[[Vector2i(23,14), Vector2i(23,15)], "door"],
-			[[Vector2i(26,11), Vector2i(27,11)], "door"],
-			[[Vector2i(33,6), Vector2i(33,7)], "secret"],
-			[[Vector2i(26,21), Vector2i(27,21)], "door"],
-			[[Vector2i(32,20), Vector2i(32,21)], "door"],
-			[[Vector2i(23,24), Vector2i(23,25)], "door"]]:
+	# Phase 18 (Klein): NO interior dungeon doors — they could not be
+	# opened reliably and doors in a cave dungeon felt wrong. Room
+	# passages are open archways (drawn, never blocked). Only the
+	# secret cracked wall remains a discoverable blocker.
+	for spec in [[[Vector2i(33,6), Vector2i(33,7)], "secret"]]:
 		for dt in spec[0]:
 			dungeon_doors[dt] = {"open": false, "kind": str(spec[1])}
 			blocked[dt] = true
@@ -1091,10 +1093,10 @@ func _build_dungeon() -> void:
 		_spawn_enemy("Lavos Squid", Vector2i(27,25), 16+bonus, 4, Color(0.30,0.45,0.55), 18, "lavos_blood")
 		_spawn_enemy("Stone Guardian", Vector2i(38,21), 26+bonus, 5, Color(0.42,0.42,0.40), 40, "gargoyle_eyes")
 		_spawn_enemy("Harvest Priest", Vector2i(35,24), 30+bonus, 5, Color(0.45,0.30,0.15), 60, "characteristic_harvest_priest")
-		corpses.append({"tile": Vector2i(18,27), "name": "Storage Chest", "gold": 25, "item": "bandage"})
-		corpses.append({"tile": Vector2i(39,4), "name": "Secret Cache", "gold": 80, "item": "sedative"})
-		corpses.append({"tile": Vector2i(40,25), "name": "Guardian Hoard", "gold": 60, "item": "gargoyle_eyes"})
-		corpses.append({"tile": Vector2i(13,3), "name": "Shrine Offering", "gold": 10, "item": "healing_herb"})
+		corpses.append({"tile": Vector2i(18,27), "name": "Storage Chest", "gold": 25, "item": "gold_mint"})
+		corpses.append({"tile": Vector2i(39,4), "name": "Secret Cache", "gold": 80, "item": "dragon_blood_grass"})
+		corpses.append({"tile": Vector2i(40,25), "name": "Guardian Hoard", "gold": 60, "item": "star_crystal"})
+		corpses.append({"tile": Vector2i(13,3), "name": "Shrine Offering", "gold": 10, "item": "night_vanilla"})
 		dungeon_shrine_used = false
 		_persist_dungeon()
 	else:
@@ -2236,7 +2238,7 @@ func _tap(pos: Vector2) -> void:
 			if not dbest.is_empty():
 				path = dbest; dest_tile = dbest[-1]; step_timer = 0.0
 				pending_action = "door_%d,%d" % [t.x, t.y]
-				_log("Walking to the %s." % ("cracked wall" if str((dungeon_doors[t] as Dictionary)["kind"]) == "secret" else "door"))
+				_log("Walking to the cracked wall.")
 		return
 	var poi := _poi_at(t)
 	if not poi.is_empty():
@@ -2446,6 +2448,15 @@ func _draw() -> void:
 				pass # prop on floor, drawn below
 			else:
 				draw_texture_rect(tex["rock_wall"], r, false)
+		# Open archways where phase-17 doors stood: stone frame only,
+		# never blocks movement or pathfinding.
+		for at in [Vector2i(11,14),Vector2i(11,15),Vector2i(15,8),Vector2i(16,8),Vector2i(15,22),Vector2i(16,22),Vector2i(23,14),Vector2i(23,15),Vector2i(26,11),Vector2i(27,11),Vector2i(26,21),Vector2i(27,21),Vector2i(32,20),Vector2i(32,21),Vector2i(23,24),Vector2i(23,25)]:
+			var ar := _tile_rect(at)
+			if not ar.intersects(Rect2(Vector2.ZERO,size)): continue
+			draw_rect(Rect2(ar.position, Vector2(ar.size.x,5)), Color(0.36,0.34,0.38))
+			draw_rect(Rect2(ar.position+Vector2(0,ar.size.y-4), Vector2(ar.size.x,4)), Color(0.30,0.28,0.32,0.8))
+			draw_rect(Rect2(ar.position, Vector2(4,ar.size.y)), Color(0.36,0.34,0.38,0.85))
+			draw_rect(Rect2(ar.position+Vector2(ar.size.x-4,0), Vector2(4,ar.size.y)), Color(0.36,0.34,0.38,0.85))
 		for tt in dungeon_traps.keys():
 			var tr := _tile_rect(tt)
 			if not tr.intersects(Rect2(Vector2.ZERO,size)): continue
@@ -3343,7 +3354,7 @@ func _hint_text() -> String:
 	# step in big text, no external instructions needed.
 	var d := _data()
 	if combat: return "Tap an enemy to attack - tap a tile to step. HEAL button (right) uses a bandage."
-	if in_dungeon: return "Dungeon: tap a door to open it. Beware spike traps (!) and the Guardian. Stairs/ladder = exit."
+	if in_dungeon: return "Dungeon: rooms join through open archways. Beware spike traps (!) and the Guardian. Cracked wall = secret. Stairs/ladder = exit."
 	if not _bleeding_parts().is_empty(): return "You are BLEEDING - tap HEAL (bandage) now, or rest at the Inn."
 	if int(d.get("hp", 20)) <= maxi(4, int(d.get("max_hp", 20)) / 4): return "HP low! HEAL with a bandage, eat, or sleep at the Inn (tap the Inn house)."
 	if str(d.get("weapon", "")) == "": return "Start: tap BAG (bottom-left), tap a weapon to equip it. Then take a contract."

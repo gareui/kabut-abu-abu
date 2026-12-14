@@ -760,7 +760,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17", "screenshot-phase18"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -867,7 +867,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17", "screenshot-phase18"]:
 			autotest_mode = clean
 
 
@@ -8557,15 +8557,14 @@ func _autotest_world_hub() -> void:
 	if world_view.player_tile != Vector2i(4,15): fails.append("phase17 dungeon spawn not in entrance hall")
 	if world_view.dungeon_rooms.size() < 8: fails.append("phase17 dungeon rooms missing")
 	if world_view._quest_target_tile() != Vector2i(38,21): fails.append("phase17 quest marker inside not at Guardian: %s" % str(world_view._quest_target_tile()))
-	# Closed door blocks the way east; opening it (tap) unblocks.
-	if not world_view._bfs(Vector2i(4,15), Vector2i(16,15)).is_empty(): fails.append("phase17 closed door does not block")
-	world_view.player_tile = Vector2i(10,14)
-	world_view._open_door(Vector2i(11,14))
-	if world_view._bfs(Vector2i(4,15), Vector2i(16,15)).is_empty(): fails.append("phase17 opened door still blocks")
-	# Rooms reachable once doors open: shrine, storage, barracks,
-	# secret cache, flooded room, boss chamber.
-	for dt17 in [Vector2i(15,8), Vector2i(15,22), Vector2i(23,14), Vector2i(26,11), Vector2i(33,6), Vector2i(26,21), Vector2i(32,20), Vector2i(23,24)]:
-		world_view._open_door(dt17)
+	# Phase 18: NO interior doors — archways open, path east free
+	# without opening anything. Only secret cracked wall blocks.
+	if world_view._bfs(Vector2i(4,15), Vector2i(16,15)).is_empty(): fails.append("phase18 archway passage blocked")
+	for dt18 in world_view.dungeon_doors.keys():
+		if str((world_view.dungeon_doors[dt18] as Dictionary)["kind"]) != "secret":
+			fails.append("phase18 interior door still exists at %s" % str(dt18))
+	if not world_view._bfs(Vector2i(4,15), Vector2i(37,5)).is_empty(): fails.append("phase18 secret cache reachable before cracked wall")
+	world_view._open_door(Vector2i(33,6))
 	for goal17 in [Vector2i(16,5), Vector2i(16,25), Vector2i(28,7), Vector2i(37,5), Vector2i(27,24), Vector2i(37,21), Vector2i(5,15)]:
 		if world_view._bfs(Vector2i(4,15), goal17).is_empty(): fails.append("phase17 dungeon room unreachable %s" % str(goal17))
 	if world_view._enemy_at(Vector2i(38,21)).is_empty(): fails.append("phase17 Stone Guardian boss missing")
@@ -8602,7 +8601,7 @@ func _autotest_world_hub() -> void:
 	world_view._arrive("cellar")
 	if not world_view.in_dungeon or world_view.player_tile != Vector2i(14,25): fails.append("phase17 cellar entrance failed")
 	if not world_view._enemy_at(Vector2i(17,24)).is_empty(): fails.append("phase17 dungeon state not persisted (brigand back)")
-	if not bool((world_view.dungeon_doors[Vector2i(11,14)] as Dictionary)["open"]): fails.append("phase17 opened door not persisted")
+	if not bool((world_view.dungeon_doors[Vector2i(33,6)] as Dictionary)["open"]): fails.append("phase18 opened secret wall not persisted")
 	if not bool(world_view.dungeon_traps[Vector2i(22,14)]): fails.append("phase17 sprung trap not persisted")
 	world_view._arrive("dungeon_exit_cellar")
 	if world_view.player_tile != Vector2i(82,11): fails.append("phase17 cellar exit not at hatch")
@@ -8788,6 +8787,32 @@ func _autotest_world_hub() -> void:
 		var poi15: Dictionary = world_view._poi_at(n15["tile"])
 		if poi15.is_empty() or str(poi15["id"]) != str(n15["id"]): fails.append("phase15 NPC POI desync " + str(n15["id"]))
 	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""
+	# Phase 18 (Klein): no dungeon doors; every potion ingredient
+	# obtainable — shop sells all, quest rewards + dungeon loot add
+	# more; fresh human buys Seer set, brews, drinks, becomes Seer.
+	for rid18 in GameData.RECIPES.keys():
+		var r18: Dictionary = GameData.RECIPES[rid18]
+		for group18 in ["mains", "supplements", "alt_main"]:
+			for iid18 in (r18[group18] as Dictionary).keys():
+				if not world_view.SHOP_ITEMS.has(str(iid18)):
+					fails.append("phase18 ingredient not in shop: " + str(iid18))
+				if int((GameData.ITEMS[iid18] as Dictionary).get("buy", 0)) <= 0:
+					fails.append("phase18 ingredient has no shop price: " + str(iid18))
+				if not GameData.INGREDIENT_SOURCES.has(str(iid18)):
+					fails.append("phase18 ingredient source hint missing: " + str(iid18))
+	save_state.new_game_human("revolver")
+	save_state.data["gold"] = 200  # start 50 + a few contract rewards
+	world_view.menu = "shop"; world_view.shop_tab = "buy"
+	for buy18 in ["purified_water","night_vanilla","gold_mint","poison_hemlock","dragon_blood_grass","lavos_blood","star_crystal"]:
+		world_view._menu_action("buy_" + buy18)
+		if save_state.get_item_count(buy18) < 1: fails.append("phase18 shop buy failed: " + buy18)
+	world_view.menu = ""
+	show_screen("brew")
+	_brew_recipe("potion_s9")
+	if save_state.get_item_count("potion_s9") != 1: fails.append("phase18 brew from shop ingredients failed msg=%s" % brew_msg.text)
+	_on_drink_button_pressed()
+	if int(save_state.data.get("sequence", 10)) != 9: fails.append("phase18 drink shop-brewed potion did not become Seer")
+	if popup_panel != null: popup_panel.visible = false
 	# Phase 16 (Klein playtest): brew exit, brew with characteristic,
 	# quest take at board + NPC, no Seq 9 skills before Beyonder.
 	save_state.new_game_human("revolver")
@@ -8837,7 +8862,7 @@ func _autotest_world_hub() -> void:
 		world_view._menu_action("close")
 		if world_view.menu != "": fails.append("phase16 world menu not closing " + m16)
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase16 brew exit/characteristic brew/board+NPC quest/no pre-Beyonder skills; phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase17 dungeon own interior space (entrances in open world, rooms/doors/traps/chests/shrine/secret/boss, persisted state, quest marker entrance->objective, exit same spot); phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase16 brew exit/characteristic brew/board+NPC quest/no pre-Beyonder skills; phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase18 no dungeon doors (open archways, secret wall only) + all potion ingredients in shop/quest rewards/dungeon loot with brew source hints, fresh human buys+brews+drinks; phase17 dungeon own interior space (entrances in open world, rooms/traps/chests/shrine/secret/boss, persisted state, quest marker entrance->objective, exit same spot); phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11144,6 +11169,28 @@ func _refresh_brew() -> void:
 				var mark := "✓" if have >= need else "✗"
 				lines.append("%s %s %d/%d" % [mark, str(GameData.ITEMS[iid]["name"]), have, need])
 			box.add_child(_make_label("\n".join(lines), 15))
+		if not complete:
+			# Phase 18: tell the player WHERE missing ingredients are.
+			var find_parts: Array[String] = []
+			var all_ings: Dictionary = {}
+			if r.has("alt_main"):
+				for k18 in (r["supplements"] as Dictionary).keys(): all_ings[k18] = int(r["supplements"][k18])
+				# mains only if neither path ready
+				var a_ok18 := true; var b_ok18 := true
+				for k18 in (r["mains"] as Dictionary).keys():
+					if _ingredient_count(str(k18)) < int(r["mains"][k18]): a_ok18 = false
+				for k18 in (r["alt_main"] as Dictionary).keys():
+					if _ingredient_count(str(k18)) < int(r["alt_main"][k18]): b_ok18 = false
+				if not a_ok18 and not b_ok18:
+					for k18 in (r["mains"] as Dictionary).keys(): all_ings[k18] = int(r["mains"][k18])
+					for k18 in (r["alt_main"] as Dictionary).keys(): all_ings[k18] = int(r["alt_main"][k18])
+			else:
+				all_ings = ings
+			for iid18 in all_ings.keys():
+				if _ingredient_count(str(iid18)) < int(all_ings[iid18]):
+					find_parts.append("%s → %s" % [str(GameData.ITEMS[iid18]["name"]), str(GameData.INGREDIENT_SOURCES.get(str(iid18), "Shop in Tingen"))])
+			if not find_parts.is_empty():
+				box.add_child(_make_label("Where to find missing: " + " · ".join(find_parts), 14, UITheme.GOLD))
 		var brew_b := _make_big_button("BREW ✓ — ingredients ready" if complete else "BREW — tap to see what's missing")
 		brew_b.disabled = false  # phase 16: never a dead button; tap explains
 		brew_b.pressed.connect(_brew_recipe.bind(rid))
@@ -11182,7 +11229,7 @@ func _brew_recipe(recipe_id: String) -> void:
 			for iid in supps.keys():
 				if _ingredient_count(iid) < int(supps[iid]):
 					missing_s.append(str(GameData.ITEMS[iid]["name"]))
-			brew_msg.text = "Missing supplements (needed in BOTH paths): " + ", ".join(missing_s) + "."
+			brew_msg.text = "Missing supplements (needed in BOTH paths): " + ", ".join(missing_s) + ". All are sold in the Tingen Shop (scroll down); some also come from quest rewards and dungeon loot."
 			return
 		if not path_a_ok and not path_b_ok:
 			var missing_a: Array[String] = []
@@ -12110,6 +12157,33 @@ func _print_village_rects(tag: String) -> void:
 
 
 func _take_screenshot() -> void:
+	if autotest_mode == "screenshot-phase18":
+		save_state.new_game_human("revolver")
+		save_state.data.erase("dungeon_fog_cave")
+		save_state.data["gold"] = 200
+		show_screen("village")
+		world_view.size = Vector2(1280, 720)
+		world_view.player_tile = Vector2i(74, 51)
+		world_view._arrive("cave")
+		world_view.player_tile = Vector2i(16, 15)
+		world_view._center_cam(); world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase18-dungeon.png")
+		world_view._arrive("dungeon_exit_cave")
+		world_view.menu = "shop"; world_view.shop_tab = "buy"
+		world_view.menu_scroll["shop"] = 620.0
+		world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase18-shop.png")
+		for buy18 in ["purified_water","night_vanilla","gold_mint","poison_hemlock","dragon_blood_grass","lavos_blood","star_crystal"]:
+			world_view._menu_action("buy_" + buy18)
+		world_view.menu = ""
+		show_screen("brew")
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase18-brew.png")
+		print("SCREENSHOT saved: phase18 x3")
+		get_tree().quit(0)
+		return
 	if autotest_mode == "screenshot-phase17":
 		# Phase 17 evidence: dungeon entrance in open world, interior
 		# rooms, Guardian boss chamber with loot.
@@ -12322,7 +12396,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16", "screenshot-phase17", "screenshot-phase18"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("sedative", 1)

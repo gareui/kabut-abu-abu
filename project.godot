@@ -31,3 +31,4 @@ environment/defaults/default_clear_color=Color(0.078, 0.071, 0.102, 1)
 [input_devices]
 
 pointing/emulate_touch_from_mouse=true
+pointing/emulate_mouse_from_touch=false

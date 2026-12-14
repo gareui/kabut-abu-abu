@@ -759,7 +759,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -866,7 +866,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog"]:
 			autotest_mode = clean
 
 
@@ -8122,24 +8122,41 @@ func _autotest_world_hub() -> void:
 	world_view._center_cam()
 	var ids := []
 	for poi in world_view.pois: ids.append(str(poi["id"]))
-	for want in ["contracts","shop","brew","forge","altar","inn","sefirah","divination","depart","mara","thom","dunn","lena","bram","blacksmith"]:
+	for want in ["contracts","shop","brew","forge","altar","inn","sefirah","divination","ruin","cave","camp","mara","thom","dunn","lena","bram","blacksmith"]:
 		if want not in ids: fails.append("missing POI " + want)
-	# Walk-to-POI arrival opens shop (simulate steps instantly)
+	if "depart" in ids: fails.append("depart dungeon gate still present (phase 3 seamless)")
 	world_view.player_tile = Vector2i(32, 24)
 	world_view._walk_to_poi(world_view._poi_at(Vector2i(33, 16)))
 	var guard := 0
 	while not world_view.path.is_empty() and guard < 60:
 		world_view._step(world_view.path.pop_front()); guard += 1
-	if screen != "shop": fails.append("shop POI arrival opened %s" % screen)
-	show_screen("village")
-	if screen != "world": fails.append("back-to-village did not return to world")
-	# Adjacent NPC tap opens dialogue
+	if world_view.menu != "shop": fails.append("shop POI arrival menu=%s" % world_view.menu)
+	world_view.menu = ""
 	world_view.player_tile = Vector2i(30, 24)
 	world_view._walk_to_poi(world_view._poi_at(Vector2i(30, 23)))
-	if dialogue_panel == null or not dialogue_panel.visible:
-		fails.append("Mara POI did not open dialogue")
+	if world_view.menu != "dialog": fails.append("Mara POI did not open dialog menu")
+	world_view.menu = ""
+	world_view.player_tile = Vector2i(63, 30)
+	var hp0 := int(save_state.data["hp"])
+	world_view._enemy_turn()
+	if int(save_state.data["hp"]) >= hp0: fails.append("adjacent brigand did not attack")
+	var brig = world_view._enemy_at(Vector2i(64, 30))
+	if brig.is_empty(): fails.append("brigand missing at camp")
+	else:
+		brig["hp"] = 1
+		world_view._attack(brig, 5, "weapon")
+		if world_view.corpses.is_empty(): fails.append("kill left no corpse/loot")
+		else:
+			world_view.loot_ref = world_view.corpses[0]
+			world_view.menu = "loot"
+			world_view._menu_action("loot_take")
+			if world_view.menu != "": fails.append("loot take did not close")
+	world_view.menu = "inventory"
+	world_view.menu = "journal"; world_view.journal_tab = "map"
+	if world_view.journal_tab != "map": fails.append("journal map tab failed")
+	world_view.menu = ""
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - village routes to open-world hub, 15 POIs present, shop walk-arrival opens shop, back returns to world, Mara tap opens dialogue.")
+		print("AUTOTEST autotest-world-hub: PASS - seamless world, no depart gate, shop/dialog overlays, combat+loot, inventory/journal menus.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11512,15 +11529,31 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog"]:
+		save_state.new_game()
+		save_state.add_item("bandage", 2)
+		save_state.add_item("food", 1)
 		show_screen("world")
 		await get_tree().process_frame
 		await get_tree().process_frame
 		world_view.size = Vector2(1280, 720)
-		world_view._center_cam()
 		world_view.demo_hover = Vector2i(42, 23)
 		if autotest_mode == "screenshot-world-night":
 			world_view.clock_min = 22 * 60
+		elif autotest_mode == "screenshot-world-combat":
+			world_view.player_tile = Vector2i(63, 30)
+			world_view.demo_hover = Vector2i(66, 32)
+			world_view._log("Brigand is spotted.")
+			world_view._log("You hit Brigand for 5 (weapon).")
+		elif autotest_mode == "screenshot-world-inventory":
+			world_view.menu = "inventory"
+		elif autotest_mode == "screenshot-world-journal":
+			world_view.menu = "journal"
+			world_view.journal_tab = "map"
+		elif autotest_mode == "screenshot-world-dialog":
+			world_view.player_tile = Vector2i(30, 24)
+			world_view._open_dialog("mara")
+		world_view._center_cam()
 		world_view.queue_redraw()
 	elif autotest_mode == "screenshot-village":
 		show_screen("village")

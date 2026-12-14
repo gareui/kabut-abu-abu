@@ -759,7 +759,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -866,7 +866,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon"]:
 			autotest_mode = clean
 
 
@@ -7226,7 +7226,13 @@ func _show_dialogue(npc_id: String) -> void:
 	_sfx("click")
 	dialogue_npc = npc_id
 	dialogue_lines = GameDialogue.matching_lines(npc_id, save_state.data)
-	dialogue_idx = 0
+	# Phase 14: chat must not repeat — start each conversation at a
+	# remembered rotation point instead of always line 0.
+	var talk_counts: Dictionary = save_state.data.get("dialogue_talk_count", {})
+	var tc := int(talk_counts.get(npc_id, 0))
+	dialogue_idx = tc % maxi(1, dialogue_lines.size())
+	talk_counts[npc_id] = tc + 1
+	save_state.data["dialogue_talk_count"] = talk_counts
 	var npc: Dictionary = GameDialogue.DIALOGUE[npc_id]
 	dialogue_name.text = "%s — %s" % [str(npc["name"]), str(npc["role"])]
 	# Fase 4 (§1.2–§1.3): bicara ke NPC menyelesaikan langkah quest.
@@ -8482,8 +8488,59 @@ func _autotest_world_hub() -> void:
 		if str(b["id"]) == "weapon_equip_" + last_wid: last_btn = b["rect"]
 	if last_btn.size.x <= 0.0: fails.append("last weapon not reachable after scroll: " + last_wid)
 	world_view.menu = ""; world_view.path = []
+	# Phase 14: NPC chat rotation, realtime quest + markers, dungeon
+	save_state.data["active_contract"] = ""
+	save_state.data["contract_ready"] = false
+	save_state.data["contract_kills_world"] = 0
+	world_view.last_contract = ""
+	var seen_lines := {}
+	var prev_line := ""
+	for i in range(6):
+		world_view._open_dialog("mara")
+		if world_view.dialog_line == prev_line: fails.append("NPC repeated same line consecutively")
+		prev_line = world_view.dialog_line
+		seen_lines[world_view.dialog_line] = true
+	if seen_lines.size() < 4: fails.append("NPC dialog pool too repetitive: %d unique/6" % seen_lines.size())
+	world_view.menu = ""
+	save_state.data["active_contract"] = "clear_ruins"
+	world_view._check_contract_change()
+	if not world_view._quest_text().contains("0/2"): fails.append("quest accept not realtime: " + world_view._quest_text())
+	if world_view._quest_target_tile().x < 0: fails.append("quest marker target missing")
+	world_view.player_tile = Vector2i(63, 30)
+	var qbrig = world_view._enemy_at(Vector2i(64, 30))
+	if qbrig.is_empty():
+		world_view._spawn_enemy("Brigand", Vector2i(64,30), 30, 3, Color.RED, 5, "food")
+		qbrig = world_view._enemy_at(Vector2i(64, 30))
+	qbrig["hp"] = 1
+	world_view._attack(qbrig, 5, "weapon")
+	if world_view._quest_progress() != 1: fails.append("quest progress not 1/2 after kill")
+	if not world_view._quest_text().contains("1/2"): fails.append("quest tracker not realtime 1/2")
+	var qbrig2 = world_view._enemy_at(Vector2i(69, 35))
+	if qbrig2.is_empty():
+		world_view._spawn_enemy("Brigand", Vector2i(69,35), 30, 3, Color.RED, 5, "food")
+		qbrig2 = world_view._enemy_at(Vector2i(69, 35))
+	world_view.player_tile = Vector2i(68, 35)
+	qbrig2["hp"] = 1
+	world_view._attack(qbrig2, 5, "weapon")
+	if not world_view._quest_ready(): fails.append("quest not ready-to-turn-in at 2/2")
+	if world_view._quest_target_tile() != Vector2i(35,25): fails.append("turn-in marker not at Contract Board")
+	var gold_before := int(save_state.data.get("gold", 0))
+	world_view._arrive("contracts")
+	if str(save_state.data.get("active_contract","")) != "": fails.append("turn-in did not clear contract")
+	if int(save_state.data.get("gold",0)) <= gold_before: fails.append("turn-in reward not paid")
+	# Seamless dungeon: entrance -> interior rooms -> exit same mouth
+	if world_view._bfs(Vector2i(74,51), Vector2i(79,51)).is_empty(): fails.append("dungeon entrance not walkable")
+	if world_view._bfs(Vector2i(79,51), Vector2i(92,46)).is_empty(): fails.append("dungeon inner chamber unreachable")
+	if world_view._bfs(Vector2i(92,46), Vector2i(74,51)).is_empty(): fails.append("dungeon exit unreachable")
+	if not world_view.blocked.has(Vector2i(82,46)): fails.append("dungeon interior wall missing")
+	world_view.player_tile = Vector2i(74,51); world_view.in_dungeon = false
+	world_view._step(Vector2i(76,51))
+	if not world_view.in_dungeon: fails.append("entering dungeon not detected")
+	world_view._step(Vector2i(74,51))
+	if world_view.in_dungeon: fails.append("leaving dungeon not detected")
+	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers, seamless Fog Cave dungeon; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11885,7 +11942,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("sedative", 1)
@@ -11924,6 +11981,9 @@ func _take_screenshot() -> void:
 			save_state.data["weapons_owned"] = ["belati_tua", "kapak_perang", "pisau_perak"]
 			world_view.menu = "inventory"
 		elif autotest_mode == "screenshot-world-journal":
+			save_state.data["active_contract"] = "clear_ruins"
+			save_state.data["contract_kills_world"] = 1
+			world_view.last_contract = "clear_ruins"
 			world_view.menu = "journal"
 			world_view.journal_tab = "map"
 		elif autotest_mode == "screenshot-world-skilltree":
@@ -11940,6 +12000,17 @@ func _take_screenshot() -> void:
 		elif autotest_mode == "screenshot-world-dialog":
 			world_view.player_tile = Vector2i(30, 24)
 			world_view._open_dialog("mara")
+		elif autotest_mode == "screenshot-world-quest":
+			save_state.data["active_contract"] = "clear_ruins"
+			save_state.data["contract_kills_world"] = 1
+			world_view.last_contract = "clear_ruins"
+			world_view.player_tile = Vector2i(32, 24)
+			world_view.menu = ""
+		elif autotest_mode == "screenshot-world-dungeon":
+			world_view.player_tile = Vector2i(79, 51)
+			world_view.in_dungeon = true
+			world_view.place_banner = "Fog Cave — Dungeon"; world_view.banner_t = 3.0
+			world_view._log("You enter the Fog Cave dungeon.")
 		world_view._center_cam()
 		world_view.queue_redraw()
 	elif autotest_mode == "screenshot-village":

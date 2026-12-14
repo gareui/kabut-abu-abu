@@ -1,5 +1,7 @@
 extends Control
-## Stoneshard replica phase 13 — menu lists scroll (touch drag + mouse
+## Stoneshard replica phase 14 — NPC chat varies (context + memory, no
+## repeats), quest progress realtime with world/map markers, seamless
+## Fog Cave dungeon interior. Phase 13 — menu lists scroll (touch drag + mouse
 ## wheel, visible scrollbar, clipped inside panel; Klein's shop list
 ## overflowed with Hunting Bow cut off and could not scroll). Phase 12
 ## icon-only HUD buttons; phase 11 HEAL/CALM pressable; phase 10 — combat markers fixed (drawn after vision), pathway skills directly usable, Sequence status in CHARACTER panel (not top HUD), plain non-button status, painted icons for all pathway+job skills, Swords/Axes/Bows job trees. Phase 9 — sway walk, clean big HUD, touch routing fix, truly empty slots, AP/SP rework (pathway innate from potion; SP = job-skill points). Phase 8 — Stoneshard-model pixel art + UI everywhere (phase 7: smooth camera). — inventory icons/no-overlap, empty customizable slots, SP/AP tabs.
@@ -47,6 +49,9 @@ var pending_action := ""
 var menu := "" # "", inventory, journal, dialog, shop, loot
 var journal_tab := "quests"
 var dialog_npc := {}
+var dialog_line := ""
+var last_contract := "\u0001"
+var in_dungeon := false
 var loot_ref := {}
 var menu_buttons: Array = [] # {rect,id}
 var kills := 0
@@ -151,12 +156,36 @@ const JOB_TREES := [
 
 const SHOP_ITEMS := ["food","bandage","sedative","paper","torch","bullet","arrow","purified_water","night_vanilla"]
 const NPC_LINES := {
-	"mara": "The fog took another one last night, Raka. Their characteristic was gone — harvested, like the others.",
-	"dunn": "Sergeant Dunn. Keep your revolver loaded and your wits sharper. The roads east are not safe anymore.",
-	"thom": "Thom at your service. If the fog whispers your name, walk the other way and tell me first.",
-	"lena": "Brother! You came back. Promise me you will not follow the gray fog alone.",
-	"bram": "Old friend. The camp east of the fields has gone quiet — too quiet, if you ask me.",
-	"blacksmith": "Steel remembers every hand that held it. Yours looks tired. Let me see that weapon.",
+	"mara": ["The fog took another one last night, Raka. Their characteristic was gone — harvested, like the others.",
+		"You look like you slept in your coat again. Sit a moment; the fog can wait one breath.",
+		"The church bells sounded wrong at dawn — half a note flat. Nobody else noticed.",
+		"If you find a name scratched on a door east of here, do not read it aloud.",
+		"People ask me if Tingen is safe. I tell them: safer with you walking its roads."],
+	"dunn": ["Sergeant Dunn. Keep your revolver loaded and your wits sharper. The roads east are not safe anymore.",
+		"Report, Raka. Short version first — then the version you would tell Mara.",
+		"Brigands used to fear the uniform. Now they fear whatever walks in the fog more.",
+		"Check your cartridges before you leave. I will not write 'ran dry' on another report.",
+		"Tingen holds because ordinary people refuse to run. Remember that out there."],
+	"thom": ["Thom at your service. If the fog whispers your name, walk the other way and tell me first.",
+		"I catalogued three new kinds of silence this week. The third one catalogued me back.",
+		"Tea? No? A Seer who refuses tea is either in a hurry or already haunted.",
+		"The old road stones point somewhere, Raka. Not to a place — to a when.",
+		"Bring me anything that glows, hums, or remembers. In that order of worry."],
+	"lena": ["Brother! You came back. Promise me you will not follow the gray fog alone.",
+		"I baked too much again. Take some — heroes in stories never pack lunch, and look at them.",
+		"Your coat is torn. Again. One day I will sew a bell into it so I can hear you coming home.",
+		"When the fog is thin I can see the fields shining. That is my favourite Tingen.",
+		"Tell me one ordinary thing from your day. Ordinary is precious now."],
+	"bram": ["Old friend. The camp east of the fields has gone quiet — too quiet, if you ask me.",
+		"Remember when our biggest problem was the miller's dog? I miss that dog. I miss that problem.",
+		"I sharpened your spare knife. Do not ask where I found a whetstone at midnight.",
+		"If the fog ever takes my voice, listen for my laugh instead. It is louder.",
+		"East fields, west road, same old Tingen. You keep it that way, eh?"],
+	"blacksmith": ["Steel remembers every hand that held it. Yours looks tired. Let me see that weapon.",
+		"A blade tells you how its owner fights. Yours says: careful, then suddenly not.",
+		"Fog rust eats iron from the inside. Oil your gear, Raka, or the fog will season it.",
+		"I forged a horseshoe for luck. The horse refused it. Smart horse.",
+		"Bring me good steel and I will make it honest steel. That is the whole sermon."],
 }
 
 func _ready() -> void:
@@ -368,6 +397,98 @@ func _update_combat() -> void:
 		target_enemy_tile = Vector2i(-1,-1)
 		_log("Combat over.")
 
+
+# --- Phase 14: realtime quest state + markers + NPC memory ---
+func _contract_id() -> String:
+	return str(_data().get("active_contract", ""))
+
+func _contract_name() -> String:
+	var cid := _contract_id()
+	if cid != "" and GameData.CONTRACTS.has(cid):
+		return str((GameData.CONTRACTS[cid] as Dictionary).get("name", cid))
+	return cid
+
+func _quest_ready() -> bool:
+	return _contract_id() != "" and bool(_data().get("contract_ready", false))
+
+func _quest_progress() -> int:
+	return clampi(int(_data().get("contract_kills_world", contract_kills)), 0, 2)
+
+func _quest_objective() -> Dictionary:
+	if _contract_id() == "": return {}
+	if _quest_ready():
+		return {"tile": Vector2i(35,25), "place": "Contract Board"}
+	var cid := _contract_id()
+	if cid.contains("sewer") or cid.contains("rat") or cid.contains("wraith") or cid.contains("magician") or cid.contains("clown"):
+		return {"tile": Vector2i(86,52), "place": "Fog Cave"}
+	if cid.contains("deliver"):
+		return {"tile": Vector2i(66,32), "place": "Bandit Camp road"}
+	if cid.contains("ruin") or cid.contains("house"):
+		return {"tile": Vector2i(81,11), "place": "Ruined House"}
+	return {"tile": Vector2i(66,32), "place": "Bandit Camp"}
+
+func _quest_target_tile() -> Vector2i:
+	var obj := _quest_objective()
+	if obj.is_empty(): return Vector2i(-1,-1)
+	if _quest_ready(): return obj["tile"]
+	var best := Vector2i(-1,-1); var bd := 9999
+	for e in enemies:
+		var dd := absi(e["tile"].x - obj["tile"].x) + absi(e["tile"].y - obj["tile"].y)
+		if dd < bd: bd = dd; best = e["tile"]
+	return best if best.x >= 0 else obj["tile"]
+
+func _quest_text() -> String:
+	if _contract_id() == "": return quest
+	if _quest_ready():
+		return "Contract ready: return to the Contract Board!"
+	var obj := _quest_objective()
+	return "%s — slay foes %d/2 at %s" % [_contract_name(), _quest_progress(), str(obj.get("place",""))]
+
+func _check_contract_change() -> void:
+	var cid := _contract_id()
+	if last_contract == "\u0001":
+		last_contract = cid
+		contract_kills = _quest_progress()
+		return
+	if cid != last_contract:
+		var was := last_contract
+		last_contract = cid
+		if cid != "" and cid != was:
+			var d := _data()
+			if not bool(d.get("contract_ready", false)):
+				d["contract_kills_world"] = 0; contract_kills = 0
+			_log("Quest accepted: %s — follow the gold marker." % _contract_name())
+			place_banner = "Quest Accepted"; banner_t = 2.5
+
+func _npc_line(id: String) -> String:
+	var d := _data()
+	var counts: Dictionary = d.get("npc_talk_count", {})
+	var lasts: Dictionary = d.get("npc_last_line", {})
+	var n := int(counts.get(id, 0))
+	var pool: Array = (NPC_LINES.get(id, ["..."]) as Array).duplicate()
+	# Context first: quest state / time of day get their own lines,
+	# still rotated through memory so they never repeat back-to-back.
+	var ctx: Array = []
+	if _quest_ready():
+		ctx.append("Word travels fast — the board is waiting on you, Raka. Go claim what you earned.")
+	elif _contract_id() != "":
+		ctx.append("Still on %s? %d of 2 done. The gold marker will point you true." % [_contract_name(), _quest_progress()])
+	if not _is_day():
+		ctx.append("Out after dark again? The fog is bolder at night. Walk where the lamps can see you.")
+	if n == 0 and not pool.is_empty():
+		ctx.push_front(str(pool[0]))
+	var candidates: Array = ctx + pool
+	var last := str(lasts.get(id, ""))
+	var pick := ""
+	for i in range(candidates.size()):
+		var cand := str(candidates[(n + i) % candidates.size()])
+		if cand != last:
+			pick = cand; break
+	if pick == "": pick = str(candidates[0])
+	counts[id] = n + 1; lasts[id] = pick
+	d["npc_talk_count"] = counts; d["npc_last_line"] = lasts
+	return pick
+
 func _data() -> Dictionary:
 	if game != null and game.get("save_state") != null:
 		return game.save_state.data
@@ -409,6 +530,17 @@ func _build_map() -> void:
 	blocked.erase(Vector2i(75,51)); blocked.erase(Vector2i(75,52)) # cave mouth
 	for p in [Vector2i(80,48),Vector2i(84,55),Vector2i(88,47),Vector2i(90,56),Vector2i(82,52)]:
 		blocked[p] = true # stalagmites
+	# Phase 14 seamless dungeon: Fog Cave interior rooms/corridors in
+	# the SAME map (deterministic layout, persists every visit) —
+	# entrance hall west, two chambers, door gaps, loot + guardians.
+	for y in range(44, 60):
+		if y not in [50, 51]: blocked[Vector2i(82,y)] = true # wall + door gap
+		if y not in [54, 55]: blocked[Vector2i(88,y)] = true # inner wall + door
+	for x in range(83, 94):
+		if x != 90: blocked[Vector2i(x,50)] = true # chamber divider + gap
+	blocked.erase(Vector2i(82,50)); blocked.erase(Vector2i(82,51))
+	blocked.erase(Vector2i(88,54)); blocked.erase(Vector2i(88,55))
+	blocked.erase(Vector2i(90,50))
 	# Bandit camp clearing east fields
 	for p in [Vector2i(66,32),Vector2i(67,32),Vector2i(66,33)]:
 		blocked[p] = true # tents/crates
@@ -446,6 +578,9 @@ func _build_map() -> void:
 	_spawn_enemy("Rogue Seer", Vector2i(81,10), 18+bonus, 4, Color(0.30,0.22,0.45), 35, "characteristic_seer")
 	_spawn_enemy("Wraith", Vector2i(86,50), 16+bonus, 4, Color(0.55,0.65,0.75), 20, "sedative")
 	_spawn_enemy("Stone Guardian", Vector2i(90,53), 26+bonus, 5, Color(0.42,0.42,0.40), 40, "gargoyle_eyes")
+	_spawn_enemy("Fog Wolf", Vector2i(85,46), 10+bonus, 2, Color(0.35,0.35,0.42), 0, "food")
+	corpses.append({"tile": Vector2i(92,46), "name": "Old Cache", "gold": 35, "item": "sedative"})
+	corpses.append({"tile": Vector2i(79,57), "name": "Lost Pack", "gold": 12, "item": "bandage"})
 
 func _spawn_enemy(nm: String, t: Vector2i, hp: int, dmg: int, col: Color, gold: int, item: String) -> void:
 	enemies.append({"tile": t, "vis": _tile_center(t), "home": t, "hp": hp, "max_hp": hp, "dmg": dmg,
@@ -511,6 +646,7 @@ func _process(delta: float) -> void:
 	if utility_flash_t > 0: utility_flash_t -= delta
 	if utility_label_t > 0: utility_label_t -= delta
 	anim_t += delta
+	_check_contract_change()
 	if lunge_t > 0:
 		lunge_t -= delta
 		if lunge_t <= 0: player_lunge = Vector2.ZERO
@@ -549,6 +685,14 @@ func _tick_turn() -> void:
 
 func _step(t: Vector2i) -> void:
 	player_tile = t
+	var now_dungeon := cave_floor.has(t)
+	if now_dungeon and not in_dungeon:
+		place_banner = "Fog Cave — Dungeon"; banner_t = 3.0
+		_log("You enter the Fog Cave dungeon. The way back is the same mouth.")
+	elif in_dungeon and not now_dungeon:
+		place_banner = "Tingen Wilds"; banner_t = 2.5
+		_log("You leave the dungeon, back under the open sky.")
+	in_dungeon = now_dungeon
 	if combat: combat_dest_tile = t
 	_tick_turn()
 	steps_taken += 1
@@ -587,7 +731,22 @@ func _step(t: Vector2i) -> void:
 			_arrive(a)
 
 func _arrive(id: String) -> void:
-	if id == "shop":
+	if id == "contracts" and _quest_ready():
+		var d := _data()
+		var reward := 60
+		if GameData.CONTRACTS.has(_contract_id()):
+			reward = int((GameData.CONTRACTS[_contract_id()] as Dictionary).get("reward_gold", 60))
+		if game != null and game.get("save_state") != null:
+			game.save_state.add_gold(reward)
+		var done: Array = d.get("contracts_done", [])
+		done.append(_contract_id()); d["contracts_done"] = done
+		d["active_contract"] = ""; d["contract_ready"] = false
+		d["contract_kills_world"] = 0; contract_kills = 0
+		d["job_sp_earned"] = int(d.get("job_sp_earned", 0)) + 1
+		last_contract = ""
+		_log("Contract turned in! +%d gold, +1 SP." % reward)
+		place_banner = "Contract Complete"; banner_t = 3.0
+	elif id == "shop":
 		menu = "shop"; menu_scroll["shop"] = 0.0; _log("You enter the shop.")
 	elif id in ["mara","dunn","thom","lena","bram","blacksmith"]:
 		_open_dialog(id)
@@ -601,6 +760,8 @@ func _arrive(id: String) -> void:
 func _open_dialog(id: String) -> void:
 	for n in npcs:
 		if str(n["id"]) == id: dialog_npc = n
+	dialog_line = _npc_line(id)
+	menu_scroll["dialog"] = 0.0
 	menu = "dialog"
 
 func _enemy_at(t: Vector2i) -> Dictionary:
@@ -687,18 +848,15 @@ func _attack(e: Dictionary, dmg: int, how: String) -> void:
 		_log("%s dies. Tap the corpse to loot." % str(e["name"]))
 		morale = mini(100, morale + 3)
 		var d := _data()
-		if str(d.get("active_contract","")) != "":
-			contract_kills += 1
+		if str(d.get("active_contract","")) != "" and not bool(d.get("contract_ready", false)):
+			contract_kills = _quest_progress() + 1
+			d["contract_kills_world"] = contract_kills
 			if contract_kills >= 2:
-				var reward := 60
-				if game != null and game.get("save_state") != null:
-					game.save_state.add_gold(reward)
-					var done: Array = d.get("contracts_done", [])
-					done.append(str(d["active_contract"])); d["contracts_done"] = done
-					d["active_contract"] = ""
-				contract_kills = 0
-				d["job_sp_earned"] = int(d.get("job_sp_earned", 0)) + 1
-				_log("Contract complete! +%d gold, +1 SP." % reward)
+				d["contract_ready"] = true
+				_log("Quest objective complete 2/2 — return to the Contract Board (gold marker).")
+				place_banner = "Quest Complete — Turn In"; banner_t = 3.0
+			else:
+				_log("Quest progress: %d/2 foes slain." % contract_kills)
 	_enemy_turn()
 	_update_combat()
 
@@ -1523,7 +1681,8 @@ func _draw() -> void:
 			var r := _tile_rect(t)
 			if r.intersects(Rect2(Vector2.ZERO,size)):
 				if cave_floor.has(t):
-					draw_texture_rect(tex["stalagmite"], r, false)
+					var is_wall: bool = t.x in [82, 88] or t.y == 50
+					draw_texture_rect(tex["rock_wall" if is_wall else "stalagmite"], r, false)
 				else:
 					draw_texture_rect(tex["rock_wall"], r, false)
 	for ruin in ruins:
@@ -1709,6 +1868,33 @@ func _draw_markers(font: Font) -> void:
 				if blocked.has(tt): continue
 				draw_rect(_tile_rect(tt).grow(-6), Color(0.45,0.75,1.0,0.20))
 
+	# Phase 14 quest marker: gold diamond over objective/enemy in
+	# view; edge arrow + distance when off-screen. Drawn after vision.
+	var qtile := _quest_target_tile()
+	if qtile.x >= 0:
+		var qdist := absi(qtile.x-player_tile.x) + absi(qtile.y-player_tile.y)
+		var qpos := _tile_rect(qtile).get_center()
+		var pulse := 1.0 + 0.18 * sin(anim_t * 5.0)
+		if Rect2(Vector2(30,90), size-Vector2(60,260)).has_point(qpos):
+			_diamond(qpos+Vector2(0,-86), 13*pulse, Color(1.0,0.82,0.30))
+			draw_arc(qpos, 30*pulse, 0, TAU, 32, Color(1.0,0.82,0.30,0.9), 3)
+			var ql := "QUEST %d" % qdist
+			var qw := font.get_string_size(ql, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+			draw_rect(Rect2(qpos+Vector2(-qw/2-7,-122), Vector2(qw+14,26)), Color(0.08,0.06,0.03,0.92))
+			draw_string(font, qpos+Vector2(-qw/2,-103), ql, HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.90,0.55))
+		else:
+			var center := size * Vector2(0.5, 0.42)
+			var dirv := (qpos - center).normalized()
+			var edge := center + Vector2(dirv.x * (size.x/2-70), dirv.y * (size.y/2-150))
+			edge.x = clampf(edge.x, 56, size.x-56); edge.y = clampf(edge.y, 110, size.y-210)
+			var perp := Vector2(-dirv.y, dirv.x)
+			draw_colored_polygon(PackedVector2Array([edge+dirv*26, edge-perp*16-dirv*10, edge+perp*16-dirv*10]), Color(1.0,0.82,0.30))
+			var ql2 := "QUEST %d tiles" % qdist
+			var qw2 := font.get_string_size(ql2, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
+			var lp := edge + Vector2(-qw2/2, 44)
+			draw_rect(Rect2(lp-Vector2(8,22), Vector2(qw2+16,30)), Color(0.08,0.06,0.03,0.92))
+			draw_string(font, lp, ql2, HORIZONTAL_ALIGNMENT_LEFT, -1, 19, Color(1.0,0.90,0.55))
+
 func _ellipse_shadow(c: Vector2, rx: float, ry: float) -> void:
 	var pts := PackedVector2Array()
 	for i in range(20):
@@ -1822,7 +2008,7 @@ func _draw_menu(font: Font) -> void:
 	if menu == "dialog":
 		var r := Rect2(90, size.y-250, size.x-180, 190)
 		_frame(r)
-		var line := str(NPC_LINES.get(str(dialog_npc.get("id","")), "..."))
+		var line := dialog_line if dialog_line != "" else "..."
 		var words := line.split(" "); var lines: Array = []; var cur := ""
 		for w in words:
 			if font.get_string_size(cur + " " + w, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x > r.size.x - 340:
@@ -1841,7 +2027,7 @@ func _draw_menu(font: Font) -> void:
 		_portrait(font, Rect2(r.position+Vector2(24,24), Vector2(110,140)), str(dialog_npc.get("name","?")), Color(0.65,0.55,0.40))
 		_portrait(font, Rect2(r.position+Vector2(r.size.x-134,24), Vector2(110,140)), "Raka", Color(0.85,0.80,0.65))
 		draw_string(font, r.position+Vector2(160,44), str(dialog_npc.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
-		_btn(font, Rect2(r.position+Vector2(160,128), Vector2(210,42)), "1. Talk", "dialog_talk")
+		_btn(font, Rect2(r.position+Vector2(160,128), Vector2(210,42)), "1. Talk more", "dialog_talk")
 		if str(dialog_npc.get("id","")) == "blacksmith":
 			_btn(font, Rect2(r.position+Vector2(386,128), Vector2(210,42)), "2. Trade", "dialog_trade")
 		_btn(font, Rect2(r.position+Vector2(612,128), Vector2(210,42)), "Leave", "dialog_leave")
@@ -2003,7 +2189,7 @@ func _draw_menu(font: Font) -> void:
 		var cy := jview.position.y + 32 - joff
 		if journal_tab == "quests":
 			var ac := str(d.get("active_contract",""))
-			var qlines := [[quest,20,44],["Active contract: " + (ac if ac != "" else "none — take one at the Contract Board, hunt in the wilds."),18,38],["Contracts done: %d" % (d.get("contracts_done",[]) as Array).size(),18,38]]
+			var qlines := [[_quest_text(),20,44],["Active contract: " + (ac if ac != "" else "none — take one at the Contract Board, hunt in the wilds."),18,38],["Progress: %d/2 foes · Objective: %s" % [_quest_progress(), str(_quest_objective().get("place","—"))] if ac != "" else "Gold marker appears when a quest is active.",18,38],["Contracts done: %d" % (d.get("contracts_done",[]) as Array).size(),18,38]]
 			for ql in qlines:
 				if cy > jview.position.y - 10 and cy < jview.position.y + jview.size.y + 30:
 					draw_string(font, Vector2(r.position.x+36,cy), str(ql[0]), HORIZONTAL_ALIGNMENT_LEFT, r.size.x-80, int(ql[1]), Color(0.94,0.91,0.82))
@@ -2020,6 +2206,17 @@ func _draw_menu(font: Font) -> void:
 				var pr: Rect2i = poi["rect"]
 				draw_circle(mr.position+(Vector2(pr.position)+Vector2(0.5,0.5))*sc, 4, Color(1.0,0.85,0.40))
 			draw_circle(mr.position+(Vector2(player_tile)+Vector2(0.5,0.5))*sc, 7, Color.WHITE)
+			var qt := _quest_target_tile()
+			if qt.x >= 0:
+				var qp := mr.position + (Vector2(qt) + Vector2(0.5,0.5)) * sc
+				var pp := mr.position + (Vector2(player_tile) + Vector2(0.5,0.5)) * sc
+				var seg := 14
+				for si in range(seg):
+					if si % 2 == 0:
+						draw_line(pp.lerp(qp, float(si)/seg), pp.lerp(qp, float(si+1)/seg), Color(1.0,0.82,0.30,0.8), 2.5)
+				draw_arc(qp, 13, 0, TAU, 28, Color(1.0,0.82,0.30), 3)
+				_diamond(qp, 9, Color(1.0,0.82,0.30))
+				draw_string(font, qp+Vector2(-26,-20), "QUEST", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1.0,0.88,0.45))
 			draw_string(font, mr.position+Vector2(12,24), "Tingen · Fields · Ruined House · Bandit Camp · Fog Cave   (white dot = you)", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95,0.92,0.82))
 		elif journal_tab == "reputation":
 			var reps := ["Nighthawks — Trusted", "Tingen Village — Friendly", "Church of the Evernight — Neutral", "Harvesters — Hostile"]
@@ -2234,7 +2431,7 @@ func _draw_hud(font: Font) -> void:
 	# Quest (big, one panel)
 	_panel(Rect2(8,6,520,64), Color(0.07,0.06,0.09,0.92))
 	draw_string(font, Vector2(20,34), "QUEST", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1.0,0.88,0.58))
-	draw_string(font, Vector2(20,60), _fit_text(font, quest, 478, 20), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.97,0.94,0.84))
+	draw_string(font, Vector2(20,60), _fit_text(font, _quest_text(), 478, 20), HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.97,0.94,0.84))
 	# Phase 10 (Klein): Sequence/pathway status is NOT on the top
 	# interface anymore — it lives in the CHARACTER panel (BAG).
 	# Gold + survival warnings are plain text bottom-right (below),

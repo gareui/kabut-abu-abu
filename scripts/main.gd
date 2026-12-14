@@ -8358,8 +8358,38 @@ func _autotest_world_hub() -> void:
 	if world_view._weapon_dmg() != 6: fails.append("bow+bows_1 dmg=%d" % world_view._weapon_dmg())
 	if world_view._weapon_range() != 6: fails.append("bow+bows_2 range=%d" % world_view._weapon_range())
 	if world_view._item_icon("arrow") == null: fails.append("arrow icon missing")
+	# Phase 11: HEAL/CALM bottom-right are real pressable quick-use buttons
+	world_view.menu = ""; world_view.combat = false; world_view.path = []
+	world_view.player_tile = Vector2i(32, 24); world_view._center_cam()
+	save_state.data["max_hp"] = 20; save_state.data["hp"] = 10
+	save_state.data["madness"] = 30
+	save_state.add_item("bandage", 1); save_state.add_item("sedative", 1)
+	var nb0: int = world_view._item_count("bandage")
+	var ns0: int = world_view._item_count("sedative")
+	if world_view._utility_at(Vector2(1140, 607)) != "bandage": fails.append("HEAL button hit-test wrong")
+	if world_view._utility_at(Vector2(1140, 653)) != "sedative": fails.append("CALM button hit-test wrong")
+	if world_view._utility_at(Vector2(1140, 699)) != "title": fails.append("TITLE button hit-test wrong")
+	world_view._gui_input(_mk_touch(Vector2(1140, 607), true))
+	world_view._gui_input(_mk_touch(Vector2(1140, 607), false))
+	if int(save_state.data["hp"]) <= 10: fails.append("HEAL tap did not heal hp=%d" % int(save_state.data["hp"]))
+	if world_view._item_count("bandage") != nb0 - 1: fails.append("HEAL tap did not consume bandage")
+	if world_view.player_tile != Vector2i(32, 24) or not world_view.path.is_empty(): fails.append("HEAL tap moved character")
+	world_view._gui_input(_mk_touch(Vector2(1140, 653), true))
+	world_view._gui_input(_mk_touch(Vector2(1140, 653), false))
+	if int(save_state.data["madness"]) != 20: fails.append("CALM tap madness=%d" % int(save_state.data["madness"]))
+	if world_view._item_count("sedative") != ns0 - 1: fails.append("CALM tap did not consume sedative")
+	if world_view.player_tile != Vector2i(32, 24) or not world_view.path.is_empty(): fails.append("CALM tap moved character")
+	# Unusable states explain themselves in the world log, consume nothing
+	save_state.data["hp"] = 20
+	var nb1: int = world_view._item_count("bandage")
+	world_view._tap(Vector2(1140, 607))
+	if world_view._item_count("bandage") != nb1: fails.append("HEAL at full HP consumed bandage")
+	if not str(world_view.log_lines[-1]).begins_with("HEAL:"): fails.append("HEAL full-HP feedback missing: " + str(world_view.log_lines[-1]))
+	save_state.data["inventory"].erase("sedative")
+	world_view._tap(Vector2(1140, 653))
+	if not str(world_view.log_lines[-1]).begins_with("CALM:"): fails.append("CALM no-item feedback missing: " + str(world_view.log_lines[-1]))
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -11760,7 +11790,10 @@ func _take_screenshot() -> void:
 	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
+		save_state.add_item("sedative", 1)
 		save_state.add_item("food", 1)
+		save_state.data["hp"] = 14 # HEAL/CALM usable in the shot (phase 11)
+		save_state.data["madness"] = 30
 		show_screen("world")
 		await get_tree().process_frame
 		await get_tree().process_frame

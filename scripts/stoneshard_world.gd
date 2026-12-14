@@ -78,6 +78,8 @@ var char_tab := "inventory" # inventory | attributes (AP) | skills (SP)
 var skill_tab := "pathway" # pathway | jobs
 var selected_job := "marksman_1"
 var press_on_ui := false
+var utility_flash := "" # last utility button tapped (pressed feedback)
+var utility_flash_t := 0.0
 var player_facing := 1.0
 var combat_dest_tile := Vector2i(-1,-1) # last combat step tile, marker persists
 var target_enemy_tile := Vector2i(-1,-1) # tapped enemy, marker persists in combat
@@ -490,6 +492,7 @@ func _process(delta: float) -> void:
 	if not visible: return
 	if banner_t > 0 and not combat: banner_t -= delta
 	if combat_banner_t > 0: combat_banner_t -= delta
+	if utility_flash_t > 0: utility_flash_t -= delta
 	anim_t += delta
 	if lunge_t > 0:
 		lunge_t -= delta
@@ -959,6 +962,45 @@ func _use_selected_item() -> void:
 	d["inventory"] = inv
 	_tick_turn(); _enemy_turn()
 
+func _item_count(iid: String) -> int:
+	var inv: Dictionary = _data().get("inventory", {})
+	return int(inv.get(iid, 0))
+
+# Phase 11 (Klein: "kanan bawah masih ada heal dan calm pdhal gabisa
+# dipencet"): HEAL/CALM are real quick-use buttons handled HERE in the
+# world so feedback lands in the world log the player actually sees
+# (before, they emitted to main.gd whose log is on another screen, and
+# HEAL also silently required wounds). Greyed when unusable, but a tap
+# still explains why in the log. Using one takes a turn, like using the
+# item from the inventory.
+func _quick_item(iid: String) -> void:
+	var d := _data()
+	var inv: Dictionary = d.get("inventory", {})
+	var bonus := 1.5 if _job_has("survival_3") else 1.0
+	if iid == "bandage":
+		if int(inv.get(iid, 0)) <= 0:
+			_log("HEAL: no bandage in your bag. Buy one at the Shop."); return
+		if int(d.get("hp", 0)) >= int(d.get("max_hp", 20)):
+			_log("HEAL: HP already full — bandage kept."); return
+		var healed: int = mini(int(d.get("max_hp", 20)) - int(d.get("hp", 0)), int(6 * bonus))
+		d["hp"] = int(d.get("hp", 0)) + healed
+		_log("HEAL: bandage used, +%d HP (%d left)." % [healed, int(inv[iid]) - 1])
+	elif iid == "sedative":
+		if int(inv.get(iid, 0)) <= 0:
+			_log("CALM: no sedative in your bag. Buy one at the Shop."); return
+		if int(d.get("madness", 0)) <= 0:
+			_log("CALM: your mind is already calm — sedative kept."); return
+		var calmed: int = mini(int(d.get("madness", 0)), 10)
+		d["madness"] = int(d.get("madness", 0)) - calmed
+		_log("CALM: sedative taken, Madness -%d (%d left)." % [calmed, int(inv[iid]) - 1])
+	else:
+		return
+	inv[iid] = int(inv[iid]) - 1
+	if int(inv[iid]) <= 0: inv.erase(iid)
+	d["inventory"] = inv
+	if game != null and game.get("save_state") != null: game.save_state.save()
+	_tick_turn(); _enemy_turn()
+
 func _menu_tap(pos: Vector2) -> void:
 	for b in menu_buttons:
 		if (b["rect"] as Rect2).has_point(pos):
@@ -1125,9 +1167,12 @@ func _tap(pos: Vector2) -> void:
 	if sk >= 0:
 		_use_skill(sk); return
 	var u := _utility_at(pos)
+	if u != "":
+		utility_flash = u; utility_flash_t = 0.35 # pressed feedback
 	if u == "inventory": menu = "inventory"; return
 	if u == "journal": menu = "journal"; return
 	if u == "skilltree": menu = "skilltree"; return
+	if u == "bandage" or u == "sedative": _quick_item(u); return
 	if u != "":
 		action.emit(u); return
 	for r in _hud_rects():
@@ -2041,16 +2086,28 @@ func _draw_hud(font: Font) -> void:
 	# Real buttons only: BAG/BOOK/SKILL (left), HEAL/CALM/TITLE
 	# (right) — raised bevel + gold trim so they read as tappable.
 	var ulabels := ["BAG","BOOK","SKILL","HEAL","CALM","TITLE"]
+	var uids := ["inventory","journal","skilltree","bandage","sedative","title"]
 	var uidx := 0
 	for sx in [fx-96, fx+fw+24]:
 		for i in range(3):
 			var r := Rect2(sx, fy+2+i*46, 72, 42)
+			var uid: String = uids[uidx]
+			var label: String = ulabels[uidx]
+			var usable := true
+			if uid == "bandage":
+				label = "HEAL x%d" % _item_count("bandage")
+				usable = _item_count("bandage") > 0 and int(d.get("hp",0)) < int(d.get("max_hp",20))
+			elif uid == "sedative":
+				label = "CALM x%d" % _item_count("sedative")
+				usable = _item_count("sedative") > 0 and int(d.get("madness",0)) > 0
+			var flashed := utility_flash == uid and utility_flash_t > 0.0
 			draw_rect(r.grow(2), Color(0,0,0,0.45))
-			_panel(r, Color(0.17,0.14,0.20,0.98))
-			draw_rect(Rect2(r.position+Vector2(2,2), Vector2(r.size.x-4, r.size.y/2-2)), Color(1,1,1,0.09))
-			draw_rect(r, GOLD, false, 2)
-			var uw := font.get_string_size(ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-			draw_string(font, r.position+Vector2((72-uw)/2,27), ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.97,0.93,0.80))
+			_panel(r, Color(0.42,0.34,0.16,0.98) if flashed else (Color(0.17,0.14,0.20,0.98) if usable else Color(0.10,0.09,0.11,0.92)))
+			if usable or flashed:
+				draw_rect(Rect2(r.position+Vector2(2,2), Vector2(r.size.x-4, r.size.y/2-2)), Color(1,1,1,0.09))
+			draw_rect(r, Color(1.0,0.90,0.45) if flashed else (GOLD if usable else Color(0.45,0.40,0.30,0.8)), false, 3 if flashed else 2)
+			var uw := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+			draw_string(font, r.position+Vector2((72-uw)/2,27), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.97,0.93,0.80) if usable or flashed else Color(0.55,0.52,0.48))
 			uidx += 1
 
 func _bar(font: Font, r: Rect2, v: int, mx: int, col: Color, label: String = "") -> void:

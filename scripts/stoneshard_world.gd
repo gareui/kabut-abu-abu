@@ -237,7 +237,10 @@ func _ensure_skill_state() -> void:
 	var d := _data()
 	if d.is_empty(): return
 	if not d.has("learned_skills"):
-		d["learned_skills"] = ["spirit_vision", "divination"]
+		# Phase 16 (Klein): a human who has not drunk the Seer potion
+		# has NO pathway skills. _sync_pathway grants Seq 9 skills
+		# only once actually Beyonder.
+		d["learned_skills"] = []
 	if not d.has("equipped_skills"):
 		# Phase 6 (Klein): slots start EMPTY so the player customizes placement.
 		d["equipped_skills"] = ["", "", "", "", "", "", "", "", "", ""]
@@ -260,6 +263,13 @@ func _ensure_skill_state() -> void:
 	while eq.size() < 10: eq.append("")
 	d["equipped_skills"] = eq
 
+func _is_beyonder() -> bool:
+	# Phase 16: Beyonder = drank a potion. Human start is Sequence 10
+	# / phase "human"; missing sequence must NOT default to Seer 9.
+	var d := _data()
+	if d.is_empty(): return false
+	return str(d.get("phase", "")) != "human" and int(d.get("sequence", 10)) <= 9
+
 func _learned() -> Array:
 	_ensure_skill_state()
 	return _data().get("learned_skills", [])
@@ -279,22 +289,31 @@ func _slot_skill_index(slot: int) -> int:
 	return _skill_index(str(eq[slot]))
 
 func _skill_unlocked(sk: Dictionary) -> bool:
-	return _learned().has(str(sk["id"]))
+	return _is_beyonder() and _skill_eligible(sk) and _learned().has(str(sk["id"]))
 
 func _skill_eligible(sk: Dictionary) -> bool:
-	return int(_data().get("sequence", 9)) <= int(sk["seq"])
+	return _is_beyonder() and int(_data().get("sequence", 10)) <= int(sk["seq"])
 
 func _sync_pathway() -> void:
 	# Pathway skills are innate from the potion: every skill of your
 	# Sequence (and above) is automatically learned. No AP/SP cost.
 	var d := _data()
 	if d.is_empty(): return
-	var seq := int(d.get("sequence", 9))
-	var learned: Array = d.get("learned_skills", [])
-	for sk in SKILLS:
-		if seq <= int(sk["seq"]) and not learned.has(str(sk["id"])):
-			learned.append(str(sk["id"]))
+	var seq := int(d.get("sequence", 10))
+	var learned: Array = []
+	if _is_beyonder():
+		for sk in SKILLS:
+			if seq <= int(sk["seq"]):
+				learned.append(str(sk["id"]))
 	d["learned_skills"] = learned
+	# Prune equipped slots that are no longer (or not yet) granted —
+	# e.g. a human save that wrongly carried Seq 9 skills (phase 16).
+	if d.has("equipped_skills"):
+		var eq: Array = d["equipped_skills"]
+		for j in range(eq.size()):
+			if str(eq[j]) != "" and not learned.has(str(eq[j])):
+				eq[j] = ""
+		d["equipped_skills"] = eq
 
 func _pathway_level() -> int:
 	# Pathway skill level grows with the character: Sequence advances
@@ -1655,6 +1674,38 @@ func _menu_tap(pos: Vector2) -> void:
 			_menu_action(str(b["id"]))
 			return
 
+func _npc_quest_offer() -> void:
+	# Phase 16: NPC hands you the first contract you can actually take
+	# (same gates as the board: human locks, Sequence gates, story,
+	# done-count locks). Tracker + gold marker update immediately.
+	var d := _data()
+	if _contract_id() != "":
+		dialog_line = "You already carry %s (%d/%d). Finish it, then come back — the gold marker points true." % [_contract_name(), _quest_progress(), _quest_total()]
+		return
+	var human_locked := ["hunt_wraith","hunt_clown","hunt_magician","face_the_harvester","clear_ruins","clear_sewers"]
+	var done_n := (d.get("contracts_done", []) as Array).size()
+	for cid in ["rat_nest","deliver_goods","rat_infestation","clear_ruins","hunt_wraith","hunt_lavos","clear_sewers","hunt_rogue_seer","hunt_clown","stone_guardian_elite","hunt_mistwood","hunt_magician"]:
+		if not GameData.CONTRACTS.has(cid): continue
+		var ct: Dictionary = GameData.CONTRACTS[cid]
+		if str(ct.get("story","")) != "": continue
+		if not _is_beyonder() and cid in human_locked: continue
+		var gate := 8 if cid in ["hunt_magician","hunt_mistwood","stone_guardian_elite"] else 0
+		if gate > 0 and int(d.get("sequence", 10)) > gate: continue
+		if cid == "hunt_lavos" and done_n < 1: continue
+		if cid == "hunt_rogue_seer" and done_n < 2: continue
+		d["active_contract"] = cid
+		d["active_contract_started"] = false
+		d["contract_ready"] = false
+		d["contract_kills_world"] = 0; contract_kills = 0
+		d["contract_fetch_base"] = _item_count(_fetch_item())
+		d["divination_used"] = false
+		if game != null and game.get("save_state") != null: game.save_state.save()
+		dialog_line = "Quest accepted: %s. Follow the gold marker — %s" % [str(ct["name"]), _quest_text()]
+		place_banner = "Quest Accepted"; banner_t = 3.0
+		_log(dialog_line)
+		return
+	dialog_line = "No contract I can hand you yet — become a Beyonder first, or check the Contract Board."
+
 func _menu_action(id: String) -> void:
 	var d := _data()
 	if id == "close":
@@ -1718,6 +1769,8 @@ func _menu_action(id: String) -> void:
 		action.emit(nid)
 	elif id == "dialog_trade":
 		menu = "shop"; menu_scroll["shop"] = 0.0
+	elif id == "dialog_quest":
+		_npc_quest_offer()
 	elif id == "dialog_leave":
 		menu = ""
 	elif id.begins_with("skill_sel_"):
@@ -2480,10 +2533,13 @@ func _draw_menu(font: Font) -> void:
 		_portrait(font, Rect2(r.position+Vector2(24,24), Vector2(110,140)), str(dialog_npc.get("name","?")), Color(0.65,0.55,0.40))
 		_portrait(font, Rect2(r.position+Vector2(r.size.x-134,24), Vector2(110,140)), "Raka", Color(0.85,0.80,0.65))
 		draw_string(font, r.position+Vector2(160,44), str(dialog_npc.get("name","")), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1.0,0.90,0.62))
-		_btn(font, Rect2(r.position+Vector2(160,128), Vector2(210,42)), "1. Talk more", "dialog_talk")
+		_btn(font, Rect2(r.position+Vector2(160,128), Vector2(190,42)), "1. Talk more", "dialog_talk")
+		# Phase 16 (Klein): quest takeable from NPC too, not only board.
+		if str(dialog_npc.get("id","")) in ["dunn","mara","thom","blacksmith"]:
+			_btn(font, Rect2(r.position+Vector2(362,128), Vector2(220,42)), "2. Take a Quest", "dialog_quest")
 		if str(dialog_npc.get("id","")) == "blacksmith":
-			_btn(font, Rect2(r.position+Vector2(386,128), Vector2(210,42)), "2. Trade", "dialog_trade")
-		_btn(font, Rect2(r.position+Vector2(612,128), Vector2(210,42)), "Leave", "dialog_leave")
+			_btn(font, Rect2(r.position+Vector2(594,128), Vector2(160,42)), "3. Trade", "dialog_trade")
+		_btn(font, Rect2(r.position+Vector2(766,128), Vector2(170,42)), "Leave", "dialog_leave")
 		return
 	var r := Rect2(70, 46, size.x-140, size.y-110)
 	_frame(r)
@@ -2795,12 +2851,12 @@ func _draw_menu(font: Font) -> void:
 							draw_texture_rect(itex2, Rect2(nr.position+Vector2(4,4), Vector2(44,44)), false, Color.WHITE if learned_now else Color(0.45,0.45,0.45))
 							draw_rect(Rect2(nr.position+Vector2(4,4), Vector2(44,44)), GOLD_LO, false, 1.5)
 						draw_string(font, nr.position+Vector2(56,24), str(sk["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.96,0.93,0.84))
-						var state_txt := "INNATE · Lv %d" % _pathway_level() if learned_now else "Needs Seq %d potion" % int(sk["seq"])
+						var state_txt := "INNATE · Lv %d" % _pathway_level() if learned_now else ("LOCKED — not a Beyonder yet" if not _is_beyonder() else "Needs Seq %d potion" % int(sk["seq"]))
 						draw_string(font, nr.position+Vector2(54,44), "%d Spirituality · CD %d · %s" % [int(sk["sp"]), int(sk["cd"]), state_txt], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.80,0.88,0.72) if learned_now else Color(0.92,0.78,0.62))
 					_reg_btn(nr, "skill_sel_"+str(sk["id"]))
 					ny += 60
 			_scroll_end("pathway", pview, pcontent, r, "y", 60.0)
-			draw_string(font, r.position+Vector2(28,92), "Pathway skills come from the potion itself — Sequence %s · Digestion %d%%. No AP/SP cost; their level rises with your Spirituality. Slots start EMPTY: equip below." % [str(d.get("sequence",9)), int(d.get("digestion",0))], HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 16, Color(0.90,0.87,0.76))
+			draw_string(font, r.position+Vector2(28,92), ("Not a Beyonder yet — brew + drink the Seer potion (Brew house) to unlock. Job skills work now." if not _is_beyonder() else "Pathway skills come from the potion itself — Sequence %s · Digestion %d%%. No AP/SP cost; their level rises with your Spirituality. Slots start EMPTY: equip below." % [str(d.get("sequence",9)), int(d.get("digestion",0))]), HORIZONTAL_ALIGNMENT_LEFT, r.size.x-170, 16, Color(0.90,0.87,0.76))
 			for ti in range(tiers.size()):
 				draw_string(font, Vector2(r.position.x + 36 + ti * 368, r.position.y+140), str(tiers[ti][1]), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0,0.88,0.58))
 			if float(scroll_maxes.get("pathway", 0.0)) > 0.0:

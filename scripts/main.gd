@@ -522,6 +522,7 @@ var popup_mode := ""  # confirm_drink | drink_success | drink_fail | lose_contro
 var screen_scrolls: Dictionary = {}  # screen name -> outer ScrollContainer
 var shop_scroll: ScrollContainer  # inner list scroll (shop / brew)
 var brew_scroll: ScrollContainer
+var screen_back_button: Button  # phase 16: always-visible Back on legacy screens
 var popup_scroll: ScrollContainer  # quest-detail / confirm popup text scroll
 var popup_hint: Label  # polish round: "▼ Scroll for more" (hanya bila isi meluber)
 var dialogue_scroll: ScrollContainer
@@ -759,7 +760,7 @@ func _ready() -> void:
 
 	if autotest_mode != "":
 		fast = true
-		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds"]:
+		if autotest_mode in ["screenshot", "screenshot-village", "screenshot-abilities", "screenshot-brew", "screenshot-shop", "screenshot-contracts", "screenshot-title", "screenshot-clear", "screenshot-victory", "screenshot-popup", "screenshot-move", "screenshot-illusion", "screenshot-flaming-jump", "screenshot-late-game", "screenshot-rogue", "screenshot-wounds", "screenshot-sewer", "screenshot-dialogue", "screenshot-settings", "screenshot-sprites", "screenshot-fullscreen", "screenshot-story", "screenshot-ending", "screenshot-suspend", "screenshot-harvester", "screenshot-quest", "screenshot-scroll", "screenshot-village-walk", "screenshot-village-dash", "screenshot-sefirah", "screenshot-village-inn", "screenshot-how-to", "screenshot-air-bullet", "screenshot-paper-dagger", "screenshot-slash", "screenshot-fire", "screenshot-dungeon-hud", "screenshot-status-effects", "screenshot-admin", "screenshot-battle-dash", "screenshot-creation", "screenshot-human-village", "screenshot-human-dungeon", "screenshot-forge", "screenshot-altar", "screenshot-artifact-hud", "screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge", "screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16"]:
 			call_deferred("_take_screenshot")
 		else:
 			call_deferred("_run_autotest")
@@ -866,7 +867,7 @@ func _parse_args() -> void:
 				"screenshot-human-village", "screenshot-human-dungeon",
 				"screenshot-forge", "screenshot-altar", "screenshot-artifact-hud",
 				"screenshot-ui-dungeon", "screenshot-round-c", "screenshot-round-d", "screenshot-round-d-guardian", "screenshot-round-d-forge",
-				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds"]:
+				"screenshot-round-e", "screenshot-sp-regen", "screenshot-village-load", "screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16"]:
 			autotest_mode = clean
 
 
@@ -6723,7 +6724,17 @@ func _build_hud() -> void:
 	_build_settings_panel()
 	_build_admin_panel()  # Mode Admin/Tester (ronde ini).
 	_build_dialogue_panel()
-	_build_ending_panel()  # Fase 4: layar ending (§2.3).
+	_build_ending_panel()
+	# Phase 16 (Klein): "tidak bisa kembali dari menu brew" — the Back
+	# button sat below the fold at the bottom of a scrolling screen.
+	# A fixed, always-visible Back button now overlays every legacy
+	# screen (brew/forge/altar/contracts/shop/sefirah), big touch target.
+	screen_back_button = _make_big_button("◀ Back to Tingen")
+	screen_back_button.position = Vector2(16, 12)
+	screen_back_button.custom_minimum_size = Vector2(230, 52)
+	screen_back_button.visible = false
+	screen_back_button.pressed.connect(func() -> void: show_screen("village"))
+	hud.add_child(screen_back_button)  # Fase 4: layar ending (§2.3).
 
 
 # --- Fase 4: Ending panel (§2.3) ---------------------------------------------
@@ -8720,8 +8731,56 @@ func _autotest_world_hub() -> void:
 		var poi15: Dictionary = world_view._poi_at(n15["tile"])
 		if poi15.is_empty() or str(poi15["id"]) != str(n15["id"]): fails.append("phase15 NPC POI desync " + str(n15["id"]))
 	world_view.player_tile = Vector2i(32,24); world_view.path = []; world_view.menu = ""
+	# Phase 16 (Klein playtest): brew exit, brew with characteristic,
+	# quest take at board + NPC, no Seq 9 skills before Beyonder.
+	save_state.new_game_human("revolver")
+	world_view._ensure_skill_state()
+	if world_view._is_beyonder(): fails.append("phase16 human counted as Beyonder")
+	if not world_view._learned().is_empty(): fails.append("phase16 human has pathway skills %s" % str(world_view._learned()))
+	if world_view._skill_unlocked(world_view.SKILLS[0]): fails.append("phase16 Spirit Vision unlocked pre-potion")
+	if world_view._job_sp_available() <= 0: fails.append("phase16 job SP unavailable to human")
+	# Characteristic loose in inventory (world loot) + supplements -> brew
+	save_state.add_item("characteristic_seer", 1)
+	for supp16 in ["purified_water","night_vanilla","gold_mint","poison_hemlock","dragon_blood_grass"]:
+		save_state.add_item(supp16, 1)
+	if _ingredient_count("characteristic_seer") != 1: fails.append("phase16 characteristic in inventory not counted")
+	show_screen("brew")
+	if screen_back_button == null or not screen_back_button.visible: fails.append("phase16 brew Back not visible")
+	_brew_recipe("potion_s9")
+	if save_state.get_item_count("potion_s9") != 1: fails.append("phase16 brew with characteristic failed msg=%s" % brew_msg.text)
+	if _ingredient_count("characteristic_seer") != 0: fails.append("phase16 characteristic not consumed")
+	_on_drink_button_pressed()
+	if int(save_state.data.get("sequence", 10)) != 9 or not world_view._is_beyonder(): fails.append("phase16 drink did not become Seer S9")
+	world_view._ensure_skill_state()
+	if not world_view._learned().has("spirit_vision"): fails.append("phase16 Seq9 skills not granted after potion")
+	if popup_panel != null: popup_panel.visible = false
+	# Every legacy screen: fixed Back visible and returns to world
+	for scr16 in ["brew","forge","altar","contracts","shop","sefirah"]:
+		show_screen(scr16)
+		if screen_back_button == null or not screen_back_button.visible: fails.append("phase16 Back hidden on " + scr16)
+		screen_back_button.pressed.emit()
+		if screen != "world": fails.append("phase16 Back from %s -> %s" % [scr16, screen])
+	# Quest at board: explicit take lands in world with tracker
+	save_state.data["active_contract"] = ""; save_state.data["contract_ready"] = false
+	show_screen("contracts")
+	_take_contract("rat_nest")
+	if str(save_state.data.get("active_contract","")) != "rat_nest": fails.append("phase16 board quest not taken")
+	if screen != "world": fails.append("phase16 board take did not return to world")
+	if world_view._quest_text() == "": fails.append("phase16 quest tracker empty after board take")
+	# Quest from NPC dialog
+	save_state.data["active_contract"] = ""; save_state.data["contract_ready"] = false
+	world_view._open_dialog("dunn")
+	world_view._menu_action("dialog_quest")
+	if str(save_state.data.get("active_contract","")) == "": fails.append("phase16 NPC quest not taken line=%s" % world_view.dialog_line)
+	if world_view._quest_target_tile().x < 0: fails.append("phase16 NPC quest marker missing")
+	world_view.menu = ""
+	# World menus all close
+	for m16 in ["inventory","journal","skilltree","shop","loot","inn","campfire"]:
+		world_view.menu = m16
+		world_view._menu_action("close")
+		if world_view.menu != "": fails.append("phase16 world menu not closing " + m16)
 	if fails.is_empty():
-		print("AUTOTEST autotest-world-hub: PASS - phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers, seamless Fog Cave dungeon; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
+		print("AUTOTEST autotest-world-hub: PASS - phase16 brew exit/characteristic brew/board+NPC quest/no pre-Beyonder skills; phase15 living world/varied contracts/sell+reputation/wounds/rest/madness-acting/Beyonder foes + self-QA playthrough loop; phase14 NPC chat rotation/no-repeat, realtime quest accept/progress/turn-in + world/map markers, seamless Fog Cave dungeon; phase13 menu scroll (shop/pathway/weapons drag+wheel, bottom item buyable, drag never moves character); phase12 icon-only HUD buttons; phase11 HEAL/CALM pressable quick-use; phase10 combat markers/pathway USE NOW/CHARACTER panel/icons/all jobs; phase9 sway walk/clean big HUD/touch routing/empty slots/AP-SP job rework; phase8 Stoneshard pixel art/UI; phase7 smooth camera/movement; phase6 icons/no-overlap, empty customizable slots, AP/SP tabs, inv move; phase5 UI/gating/combat/touch, seamless world.")
 		get_tree().quit(0)
 	else:
 		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
@@ -9620,6 +9679,8 @@ func _build_brew_screen() -> void:
 	v.add_child(forge_button)
 	# The recipe list can be long — use a ScrollContainer like the shop,
 	# so the DRINK + "Back to Village" buttons stay visible.
+	brew_msg = _make_label("", 16, UITheme.GOLD, true)
+	v.add_child(brew_msg)
 	var scroll := ScrollContainer.new()
 	brew_scroll = scroll
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -9636,8 +9697,6 @@ func _build_brew_screen() -> void:
 	brew_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brew_rows.add_theme_constant_override("separation", 16)
 	scroll.add_child(brew_rows)
-	brew_msg = _make_label("", 15, UITheme.GOLD, true)
-	v.add_child(brew_msg)
 	var back := _make_big_button("Back to Village")
 	back.pressed.connect(func() -> void: show_screen("village"))
 	v.add_child(back)
@@ -9839,6 +9898,8 @@ func show_screen(sname: String) -> void:
 		ending_panel.visible = false
 	for k in screens.keys():
 		screens[k].visible = (k == sname)
+	if screen_back_button != null:
+		screen_back_button.visible = sname in ["brew", "forge", "altar", "contracts", "shop", "sefirah"]
 	# Village board: jalan yang tertinggal tidak boleh lanjut di layar lain.
 	if sname != "village":
 		_village_cancel_walk()
@@ -10689,6 +10750,18 @@ func _refresh_contracts() -> void:
 		# drag-scroll that starts on the card never opens the popup
 		# (the drag handler swallows the release — see _input).
 		card.gui_input.connect(_on_contract_card_gui_input.bind(id))
+		# Phase 16 (Klein): explicit big TAKE button on the card itself —
+		# quest must be takeable at the board without hunting a popup.
+		var take_b := _make_big_button("TAKE QUEST")
+		take_b.custom_minimum_size = Vector2(170, 56)
+		var can_take: bool = id != active and lock_reason == "" and not (gate_seq > 0 and seq > gate_seq)
+		take_b.disabled = not can_take
+		if id == active:
+			take_b.text = "ACTIVE ✓"
+		elif not can_take:
+			take_b.text = "LOCKED"
+		take_b.pressed.connect(_take_contract.bind(id))
+		row.add_child(take_b)
 		contracts_rows.add_child(card)
 	call_deferred("_update_contracts_hint")
 
@@ -10871,7 +10944,11 @@ func _take_contract_now(contract_id: String) -> void:
 	save_state.data["divination_used"] = false  # new expedition: divination allowed again
 	save_state.save()  # Fase 4 Layer 1: save on mutation (§4.2).
 	_refresh_contracts()
-	contracts_msg.text = "Contract taken: %s. Depart from the village when ready." % str(GameData.CONTRACTS[contract_id]["name"])
+	contracts_msg.text = "Contract taken: %s. Follow the gold quest marker." % str(GameData.CONTRACTS[contract_id]["name"])
+	# Phase 16: land back in the world so tracker + gold marker show
+	# immediately (realtime quest state, phase 14).
+	village_msg.text = contracts_msg.text
+	show_screen("village")
 
 
 # --- Brew actions -------------------------------------------------------------
@@ -10880,8 +10957,11 @@ func _take_contract_now(contract_id: String) -> void:
 # Used by _refresh_brew (✓/✗ display) and _brew_recipe.
 func _ingredient_count(item_id: String) -> int:
 	if str(item_id).begins_with("characteristic_"):
+		# Phase 16 root cause: world loot put characteristics into the
+		# loose inventory while Brew only read data["characteristics"]
+		# — "punya characteristic tapi tidak bisa brew". Count both.
 		var ch: Dictionary = save_state.data.get("characteristics", {})
-		return int(ch.get(item_id, 0))
+		return int(ch.get(item_id, 0)) + save_state.get_item_count(item_id)
 	return save_state.get_item_count(item_id)
 
 
@@ -10893,10 +10973,9 @@ func _refresh_brew() -> void:
 		if n > 0:
 			owned_parts.append("%s x%d" % [str(GameData.ITEMS[pid]["name"]), n])
 	# Owned Beyonder Characteristics also show (main ingredient for S8/S7).
-	var ch_owned: Dictionary = save_state.data.get("characteristics", {})
-	for cid in ch_owned.keys():
-		if int(ch_owned[cid]) > 0:
-			owned_parts.append("%s x%d" % [str(GameData.ITEMS[cid]["name"]), int(ch_owned[cid])])
+	for cid in GameData.ITEMS.keys():
+		if str(cid).begins_with("characteristic_") and _ingredient_count(str(cid)) > 0:
+			owned_parts.append("%s x%d" % [str(GameData.ITEMS[cid]["name"]), _ingredient_count(str(cid))])
 	brew_owned.text = "Potions owned: " + (", ".join(owned_parts) if not owned_parts.is_empty() else "—")
 	# Stage 3: progression panel (digestion + ritual + drink requirements).
 	var seq := int(save_state.data.get("sequence", 9))
@@ -11008,8 +11087,8 @@ func _refresh_brew() -> void:
 				var mark := "✓" if have >= need else "✗"
 				lines.append("%s %s %d/%d" % [mark, str(GameData.ITEMS[iid]["name"]), have, need])
 			box.add_child(_make_label("\n".join(lines), 15))
-		var brew_b := _make_big_button("BREW")
-		brew_b.disabled = not complete
+		var brew_b := _make_big_button("BREW ✓ — ingredients ready" if complete else "BREW — tap to see what's missing")
+		brew_b.disabled = false  # phase 16: never a dead button; tap explains
 		brew_b.pressed.connect(_brew_recipe.bind(rid))
 		box.add_child(brew_b)
 		# Each recipe is a framed parchment-style card (recipe on paper).
@@ -11123,11 +11202,16 @@ func _brew_recipe_path(recipe_id: String, use_char_path: bool) -> void:
 func _take_brew_ingredients(use: Dictionary) -> void:
 	for iid in use.keys():
 		if str(iid).begins_with("characteristic_"):
+			var need := int(use[iid])
 			var ch: Dictionary = save_state.data.get("characteristics", {})
-			ch[iid] = int(ch.get(iid, 0)) - int(use[iid])
+			var from_ch := mini(need, int(ch.get(iid, 0)))
+			ch[iid] = int(ch.get(iid, 0)) - from_ch
 			if int(ch[iid]) <= 0:
 				ch.erase(iid)
 			save_state.data["characteristics"] = ch
+			need -= from_ch
+			if need > 0:
+				save_state.take_item(iid, need)
 		else:
 			save_state.take_item(iid, int(use[iid]))
 
@@ -11969,6 +12053,35 @@ func _print_village_rects(tag: String) -> void:
 
 
 func _take_screenshot() -> void:
+	if autotest_mode == "screenshot-phase16":
+		# Phase 16 evidence: pathway locked pre-potion, brew success,
+		# quest accepted from NPC with marker.
+		save_state.new_game_human("revolver")
+		show_screen("village")
+		world_view.size = Vector2(1280, 720)
+		world_view._ensure_skill_state()
+		world_view.menu = "skilltree"; world_view.skill_tab = "pathway"
+		world_view.selected_skill = "spirit_vision"
+		world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase16-pathway-locked.png")
+		save_state.add_item("characteristic_seer", 1)
+		for supp16 in ["purified_water","night_vanilla","gold_mint","poison_hemlock","dragon_blood_grass"]:
+			save_state.add_item(supp16, 1)
+		world_view.menu = ""
+		show_screen("brew")
+		_brew_recipe("potion_s9")
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase16-brew.png")
+		show_screen("village")
+		world_view._open_dialog("dunn")
+		world_view._menu_action("dialog_quest")
+		world_view.queue_redraw()
+		await get_tree().create_timer(0.5).timeout
+		get_viewport().get_texture().get_image().save_png("res://screenshot-phase16-quest.png")
+		print("SCREENSHOT saved: phase16 x3")
+		get_tree().quit(0)
+		return
 	save_state.new_game()
 	if autotest_mode in ["screenshot-world-inventory", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs"]:
 		save_state.add_item("bandage", 2); save_state.add_item("food", 1)
@@ -12123,7 +12236,7 @@ func _take_screenshot() -> void:
 		show_screen("village")
 		save_state.data["hp"] = 5
 		_on_sleep_inn()
-	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds"]:
+	elif autotest_mode in ["screenshot-world", "screenshot-world-night", "screenshot-world-combat", "screenshot-world-inventory", "screenshot-world-journal", "screenshot-world-dialog", "screenshot-world-skilltree", "screenshot-world-attributes", "screenshot-world-shop", "screenshot-world-jobs", "screenshot-world-quest", "screenshot-world-dungeon", "screenshot-world-life", "screenshot-world-inn", "screenshot-world-sell", "screenshot-world-wounds", "screenshot-phase16"]:
 		save_state.new_game()
 		save_state.add_item("bandage", 2)
 		save_state.add_item("sedative", 1)

@@ -839,7 +839,7 @@ func _parse_args() -> void:
 				"autotest-audio", "autotest-dialogue", "autotest-fullscreen",
 				"autotest-title-menu",
 				"autotest-story", "autotest-ending", "autotest-suspend",
-				"autotest-scroll", "autotest-village-board",
+				"autotest-scroll", "autotest-village-board", "autotest-world-hub",
 				"autotest-projectiles", "autotest-dungeon-hud",
 				"autotest-status-effects",
 				"autotest-admin", "autotest-battle-walk",
@@ -8088,9 +8088,62 @@ func _build_world_screen() -> void:
 	world_view = StoneshardWorld.new()
 	world_view.set_anchors_preset(Control.PRESET_FULL_RECT)
 	world_view.game = self
-	world_view.exit_world.connect(func() -> void: show_screen("village"))
+	world_view.exit_world.connect(func() -> void: show_screen("title"))
+	world_view.action.connect(_on_world_action)
 	p.add_child(world_view)
 	p.visible = false
+
+
+# Phase 2: open-world Tingen IS the village hub. POI taps in the world
+# run the exact same village actions as the old board objects.
+func _on_world_action(id: String) -> void:
+	match id:
+		"settings":
+			_show_settings_popup()
+		"tester":
+			_show_admin_panel()
+		"title":
+			show_screen("title")
+		"bandage":
+			_use_bandage()
+		"sedative":
+			_use_sedative()
+		_:
+			_village_run_action(id)
+
+
+# Phase 2 regression: village routes to open world; POIs open old screens.
+func _autotest_world_hub() -> void:
+	var fails: Array = []
+	save_state.new_game()
+	show_screen("village")
+	if screen != "world": fails.append("village did not route to world (screen=%s)" % screen)
+	world_view.size = Vector2(1280, 720)
+	world_view._center_cam()
+	var ids := []
+	for poi in world_view.pois: ids.append(str(poi["id"]))
+	for want in ["contracts","shop","brew","forge","altar","inn","sefirah","divination","depart","mara","thom","dunn","lena","bram","blacksmith"]:
+		if want not in ids: fails.append("missing POI " + want)
+	# Walk-to-POI arrival opens shop (simulate steps instantly)
+	world_view.player_tile = Vector2i(32, 24)
+	world_view._walk_to_poi(world_view._poi_at(Vector2i(33, 16)))
+	var guard := 0
+	while not world_view.path.is_empty() and guard < 60:
+		world_view._step(world_view.path.pop_front()); guard += 1
+	if screen != "shop": fails.append("shop POI arrival opened %s" % screen)
+	show_screen("village")
+	if screen != "world": fails.append("back-to-village did not return to world")
+	# Adjacent NPC tap opens dialogue
+	world_view.player_tile = Vector2i(30, 24)
+	world_view._walk_to_poi(world_view._poi_at(Vector2i(30, 23)))
+	if dialogue_panel == null or not dialogue_panel.visible:
+		fails.append("Mara POI did not open dialogue")
+	if fails.is_empty():
+		print("AUTOTEST autotest-world-hub: PASS - village routes to open-world hub, 15 POIs present, shop walk-arrival opens shop, back returns to world, Mara tap opens dialogue.")
+		get_tree().quit(0)
+	else:
+		print("AUTOTEST autotest-world-hub: FAIL - " + "; ".join(fails))
+		get_tree().quit(1)
 
 
 func _build_village_screen() -> void:
@@ -9186,6 +9239,10 @@ func _update_popup_hint() -> void:
 
 # --- Screen engine ----------------------------------------------------------
 func show_screen(sname: String) -> void:
+	# Phase 2: village hub = open-world Tingen. Legacy board screen only
+	# for its own autotest/screenshot modes.
+	if sname == "village" and not (autotest_mode.begins_with("autotest-village") or autotest_mode in ["screenshot-village", "screenshot-village-walk", "screenshot-village-dash", "screenshot-village-inn", "screenshot-village-load", "screenshot-human-village", "screenshot-story"]):
+		sname = "world"
 	_sfx("click")
 	screen = sname
 	# Fase 3: overlay panels never survive a screen change.
@@ -9229,6 +9286,16 @@ func show_screen(sname: String) -> void:
 			_update_tester_badges()
 		"village":
 			_refresh_village()
+		"world":
+			_refresh_village()
+			if world_view != null:
+				if story_label != null and story_label.text != "":
+					world_view.quest = story_label.text
+				if village_msg != null and village_msg.text != "":
+					world_view._log(village_msg.text)
+					village_msg.text = ""
+				world_view.banner_t = 2.5
+				world_view.queue_redraw()
 		"shop":
 			_refresh_shop()
 		"contracts":
@@ -15631,6 +15698,10 @@ func _run_autotest() -> void:
 
 	if autotest_mode == "autotest-village-board":
 		await _autotest_village_board()
+		return
+
+	if autotest_mode == "autotest-world-hub":
+		await _autotest_world_hub()
 		return
 
 	if autotest_mode == "autotest-projectiles":

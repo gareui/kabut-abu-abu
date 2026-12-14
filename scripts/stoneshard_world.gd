@@ -6,6 +6,7 @@ extends Control
 
 var game: Node = null
 signal exit_world
+signal action(id: String)
 
 const TILE := 48.0
 const MW := 64
@@ -30,6 +31,8 @@ var enemy := {"tile": Vector2i(40, 18), "hp": 8, "name": "Brigand"}
 var place_banner := "Tingen"
 var banner_t := 4.0
 var rng := RandomNumberGenerator.new()
+var pois: Array = [] # {id,label,rect:Rect2i} clickable village functions
+var pending_action := ""
 
 func _ready() -> void:
 	rng.seed = 1349
@@ -38,7 +41,7 @@ func _ready() -> void:
 	_center_cam()
 
 func _build_map() -> void:
-	blocked.clear(); trees.clear(); houses.clear(); npcs.clear()
+	blocked.clear(); trees.clear(); houses.clear(); npcs.clear(); pois.clear()
 	# Village cluster west-center: houses with roofs (footprint blocked)
 	var hs := [Rect2i(24,16,5,4), Rect2i(31,15,5,4), Rect2i(38,16,5,4),
 		Rect2i(25,27,5,4), Rect2i(36,27,6,4), Rect2i(44,22,5,4), Rect2i(18,22,4,4)]
@@ -56,11 +59,20 @@ func _build_map() -> void:
 		trees[t] = rng.randf()
 		blocked[t] = true
 	# NPCs standing in village
-	var names := [["Mara",Vector2i(30,23)],["Dunn",Vector2i(34,22)],["Thom",Vector2i(28,26)],
-		["Lena",Vector2i(39,24)],["Bram",Vector2i(43,27)],["Old Neil",Vector2i(22,25)]]
+	var names := [["Mara","mara",Vector2i(30,23)],["Dunn","dunn",Vector2i(34,22)],["Thom","thom",Vector2i(28,26)],
+		["Lena","lena",Vector2i(39,24)],["Bram","bram",Vector2i(43,27)],["Blacksmith","blacksmith",Vector2i(22,25)]]
 	for n in names:
-		npcs.append({"tile": n[1], "name": n[0]})
-		blocked[n[1]] = true
+		npcs.append({"tile": n[2], "name": n[0], "id": n[1]})
+		blocked[n[2]] = true
+		pois.append({"id": n[1], "label": n[0], "rect": Rect2i(n[2], Vector2i(1,1))})
+	# Village functions live in buildings / signs / gate (phase 2 hub)
+	var funcs := [["inn","Inn",0],["shop","Shop",1],["brew","Brew",2],["forge","Forge",3],
+		["altar","Altar",4],["sefirah","Sefirah Castle",5],["divination","Divination",6]]
+	for f in funcs:
+		pois.append({"id": f[0], "label": f[1], "rect": houses[f[2]]})
+	pois.append({"id": "contracts", "label": "Contract Board", "rect": Rect2i(35,25,1,1)})
+	blocked[Vector2i(35,25)] = true
+	pois.append({"id": "depart", "label": "Depart — Dungeon Gate", "rect": Rect2i(52,23,1,2)})
 
 func _on_road(t: Vector2i) -> bool:
 	# Dirt roads: main east-west through village + north-south + bend
@@ -93,7 +105,11 @@ func _step(t: Vector2i) -> void:
 		_log("Day %d begins." % day)
 	_enemy_turn()
 	_center_cam()
-	if path.is_empty(): dest_tile = Vector2i(-1,-1)
+	if path.is_empty():
+		dest_tile = Vector2i(-1,-1)
+		if pending_action != "":
+			var a := pending_action; pending_action = ""
+			action.emit(a)
 
 func _enemy_turn() -> void:
 	var et: Vector2i = enemy["tile"]
@@ -138,20 +154,64 @@ func _screen_to_tile(p: Vector2) -> Vector2i:
 	var w := p + cam
 	return Vector2i(int(floor(w.x / TILE)), int(floor(w.y / TILE)))
 
+func _poi_at(t: Vector2i) -> Dictionary:
+	for poi in pois:
+		if (poi["rect"] as Rect2i).has_point(t): return poi
+	return {}
+
+func _walk_to_poi(poi: Dictionary) -> void:
+	var r: Rect2i = poi["rect"]
+	# Already adjacent (or standing in gate)? Trigger now.
+	var near := Rect2i(r.position - Vector2i(1,1), r.size + Vector2i(2,2))
+	if near.has_point(player_tile):
+		pending_action = ""; path = []; dest_tile = Vector2i(-1,-1)
+		action.emit(str(poi["id"])); return
+	var best: Array = []
+	for x in range(r.position.x - 1, r.position.x + r.size.x + 1):
+		for y in range(r.position.y - 1, r.position.y + r.size.y + 1):
+			var t := Vector2i(x,y)
+			if blocked.has(t) or r.has_point(t): continue
+			var p := _bfs(player_tile, t)
+			if not p.is_empty() and (best.is_empty() or p.size() < best.size()): best = p
+	if not best.is_empty():
+		path = best; dest_tile = best[-1]; step_timer = 0.0
+		pending_action = str(poi["id"])
+		_log("Walking to %s." % str(poi["label"]))
+
+func _utility_at(pos: Vector2) -> String:
+	# Side icon stacks beside bottom frame: settings/tester/title + items
+	var fw := 760.0; var fx := (size.x-fw)/2; var fy := size.y-118
+	var ids := ["settings","tester","title","bandage","sedative","sefirah"]
+	var idx := 0
+	for sx in [fx-86, fx+fw+22]:
+		for i in range(3):
+			if Rect2(sx, fy+2+i*38, 58, 34).has_point(pos): return ids[idx]
+			idx += 1
+	return ""
+
+func _tap(pos: Vector2) -> void:
+	var u := _utility_at(pos)
+	if u != "":
+		action.emit(u); return
+	var t := _screen_to_tile(pos)
+	var poi := _poi_at(t)
+	if not poi.is_empty():
+		_walk_to_poi(poi); return
+	pending_action = ""
+	var p := _bfs(player_tile, t)
+	if not p.is_empty():
+		path = p; dest_tile = t; step_timer = 0.0
+
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		hover_tile = _screen_to_tile(event.position)
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		# Back button zone (top-right)
-		if Rect2(size.x-150, 10, 140, 40).has_point(event.position):
-			exit_world.emit(); return
-		var t := _screen_to_tile(event.position)
-		var p := _bfs(player_tile, t)
-		if not p.is_empty():
-			path = p; dest_tile = t; step_timer = 0.0
-			_log("Walking to %d, %d." % [t.x, t.y])
+		_tap(event.position)
+	if event is InputEventScreenTouch and event.pressed:
+		hover_tile = _screen_to_tile(event.position)
+		_tap(event.position)
 	if event is InputEventKey and event.pressed:
-		if event.keycode == KEY_ESCAPE: exit_world.emit()
+		if event.keycode == KEY_ESCAPE: action.emit("title")
 		if event.keycode == KEY_N:
 			clock_min = 22*60 if _is_day() else 9*60
 			_log("Night falls over Tingen." if not _is_day() else "Morning breaks.")
@@ -192,6 +252,35 @@ func _draw() -> void:
 		if night: # lit windows
 			for wx in [0.18, 0.72]:
 				draw_rect(Rect2(r.position+Vector2(r.size.x*wx, r.size.y-20), Vector2(16,14)), Color(1.0,0.8,0.35))
+	# Building signs + contract board + dungeon gate (phase 2 hub POIs)
+	for poi in pois:
+		var r: Rect2i = poi["rect"]
+		if r.size.x <= 1: continue
+		var sr := Rect2(Vector2(r.position)*TILE - cam, Vector2(r.size)*TILE)
+		if not sr.intersects(Rect2(Vector2.ZERO,size)): continue
+		var lbl := str(poi["label"])
+		var lw := font.get_string_size(lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		var lp := sr.position + Vector2((sr.size.x-lw)/2, sr.size.y+18)
+		draw_rect(Rect2(lp-Vector2(6,14), Vector2(lw+12,20)), Color(0.08,0.07,0.05,0.85))
+		draw_string(font, lp, lbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.96,0.90,0.72))
+	var board_r := _tile_rect(Vector2i(35,25))
+	draw_rect(Rect2(board_r.position+Vector2(6,8), Vector2(36,30)), Color(0.36,0.25,0.14))
+	draw_rect(Rect2(board_r.position+Vector2(10,12), Vector2(28,20)), Color(0.88,0.82,0.66))
+	draw_string(font, board_r.position+Vector2(-34,54), "Contracts", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.96,0.90,0.72))
+	var gate_r := Rect2(Vector2(52,23)*TILE - cam, Vector2(TILE,TILE*2))
+	draw_rect(Rect2(gate_r.position+Vector2(2,0), Vector2(10,96)), Color(0.30,0.22,0.14))
+	draw_rect(Rect2(gate_r.position+Vector2(36,0), Vector2(10,96)), Color(0.30,0.22,0.14))
+	draw_rect(Rect2(gate_r.position+Vector2(0,-8), Vector2(48,14)), Color(0.38,0.27,0.16))
+	draw_string(font, gate_r.position+Vector2(-16,116), "DEPART", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0,0.85,0.40))
+	# Hover highlight + hint for POIs
+	var hpoi := _poi_at(hover_tile)
+	if not hpoi.is_empty():
+		var hr: Rect2i = hpoi["rect"]
+		draw_rect(Rect2(Vector2(hr.position)*TILE-cam, Vector2(hr.size)*TILE).grow(2), Color(1.0,0.85,0.35,0.9), false, 3)
+		var hint := "Tap: %s" % str(hpoi["label"])
+		var hw := font.get_string_size(hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		draw_rect(Rect2(Vector2((size.x-hw)/2-10, 56), Vector2(hw+20,28)), Color(0.05,0.05,0.08,0.9))
+		draw_string(font, Vector2((size.x-hw)/2, 77), hint, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(1.0,0.90,0.60))
 	# Trees clustered
 	for t in trees.keys():
 		var c := _tile_rect(t).get_center()
@@ -255,10 +344,13 @@ func _draw_hud(font: Font) -> void:
 		var r := Rect2(size.x/2 - 90 + i*48, 10, 38, 38)
 		draw_rect(r, Color(0.08,0.08,0.12,0.9)); draw_rect(r, Color(0.55,0.48,0.32), false, 2)
 		draw_string(font, r.position+Vector2(12,26), ["S9","◈","☾","⚗"][i], HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.9,0.85,0.65))
-	# Back button top-right
-	var br := Rect2(size.x-150, 10, 140, 40)
-	draw_rect(br, Color(0.08,0.08,0.12,0.92)); draw_rect(br, Color(0.65,0.55,0.30), false, 2)
-	draw_string(font, br.position+Vector2(22,27), "← VILLAGE", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.95,0.90,0.75))
+	# Village status line top-right (gold / madness / contract)
+	if game != null and game.get("save_state") != null:
+		var dd: Dictionary = game.save_state.data
+		var st := "Gold %d   Madness %d   Contract: %s" % [int(dd.get("gold",0)), int(dd.get("madness",0)), (str(dd.get("active_contract","")) if str(dd.get("active_contract","")) != "" else "—")]
+		var sw := font.get_string_size(st, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x
+		draw_rect(Rect2(Vector2(size.x-sw-28,10), Vector2(sw+20,30)), Color(0.05,0.05,0.08,0.88))
+		draw_string(font, Vector2(size.x-sw-18,31), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94,0.88,0.70))
 	# Place banner
 	if banner_t > 0:
 		var w := font.get_string_size(place_banner, HORIZONTAL_ALIGNMENT_LEFT, -1, 54).x
@@ -287,10 +379,14 @@ func _draw_hud(font: Font) -> void:
 		draw_circle(Vector2(fx+slot/2, fy+58), 17, Color(0.85,0.70,0.25))
 		draw_string(font, Vector2(fx+slot/2-7, fy+65), "◉", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.15,0.12,0.05))
 	# Side icon stacks like reference
+	var ulabels := ["⚙ Set","TEST","Title","Band.","Sedat.","Castle"]
+	var uidx := 0
 	for sx in [fx-86, fx+fw+22]:
 		for i in range(3):
 			var r := Rect2(sx, fy+2+i*38, 58, 34)
 			draw_rect(r, Color(0.08,0.08,0.12,0.92)); draw_rect(r, Color(0.50,0.43,0.28), false, 2)
+			draw_string(font, r.position+Vector2(5,22), ulabels[uidx], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.92,0.87,0.70))
+			uidx += 1
 
 func _bar(font: Font, r: Rect2, v: int, mx: int, col: Color) -> void:
 	draw_rect(r, Color(0.12,0.05,0.05))
